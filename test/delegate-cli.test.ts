@@ -87,12 +87,12 @@ test('submit sends no signature from an old hour or from the next hour', async (
 test('submit calls only a 4xx a refusal, with a clock hint for a signature mismatch',
   async () => {
     const mismatch = `Signature does not match provided delegator=${OWNER.address}`;
-    routes['POST /api/v2/delegates/'] = { status: 400, body: { nonFieldErrors: [mismatch] } };
+    routes.set('POST /api/v2/delegates/', { status: 400, body: { nonFieldErrors: [mismatch] } });
     const refused = await run('sign-delegate.ts',
       [...SUBMIT, '--owner-key-env', 'TEST_OWNER_KEY'], AS_OWNER);
     assert.equal(refused.code, 4);
     assert.match(refused.stderr, /registration refused: .*Check the system clock/);
-    routes['POST /api/v2/delegates/'] = { status: 502, body: { detail: 'Bad gateway' } };
+    routes.set('POST /api/v2/delegates/', { status: 502, body: { detail: 'Bad gateway' } });
     const unknown = await run('sign-delegate.ts',
       [...SUBMIT, '--owner-key-env', 'TEST_OWNER_KEY'], AS_OWNER);
     assert.equal(unknown.code, 5);

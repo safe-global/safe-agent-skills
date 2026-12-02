@@ -38,10 +38,10 @@ export type Seen = { method: string; url: string; body: string };
 export type Route = Reply | ((request: Seen) => Reply);
 export type Result = { code: number | null; stdout: string; stderr: string };
 
-function defaults(): Record<string, Route> {
+function defaults(): Map<string, Route> {
   const row = { safe: SAFE, delegate: DELEGATE, delegator: OWNER.address, label: 'test',
     expiryDate: new Date(Date.now() + 7 * DAY_MS).toISOString() };
-  return {
+  return new Map<string, Route>(Object.entries({
     'GET /api/v1/about/ethereum-rpc/': { status: 200, body: { chain_id: CHAIN_ID } },
     [`GET /api/v1/safes/${SAFE}/`]: { status: 200,
       body: { nonce: '5', owners: [OWNER.address], version: '1.4.1' } },
@@ -49,21 +49,21 @@ function defaults(): Record<string, Route> {
     'GET /api/v2/delegates/': { status: 200, body: { results: [row] } },
     [`POST ${QUEUE}`]: { status: 201 },
     'POST /api/v2/delegates/': { status: 201 },
-  };
+  }));
 }
 
 /** Keys are "METHOD url", "METHOD path" (the url without its query) or "METHOD *". */
-export const routes: Record<string, Route> = defaults();
+export const routes: Map<string, Route> = defaults();
 /** Every request the stub received in this test, in order. */
 export const seen: Seen[] = [];
 let base = '';
 
 function replyTo(request: Seen): Reply {
   const { method, url } = request;
-  // Looked up in a Map: the request picks the key, and it must only reach the routes a test set.
-  const table = new Map(Object.entries(routes));
-  const route = [`${method} ${url}`, `${method} ${url.split('?')[0]}`, `${method} *`]
-    .map((key) => table.get(key)).find((found) => found !== undefined) ?? { status: 404, body: {} };
+  // routes is a Map: the request picks the key, and it must only reach a route that a test set.
+  const keys = [`${method} ${url}`, `${method} ${url.split('?')[0]}`, `${method} *`];
+  const key = keys.find((k) => routes.has(k));
+  const route = key === undefined ? { status: 404, body: {} } : routes.get(key)!;
   return typeof route === 'function' ? route(request) : route;
 }
 
@@ -95,8 +95,8 @@ after(() => {
   rmSync(DIR, { recursive: true, force: true });
 });
 beforeEach(() => {
-  for (const key of Object.keys(routes)) delete routes[key];
-  Object.assign(routes, defaults());
+  routes.clear();
+  for (const [key, route] of defaults()) routes.set(key, route);
   clearSeen();
 });
 

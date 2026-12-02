@@ -21,12 +21,12 @@ const UNKNOWN = ['send', 'confirm', ['pre', 'view'].join('')].map((name) => `--$
 
 /** The read-back returns what was POSTed, as the service would store it. */
 function storeProposals() {
-  routes['GET *'] = () => {
+  routes.set('GET *', () => {
     const posted = JSON.parse(posts()[0].body);
     return { status: 200, body: { safeTxHash: posted.contractTransactionHash,
       nonce: posted.nonce, proposer: OWNER.address, proposedByDelegate: DELEGATE,
       origin: posted.origin, confirmations: [], confirmationsRequired: 2 } };
-  };
+  });
 }
 
 test('a mixed-case address with a wrong checksum is refused before any request', async () => {
@@ -65,7 +65,7 @@ test('propose refuses an owner key, and a key file that others can read', async 
 });
 
 test('the dry run prints the delegate status and the request, and sends nothing', async () => {
-  routes['GET /api/v2/delegates/'] = { status: 200, body: { results: [] } };
+  routes.set('GET /api/v2/delegates/', { status: 200, body: { results: [] } });
   const plain = await run('propose.ts', DRY_RUN, AS_DELEGATE);
   assert.equal(plain.code, 0, plain.stderr);
   assert.match(plain.stderr, /not registered for this Safe/);
@@ -81,7 +81,7 @@ test('the dry run prints the delegate status and the request, and sends nothing'
 
 test('after a 5xx on the proposal POST the outcome is unknown, with a read-back command',
   async () => {
-    routes[`POST ${QUEUE}`] = { status: 502, body: { detail: 'Bad gateway' } };
+    routes.set(`POST ${QUEUE}`, { status: 502, body: { detail: 'Bad gateway' } });
     const r = await run('propose.ts', PROPOSE, AS_DELEGATE);
     assert.equal(r.code, 5);
     const hash = JSON.parse(posts()[0].body).contractTransactionHash;
@@ -95,7 +95,7 @@ test('after a 5xx on the proposal POST the outcome is unknown, with a read-back 
 test('a stored proposal whose read-back fails exits 5 (3 for a 429), with the hash and command',
   async () => {
     for (const [status, code] of [[500, 5], [404, 5], [429, 3]]) {
-      routes['GET *'] = { status, headers: { 'retry-after': '120' }, body: { detail: 'x' } };
+      routes.set('GET *', { status, headers: { 'retry-after': '120' }, body: { detail: 'x' } });
       clearSeen();
       const r = await run('propose.ts', PROPOSE, AS_DELEGATE);
       assert.equal(r.code, code, `read-back ${status}`);
@@ -115,7 +115,7 @@ test('a delegate that is not registered or expired stops before the POST', async
   const cases: [object[], RegExp][] = [[[], /not registered for this Safe/],
     [[other], /not registered for this Safe/], [[expired], /registration expired at/]];
   for (const [results, message] of cases) {
-    routes['GET /api/v2/delegates/'] = { status: 200, body: { results } };
+    routes.set('GET /api/v2/delegates/', { status: 200, body: { results } });
     clearSeen();
     const r = await run('propose.ts', PROPOSE, AS_DELEGATE);
     assert.equal(r.code, 4, r.stderr);
@@ -128,8 +128,8 @@ test('a delegate that is not registered or expired stops before the POST', async
 
 test('a registration for every Safe of an owner (safe null) can propose', async () => {
   const row = { safe: null, delegate: DELEGATE, delegator: OWNER.address, expiryDate: null };
-  routes['GET /api/v2/delegates/'] = { status: 200, body: { results: [row] } };
-  routes['GET *'] = { status: 200, body: { safeTxHash: '0x01', nonce: 5, confirmations: [] } };
+  routes.set('GET /api/v2/delegates/', { status: 200, body: { results: [row] } });
+  routes.set('GET *', { status: 200, body: { safeTxHash: '0x01', nonce: 5, confirmations: [] } });
   const r = await run('propose.ts', PROPOSE, AS_DELEGATE);
   assert.equal(r.code, 0, r.stderr);
   assert.equal(posts().length, 1);
@@ -137,7 +137,7 @@ test('a registration for every Safe of an owner (safe null) can propose', async 
 
 test('a refusal of a registered delegate stays exit 4 and names the cause', async () => {
   const body = { nonFieldErrors: [`Sender=${DELEGATE} is not an owner or delegate.`] };
-  routes[`POST ${QUEUE}`] = { status: 422, body };
+  routes.set(`POST ${QUEUE}`, { status: 422, body });
   const r = await run('propose.ts', PROPOSE, AS_DELEGATE);
   assert.equal(r.code, 4);
   assert.ok(r.stderr.includes(`The delegator ${OWNER.address} is not an owner of ${SAFE}`),
@@ -146,9 +146,9 @@ test('a refusal of a registered delegate stays exit 4 and names the cause', asyn
 });
 
 test('a proposal warns when another proposal has the same nonce', async () => {
-  routes['GET *'] = { status: 200, body: { safeTxHash: '0x01', nonce: 5, confirmations: [] } };
+  routes.set('GET *', { status: 200, body: { safeTxHash: '0x01', nonce: 5, confirmations: [] } });
   for (const count of [2, 1]) {
-    routes[`GET ${QUEUE}?nonce=5`] = { status: 200, body: { count, results: [] } };
+    routes.set(`GET ${QUEUE}?nonce=5`, { status: 200, body: { count, results: [] } });
     const r = await run('propose.ts', PROPOSE, AS_DELEGATE);
     assert.equal(r.code, 0, r.stderr);
     const warned = /WARNING (\d+) proposals have nonce 5; only one can execute/.exec(r.stderr);
@@ -157,8 +157,8 @@ test('a proposal warns when another proposal has the same nonce', async () => {
 });
 
 test('a 429 on the proposal POST adds no message of its own', async () => {
-  routes[`POST ${QUEUE}`] = { status: 429, headers: { 'retry-after': '120' },
-    body: { detail: 'Request was throttled.' } };
+  routes.set(`POST ${QUEUE}`, { status: 429, headers: { 'retry-after': '120' },
+    body: { detail: 'Request was throttled.' } });
   const r = await run('propose.ts', PROPOSE, AS_DELEGATE);
   assert.equal(r.code, 3);
   assert.match(r.stderr, /rate limited/);
@@ -215,8 +215,8 @@ test('the summary names the service and every nonce variant', async () => {
   assert.ok(next.summary.includes('Nonce: 5 (next free)'));
   const given = await run('propose.ts', [...DRY_RUN, '--nonce', '7'], AS_DELEGATE);
   assert.ok(JSON.parse(given.stdout).summary.includes('Nonce: 7'));
-  routes[`GET ${QUEUE}?nonce=5&executed=false`] = { status: 200,
-    body: { count: 1, results: [{ nonce: 5 }] } };
+  routes.set(`GET ${QUEUE}?nonce=5&executed=false`, { status: 200,
+    body: { count: 1, results: [{ nonce: 5 }] } });
   const replaces = await run('propose.ts', [...DRY_RUN, '--nonce', '5'], AS_DELEGATE);
   assert.ok(JSON.parse(replaces.stdout).summary.includes('Nonce: 5 (REPLACES pending nonce 5)'));
   assert.match(replaces.stderr, /^ {2}Nonce: 5 \(REPLACES pending nonce 5\)$/m);
@@ -246,7 +246,7 @@ test('only registrations by an owner of the Safe count for the delegate status',
   const cases: [object[], RegExp][] = [[[notOwner], /not registered for this Safe/],
     [[notOwner, expired], /registration expired at/]];
   for (const [results, message] of cases) {
-    routes['GET /api/v2/delegates/'] = { status: 200, body: { results } };
+    routes.set('GET /api/v2/delegates/', { status: 200, body: { results } });
     clearSeen();
     const r = await run('propose.ts', PROPOSE, AS_DELEGATE);
     assert.equal(r.code, 4, r.stderr);
@@ -257,9 +257,9 @@ test('only registrations by an owner of the Safe count for the delegate status',
 
 test('the read-back hash is compared, and the same-nonce check uses the local nonce',
   async () => {
-    routes['GET *'] = { status: 200, body: { safeTxHash: `0x${'ee'.repeat(32)}`, nonce: 99,
-      confirmations: [] } };
-    routes[`GET ${QUEUE}?nonce=5`] = { status: 200, body: { count: 2, results: [] } };
+    routes.set('GET *', { status: 200, body: { safeTxHash: `0x${'ee'.repeat(32)}`, nonce: 99,
+      confirmations: [] } });
+    routes.set(`GET ${QUEUE}?nonce=5`, { status: 200, body: { count: 2, results: [] } });
     const r = await run('propose.ts', PROPOSE, AS_DELEGATE);
     assert.equal(r.code, 0, r.stderr);
     const hash = JSON.parse(posts()[0].body).contractTransactionHash;
@@ -269,7 +269,7 @@ test('the read-back hash is compared, and the same-nonce check uses the local no
     assert.match(r.stderr, /WARNING 2 proposals have nonce 5; only one can execute/);
     assert.ok(!seen.some((s) => s.url.includes('nonce=99')));
     storeProposals();
-    routes[`GET ${QUEUE}?nonce=5`] = { status: 200, body: { count: 1, results: [] } };
+    routes.set(`GET ${QUEUE}?nonce=5`, { status: 200, body: { count: 1, results: [] } });
     clearSeen();
     const same = await run('propose.ts', PROPOSE, AS_DELEGATE);
     assert.equal(same.code, 0, same.stderr);
@@ -304,8 +304,8 @@ test('a key file only its owner can read proposes as the delegate; others are re
   });
 
 test('the next nonce follows the highest pending nonce', async () => {
-  routes[`GET ${QUEUE}?executed=false&nonce__gte=5&ordering=-nonce&limit=1`] = { status: 200,
-    body: { results: [{ nonce: '7' }] } };
+  routes.set(`GET ${QUEUE}?executed=false&nonce__gte=5&ordering=-nonce&limit=1`, { status: 200,
+    body: { results: [{ nonce: '7' }] } });
   const r = await run('propose.ts', DRY_RUN, AS_DELEGATE);
   assert.equal(r.code, 0, r.stderr);
   const { summary, request } = JSON.parse(r.stdout);
@@ -316,8 +316,8 @@ test('the next nonce follows the highest pending nonce', async () => {
 test('a registration that expires within a day still proposes, and says so', async () => {
   storeProposals();
   const expiryDate = new Date(Date.now() + DAY_MS / 2).toISOString();
-  routes['GET /api/v2/delegates/'] = { status: 200, body: { results: [
-    { safe: SAFE, delegate: DELEGATE, delegator: OWNER.address, expiryDate }] } };
+  routes.set('GET /api/v2/delegates/', { status: 200, body: { results: [
+    { safe: SAFE, delegate: DELEGATE, delegator: OWNER.address, expiryDate }] } });
   const r = await run('propose.ts', PROPOSE, AS_DELEGATE);
   assert.equal(r.code, 0, r.stderr);
   assert.equal(posts().length, 1);
@@ -333,7 +333,7 @@ test('the dry run reports every delegate status', async () => {
   const cases: [object[], string][] = [[[], 'not-registered'], [[row(at(-DAY_MS))], 'expired'],
     [[row(at(DAY_MS / 2))], 'expiring'], [[row(at(7 * DAY_MS))], 'registered']];
   for (const [results, status] of cases) {
-    routes['GET /api/v2/delegates/'] = { status: 200, body: { results } };
+    routes.set('GET /api/v2/delegates/', { status: 200, body: { results } });
     const r = await run('propose.ts', DRY_RUN, AS_DELEGATE);
     assert.equal(r.code, 0, r.stderr);
     assert.equal(JSON.parse(r.stdout).delegate.status, status);
@@ -380,8 +380,8 @@ test('--expect-hash sends only the transaction of the dry run', async () => {
 
 test('--expect-hash catches a nonce that moved after the dry run', async () => {
   const hash = await dryRunHash(PROPOSE);
-  routes[`GET ${QUEUE}?executed=false&nonce__gte=5&ordering=-nonce&limit=1`] = { status: 200,
-    body: { results: [{ nonce: '5' }] } };
+  routes.set(`GET ${QUEUE}?executed=false&nonce__gte=5&ordering=-nonce&limit=1`, { status: 200,
+    body: { results: [{ nonce: '5' }] } });
   const moved = await dryRunHash(PROPOSE);
   const r = await run('propose.ts', [...PROPOSE, '--expect-hash', hash], AS_DELEGATE);
   assert.equal(r.code, 2, r.stderr);
@@ -402,7 +402,7 @@ test('a malformed --expect-hash exits 2 before any request', async () => {
 });
 
 test('the checks of a sending run come in order: hash, then registration', async () => {
-  routes['GET /api/v2/delegates/'] = { status: 200, body: { results: [] } };
+  routes.set('GET /api/v2/delegates/', { status: 200, body: { results: [] } });
   const wrong = `0x${'ab'.repeat(32)}`;
   const cases: [string[], RegExp, number][] = [
     [[...PROPOSE, '--expect-hash', wrong], /not the one of the dry run/, 2],
@@ -452,8 +452,8 @@ test('a delegatecall prints the warning before the summary, and is still sent', 
 
 test('a rejection at a pending nonce is sent without any extra option, and says REPLACES',
   async () => {
-    routes[`GET ${QUEUE}?nonce=5&executed=false`] = { status: 200,
-      body: { count: 1, results: [{ nonce: 5 }] } };
+    routes.set(`GET ${QUEUE}?nonce=5&executed=false`, { status: 200,
+      body: { count: 1, results: [{ nonce: 5 }] } });
     storeProposals();
     const args = ['--chain', 'local', '--safe', SAFE, '--to', SAFE, '--note', 'reject', '--nonce',
       '5'];
