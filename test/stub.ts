@@ -60,8 +60,9 @@ let base = '';
 
 function replyTo(request: Seen): Reply {
   const { method, url } = request;
-  const route = routes[`${method} ${url}`] ?? routes[`${method} ${url.split('?')[0]}`] ??
-    routes[`${method} *`] ?? { status: 404, body: {} };
+  const keys = [`${method} ${url}`, `${method} ${url.split('?')[0]}`, `${method} *`];
+  const key = keys.find((k) => Object.hasOwn(routes, k));
+  const route = key === undefined ? { status: 404, body: {} } : routes[key];
   return typeof route === 'function' ? route(request) : route;
 }
 
@@ -69,7 +70,9 @@ const server = createServer((req, res) => {
   let body = '';
   req.on('data', (chunk: Buffer) => (body += chunk));
   req.on('end', () => {
-    const { method = '', url = '' } = req;
+    const { method = '' } = req;
+    // A service URL with a query (?token=…) puts that query before every path; drop it.
+    const url = (req.url ?? '').replace(/^\/\?[^/]*/, '');
     const request = { method, url, body };
     seen.push(request);
     const reply = replyTo(request);
