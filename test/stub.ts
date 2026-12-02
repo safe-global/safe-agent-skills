@@ -60,9 +60,10 @@ let base = '';
 
 function replyTo(request: Seen): Reply {
   const { method, url } = request;
-  const keys = [`${method} ${url}`, `${method} ${url.split('?')[0]}`, `${method} *`];
-  const key = keys.find((k) => Object.hasOwn(routes, k));
-  const route = key === undefined ? { status: 404, body: {} } : routes[key];
+  // Looked up in a Map: the request picks the key, and it must only reach the routes a test set.
+  const table = new Map(Object.entries(routes));
+  const route = [`${method} ${url}`, `${method} ${url.split('?')[0]}`, `${method} *`]
+    .map((key) => table.get(key)).find((found) => found !== undefined) ?? { status: 404, body: {} };
   return typeof route === 'function' ? route(request) : route;
 }
 
