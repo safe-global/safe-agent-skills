@@ -40,16 +40,28 @@ messages.
 | [register-delegate](skills/register-delegate.md) | Create a local delegate key and have an owner register it for one Safe. |
 | [propose-transaction](skills/propose-transaction.md) | Propose a transaction as the delegate; owners confirm and execute it in Safe{Wallet}. |
 
-[`.well-known/agent-skills/index.json`](.well-known/agent-skills/index.json) lists the skills in
-the [Agent Skills discovery](https://github.com/cloudflare/agent-skills-discovery-rfc) format
-(v0.2.0, the format of `https://agents.ramp.com/.well-known/agent-skills/index.json`). Each skill
-ships as a `.tar.gz` archive with its file as `SKILL.md`, the scripts, `package.json`,
+Every release has an `index.json` that lists the skills in the
+[Agent Skills discovery](https://github.com/cloudflare/agent-skills-discovery-rfc) format
+(v0.2.0, the format of `https://agents.ramp.com/.well-known/agent-skills/index.json`). The one
+of the latest release is at
+`https://github.com/safe-global/safe-agent-skills/releases/latest/download/index.json`. Each
+skill ships as a `.tar.gz` archive with its file as `SKILL.md`, the scripts, `package.json`,
 `package-lock.json`, this README and the license. The `url` values are absolute links to the
-archives of the GitHub release `v<version>` (`version` from `package.json`), so the index stays
-valid when it is hosted alone. `node scripts/pack.ts` builds the same bytes on every run into
-`dist/` and prints the digests; `npm test` checks them against the index. After you change a
-shipped file, bump `version`, update the URLs and digests, and push the tag: the release workflow
-builds the archives into a draft release, which a maintainer then publishes.
+archives of the same release, so the index stays valid when it is hosted elsewhere, for example
+at `/.well-known/agent-skills/index.json`.
+
+`node scripts/pack.ts` builds the archives and the index into `dist/`, with the same bytes on
+every run. The index is not a file in this repository: it is built from the skills and from
+`version` in `package.json`, so it always matches the archives next to it.
+
+To release:
+
+1. Merge a pull request that bumps `version` (`npm version <version> --no-git-tag-version`).
+2. Run the "Draft release" workflow on `main`. It builds the archives and the index and drafts the
+   release `v<version>` on that commit. It stops when that tag exists.
+3. Publish the draft. GitHub then creates the tag.
+
+Do not push a release tag by hand.
 
 ## Calling the API
 

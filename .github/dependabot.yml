@@ -24,8 +24,7 @@ updates:
       - dependency-name: '@types/node'
         update-types: ['version-update:semver-major']
     groups:
-      # One PR per week: every npm change also moves the archive digests in
-      # .well-known/agent-skills/index.json, which a maintainer regenerates once per PR.
+      # One PR per week for all minor and patch updates.
       npm-dependencies:
         patterns: ['*']
         update-types: ['minor', 'patch']

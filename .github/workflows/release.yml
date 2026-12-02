@@ -1,17 +1,20 @@
-name: Release
+name: Draft release
 
+# Run it by hand on main after the version bump is merged. It builds the archives and the
+# discovery index and drafts the release. It publishes nothing: a maintainer publishes the
+# draft, and GitHub then creates the tag on that commit.
 on:
-  push:
-    tags: ['v*']
+  workflow_dispatch:
 
 permissions: {}
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release
   cancel-in-progress: false
 
 jobs:
-  archives:
+  draft:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -22,11 +25,19 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .nvmrc
-      - run: grep -q "/releases/download/$TAG/" .well-known/agent-skills/index.json
-        env:
-          TAG: ${{ github.ref_name }}
       - run: node --test test/index.test.ts
-      - run: node scripts/pack.ts && gh release create "$TAG" --draft --verify-tag dist/*.tar.gz
+      - run: node scripts/pack.ts
+      - name: Draft the release
         env:
-          TAG: ${{ github.ref_name }}
           GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="v$(node -p "JSON.parse(fs.readFileSync('package.json', 'utf8')).version")"
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --silent 2>/dev/null; then
+            echo "the tag $tag exists: bump the version to release again" >&2
+            exit 1
+          fi
+          if [ "$(gh release view "$tag" --json isDraft --jq .isDraft 2>/dev/null)" = true ]; then
+            gh release delete "$tag" --yes
+          fi
+          gh release create "$tag" --draft --target "$GITHUB_SHA" --generate-notes \
+            dist/*.tar.gz dist/index.json

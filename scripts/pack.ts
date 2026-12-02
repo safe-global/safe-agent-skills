@@ -9,6 +9,9 @@ const SHIPPED = ['LICENSE', 'README.md', 'package-lock.json', 'package.json', 's
   'scripts/safe-api.sh', 'scripts/sign-delegate.ts'];
 const MTIME = Date.UTC(2026, 0, 1) / 1000;
 const OUT = process.argv[2] ?? join(ROOT, 'dist');
+const { version } = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as
+  { version: string };
+const RELEASE = `https://github.com/safe-global/safe-agent-skills/releases/download/v${version}`;
 
 function entry(name: string, body: Buffer, mode: number): Buffer {
   const h = Buffer.alloc(512);
@@ -27,6 +30,7 @@ function entry(name: string, body: Buffer, mode: number): Buffer {
   return Buffer.concat([h, body, Buffer.alloc(-body.length & 511)]);
 }
 
+const skills: Record<string, string>[] = [];
 mkdirSync(OUT, { recursive: true });
 for (const file of readdirSync(join(ROOT, 'skills')).sort()) {
   const name = file.replace(/\.md$/, '');
@@ -39,5 +43,21 @@ for (const file of readdirSync(join(ROOT, 'skills')).sort()) {
   const gz = gzipSync(tar, { level: 9 });
   gz[9] = 3; // zlib writes a platform-specific OS byte; fix it to Unix so macOS and Linux agree.
   writeFileSync(join(OUT, `${name}.tar.gz`), gz);
-  console.log(`${name} sha256:${createHash('sha256').update(gz).digest('hex')}`);
+  const description = /^---\nname: .*\ndescription: (.*)\n---\n/
+    .exec(readFileSync(join(ROOT, 'skills', file), 'utf8'))?.[1];
+  if (!description) throw new Error(`${file}: no description in the frontmatter`);
+  skills.push({
+    name,
+    type: 'archive',
+    description,
+    url: `${RELEASE}/${name}.tar.gz`,
+    digest: `sha256:${createHash('sha256').update(gz).digest('hex')}`,
+  });
+  console.log(`${name} ${skills.at(-1)!.digest}`);
 }
+// The discovery index of this version. It is a release asset next to the archives it lists.
+writeFileSync(join(OUT, 'index.json'), `${JSON.stringify({
+  $schema: 'https://schemas.agentskills.io/discovery/0.2.0/schema.json',
+  openapi: 'https://api.safe.global/tx-service/eth/schema/',
+  skills,
+}, null, 2)}\n`);
