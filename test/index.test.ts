@@ -30,14 +30,16 @@ function untar(tar: Buffer): Map<string, Buffer> {
   return files;
 }
 
-test('the discovery index matches every skill archive, its frontmatter and its digest', () => {
-  const index = JSON.parse(read('.well-known/agent-skills/index.json').toString()) as
+test('pack.ts writes reproducible archives and a discovery index that matches them', () => {
+  const [first, second] = [pack(), pack()];
+  assert.deepEqual(readFileSync(join(second, 'index.json')),
+    readFileSync(join(first, 'index.json')), 'index.json: not reproducible');
+  const index = JSON.parse(readFileSync(join(first, 'index.json'), 'utf8')) as
     { $schema: string; openapi: string; skills: Entry[] };
   assert.equal(index.$schema, 'https://schemas.agentskills.io/discovery/0.2.0/schema.json');
   assert.equal(index.openapi, 'https://api.safe.global/tx-service/eth/schema/');
   assert.deepEqual(index.skills.map((s) => s.name).sort(), ['decode-and-explain',
     'propose-transaction', 'read-safe-state', 'register-delegate']);
-  const [first, second] = [pack(), pack()];
   for (const skill of index.skills) {
     const archive = readFileSync(join(first, `${skill.name}.tar.gz`));
     assert.deepEqual(readFileSync(join(second, `${skill.name}.tar.gz`)), archive,
