@@ -1,9 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readdirSync, readFileSync } from 'node:fs';
 import {
-  buildOrigin, delegateStatus, explainRefusal, nextNonce, safeTxHash, wantedNonce,
+  buildOrigin, dataLine, delegateStatus, explainRefusal, nextNonce, nonceLine, safeTxHash,
+  serviceName, summaryLines, valueLine, wantedNonce,
 } from '../scripts/propose.ts';
-import type { DelegateRow, SafeTx } from '../scripts/propose.ts';
+import type { DelegateRow, SafeTx, Summary } from '../scripts/propose.ts';
 import type { Hex } from 'viem';
 
 // Sepolia Safe 1.4.1, nonce 9, read from GET /api/v2/safes/{SAFE}/multisig-transactions/.
@@ -85,4 +87,98 @@ test('the delegate status comes from the longest registration for this Safe', ()
   assert.equal(kind(row(SAFE, null)), 'registered');
   assert.equal(kind(row(SAFE, '2026-10-29T11:00:00Z'), row(SAFE, '2026-11-05T00:00:00Z')),
     'registered');
+});
+
+/** buildOrigin refuses the note with the message that names the code point. */
+function refusesNote(note: string, code: string) {
+  const message = `--note has an invisible or control character (U+${code}): write plain text`;
+  assert.throws(() => buildOrigin(note), (error: Error) => error.message === message, code);
+}
+
+test('a note with a control character is refused, and tab and newline still fold', () => {
+  assert.equal(JSON.parse(buildOrigin('pay\tthe\r\nrent')).note, 'pay the rent');
+  const cases: [string, string][] = [['\x1b[31m', '001B'], ['a\x00', '0000'], ['a\x7f', '007F'],
+    ['a\x85', '0085'], ['a\v', '000B'], ['a\u202Eb', '202E'], ['a\u2066b', '2066'],
+    ['ok\u2069\x1b', '2069']];
+  for (const [note, code] of cases) {
+    refusesNote(note, code);
+  }
+  assert.equal(JSON.parse(buildOrigin('Zahlung für Miete €')).note, 'Zahlung für Miete €');
+});
+
+test('a note with an invisible, private-use or unassigned character is refused', () => {
+  const cases: [string, string][] = [['a\u200Bb', '200B'], ['a\u200Cb', '200C'],
+    ['a\u200Db', '200D'], ['a\u200Eb', '200E'], ['a\u200Fb', '200F'], ['a\u061Cb', '061C'],
+    ['a\u2060b', '2060'], ['a\u2064b', '2064'], ['a\u00ADb', '00AD'], ['a\u{E0001}b', 'E0001'],
+    ['a\u{E0041}b', 'E0041'], ['a\u{E007F}b', 'E007F'], ['a\uFEFFb', 'FEFF'], ['a\uE000b', 'E000'],
+    ['a\u{F0000}b', 'F0000'], ['a\u0378b', '0378'], ['a\uFFFFb', 'FFFF']];
+  for (const [note, code] of cases) {
+    refusesNote(note, code);
+  }
+  assert.equal(JSON.parse(buildOrigin('Zahlung für Miete € 日本 ✓')).note,
+    'Zahlung für Miete € 日本 ✓');
+});
+
+test('a note with a variation selector or a blank filler is refused', () => {
+  const cases: [string, string][] = [['a\uFE00b', 'FE00'], ['a\uFE0Fb', 'FE0F'],
+    ['a\u{E0100}b', 'E0100'], ['a\u{E01EF}b', 'E01EF'], ['a\u3164b', '3164'], ['a\u115Fb', '115F'],
+    ['a\u1160b', '1160'], ['a\u2800b', '2800'], ['a\u034Fb', '034F'], ['a\uFFA0b', 'FFA0']];
+  for (const [note, code] of cases) {
+    refusesNote(note, code);
+  }
+  const plain = 'Überweisung an die Kasse, ½ Anteil – 日本 한국어 ⠁ ✓';
+  assert.equal(JSON.parse(buildOrigin(plain)).note, plain);
+});
+
+test('the service is named by origin and path, without credentials, query or fragment', () => {
+  assert.equal(serviceName('http://127.0.0.1:8000'), 'http://127.0.0.1:8000');
+  assert.equal(serviceName('https://svc:S3CRET@tx.example.org/base/?token=T0KEN#frag'),
+    'https://tx.example.org/base');
+  assert.equal(serviceName('http://user@[::1]:8000/?k=v'), 'http://[::1]:8000');
+  for (const bad of ['not a url', 'ftp://user:pw@host/', 'javascript:alert(1)', '']) {
+    assert.equal(serviceName(bad), '(not shown: not an http(s) URL)', bad);
+  }
+});
+
+test('the summary lines show value, data and nonce in plain words', () => {
+  assert.equal(valueLine(0n), 'Value: 0 wei (0 in the native coin)');
+  assert.equal(valueLine(1000000000000000n),
+    'Value: 1000000000000000 wei (0.001 in the native coin)');
+  assert.equal(dataLine('0x'), 'Data: none');
+  assert.equal(dataLine('0x0102'), 'Data: 2 bytes, no selector');
+  assert.equal(dataLine(TX.data), 'Data: 68 bytes, selector 0x095ea7b3');
+  assert.equal(nonceLine(6n, 'next'), 'Nonce: 6 (next free)');
+  assert.equal(nonceLine(5n, 'given'), 'Nonce: 5');
+  assert.equal(nonceLine(5n, 'replaces'), 'Nonce: 5 (REPLACES pending nonce 5)');
+});
+
+test('the skill says that the note is public, and no example note has personal details', () => {
+  const root = new URL('../', import.meta.url);
+  const read = (path: string) => readFileSync(new URL(path, root), 'utf8');
+  assert.ok(read('skills/propose-transaction.md').includes('The note is public and permanent.'));
+  const skills = readdirSync(new URL('skills/', root)).map((name) => `skills/${name}`);
+  // Built from parts so that this file does not contain them.
+  const forbidden = [['Al', 'ice'].join(''), ['in', 'voice 42'].join('')];
+  for (const path of [...skills, 'README.md', 'scripts/propose.ts']) {
+    const text = read(path).toLowerCase();
+    for (const word of forbidden) assert.ok(!text.includes(word.toLowerCase()), `${path}: ${word}`);
+  }
+});
+
+function summary(tx: SafeTx): Summary {
+  return { chain: 'sep', chainId: 11155111, safe: SAFE, tx, nonceKind: 'next', note: 'pay',
+    hash: safeTxHash(tx, SAFE, 11155111, '1.4.1'),
+    delegate: 'The delegate is registered for this Safe with no expiry.' };
+}
+
+test('the summary lists the facts in order, and the service only when it is set', () => {
+  const tx: SafeTx = { ...TX, operation: 1 };
+  assert.deepEqual(summaryLines(summary(tx)), [
+    'Chain: sep (11155111)', `Safe: ${SAFE}`, `To: ${TX.to}`, 'Value: 0 wei (0 in the native coin)',
+    'Data: 68 bytes, selector 0x095ea7b3', 'Operation: 1 (delegatecall)', 'Nonce: 9 (next free)',
+    'Note (public): pay', `safeTxHash: ${safeTxHash(tx, SAFE, 11155111, '1.4.1')}`,
+    'Delegate: The delegate is registered for this Safe with no expiry.',
+  ]);
+  const hosted = summaryLines({ ...summary(tx), service: 'http://127.0.0.1:8000' });
+  assert.equal(hosted.at(-2), 'Service: http://127.0.0.1:8000');
 });

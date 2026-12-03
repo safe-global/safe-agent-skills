@@ -49,7 +49,7 @@ The response has `method`, `parameters` (`name`, `type`, `value`, `valueDecoded`
 - HTTP 404 with `{"detail":"Cannot find function selector to decode data"}` (exit code 4)
   means the selector is unknown. Say "unknown". Never guess a method from the selector.
 - For a `multiSend`, `valueDecoded` lists the inner calls with `operation`, `to`, `value`,
-  `data` and `dataDecoded`. Explain each inner call.
+  `data` and `dataDecoded`. Explain each inner call (see Explain).
 - The Transaction Service `POST /api/v1/data-decoder/` is deprecated in favour of this service
   (its OpenAPI spec: "Please migrate to the new safe-decoder-service"). Do not use it. The
   [decoder reference](https://docs.safe.global/core-api/safe-decoder-service-reference) gives
@@ -67,8 +67,17 @@ and call the decoder only for raw calldata.
 - A top-level delegatecall is a red flag unless the method is `multiSend` and `to` is a Safe
   MultiSend contract. Any other target can change the owners or move every asset. Say this
   first, before the rest of the explanation.
+- Explain every inner call of a batch the same way as a top-level call. When an inner call has
+  `operation` 1, say first that it is a delegatecall, and name its target.
 - Say when a call changes the Safe itself: owners, threshold, modules, guard or fallback
   handler.
+- A call to the Safe itself with `value` 0 and no data is a rejection: it replaces the pending
+  transaction with the same nonce and changes nothing else.
+- For `approve`, `increaseAllowance`, `setApprovalForAll` or a Permit2 `approve(address token,
+  address spender, uint160 amount, uint48 expiration)`, at the top level or inside a batch: name
+  the token, the spender or operator and the amount. Say it first, before the rest, when the
+  amount is unlimited (the maximum value of its type, or `2^96 - 1` for tokens with 96-bit
+  amounts) or `setApprovalForAll` is `true`.
 - Keep the facts from the decoder apart from your reading of them.
 
 ## Estimate safeTxGas
