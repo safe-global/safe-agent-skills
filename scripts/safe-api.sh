@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-readonly UA='safe-agent-skill/1.0 (+https://github.com/safe-global/safe-agent-skills)'
+UA='safe-agent-skill/1.0 (+https://github.com/safe-global/safe-agent-skills)'
+# Test traffic is marked so that the adoption metrics can leave it out.
+[ "${SAFE_AGENT_SKILL_TEST:-}" != 1 ] || UA="${UA%)}; test)"
+readonly UA
 readonly API='https://api.safe.global'
 readonly EX_USAGE=2 EX_QUOTA=3 EX_CLIENT=4 EX_SERVER=5
 readonly MAX_ATTEMPTS=3 MAX_RETRY_AFTER=30
 readonly TOKEN_RE='^[A-Za-z0-9._~+/=-]+$'
-readonly PATH_RE='^(/decoder)?/api/v[0-9]+/[^[:space:][:cntrl:]]*$'
+readonly PATH_RE='^(/decoder|/queue)?/api/v[0-9]+/[^[:space:][:cntrl:]]*$'
 readonly DOT_SEGMENT_RE='/(\.|%2[eE]){1,2}/'
 readonly ENCODED_SEPARATOR_RE='%2[fF]|%5[cC]|[\]'
 
@@ -17,7 +20,8 @@ usage() {
   cat >&2 <<'EOF'
 usage: safe-api.sh <chain> <METHOD> <path> [body] [--each <address>...]
   chain   chain slug, for example sep or eth (see README)
-  path    /api/v1/... or /api/v2/...; /decoder/api/v1/... for the Safe Decoder Service;
+  path    /api/v1/... or /api/v2/... for the Safe Transaction Service; /queue/api/v1/... for the
+          Safe Queue Service; /decoder/api/v1/... for the Safe Decoder Service;
           with --each, {safe} is replaced by each address
   body    JSON string, @file, or - for stdin
 EOF
@@ -62,18 +66,31 @@ if [ "$each" = 1 ]; then
   done
 fi
 
+check_url() {
+  [[ $2 =~ ^https?://[^[:space:][:cntrl:]]+$ ]] ||
+    die "$1 must be an http(s):// URL with no spaces or control characters"
+}
+
 key=""
 if [ -n "${SAFE_TX_SERVICE_URL:-}" ]; then
   [[ $path != /decoder/* ]] || die "The decoder is hosted only: unset SAFE_TX_SERVICE_URL."
-  [[ $SAFE_TX_SERVICE_URL =~ ^https?://[^[:space:][:cntrl:]]+$ ]] ||
-    die "SAFE_TX_SERVICE_URL must be an http(s):// URL with no spaces or control characters"
+  check_url SAFE_TX_SERVICE_URL "$SAFE_TX_SERVICE_URL"
   base=${SAFE_TX_SERVICE_URL%/}
+  if [[ $path == /queue/* ]]; then
+    [ -n "${SAFE_QUEUE_SERVICE_URL:-}" ] ||
+      die "SAFE_TX_SERVICE_URL is set: set SAFE_QUEUE_SERVICE_URL to the Safe Queue Service too."
+    check_url SAFE_QUEUE_SERVICE_URL "$SAFE_QUEUE_SERVICE_URL"
+    base=${SAFE_QUEUE_SERVICE_URL%/}
+    path=${path#/queue}
+  fi
   [ -z "${SAFE_API_KEY:-}" ] || note "SAFE_TX_SERVICE_URL is set: SAFE_API_KEY is not sent."
 else
+  [ -z "${SAFE_QUEUE_SERVICE_URL:-}" ] ||
+    die "SAFE_QUEUE_SERVICE_URL works only together with SAFE_TX_SERVICE_URL: set both or neither."
   key=${SAFE_API_KEY:-}
   [ -n "$key" ] || missing_key
   [[ $key =~ $TOKEN_RE ]] || die "SAFE_API_KEY is not a valid bearer token"
-  case $path in /decoder/*) base=$API ;; *) base="$API/tx-service/$chain" ;; esac
+  case $path in /decoder/* | /queue/*) base=$API ;; *) base="$API/tx-service/$chain" ;; esac
 fi
 
 tmp=$(mktemp -d)
@@ -205,7 +222,8 @@ outcome() {
   case $status in
     2??) return 0 ;;
     429) quota_message; return "$EX_QUOTA" ;;
-    3??) note "Redirected: add the trailing slash to the path."; return "$EX_CLIENT" ;;
+    3??) note "Redirected: check the trailing slash (Transaction Service paths end with /," \
+      "Queue Service paths do not)."; return "$EX_CLIENT" ;;
     401 | 403) note "Check SAFE_API_KEY and the chain slug."; return "$EX_CLIENT" ;;
     404) note "Not found: unknown address, chain slug or selector."; return "$EX_CLIENT" ;;
     4??) note "Rejected: the body on stdout says why."; return "$EX_CLIENT" ;;
@@ -228,6 +246,11 @@ if [ "$each" = 0 ]; then
   request "$path"
   rc=0
   outcome "$path" || rc=$?
+  # scripts/lib.ts asks for the final HTTP status (000: no response) on fd 3. The external
+  # printf: bash 3.2 keeps a failed builtin write in its stdout buffer.
+  if [ "${SAFE_API_STATUS_FD:-}" = 3 ]; then
+    { env printf '%s\n' "$status" >&3; } 2>/dev/null || true
+  fi
   cat "$tmp/body"
   exit "$rc"
 fi

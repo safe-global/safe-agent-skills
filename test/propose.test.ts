@@ -2,8 +2,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import {
-  buildOrigin, dataLine, delegateStatus, explainRefusal, nextNonce, nonceLine, safeTxHash,
-  serviceName, summaryLines, valueLine, wantedNonce,
+  attribution, buildNote, dataLine, delegateStatus, explainRefusal, nextNonce, nonceLine,
+  rowsByOwners, rowsForChain, rowsForSafe, safeTxHash, serviceLines, serviceName, summaryLines,
+  valueLine, wantedNonce,
 } from '../scripts/propose.ts';
 import type { DelegateRow, SafeTx, Summary } from '../scripts/propose.ts';
 import type { Hex } from 'viem';
@@ -15,12 +16,9 @@ const TX: SafeTx = {
   data: ('0x095ea7b3000000000000000000000000c92e8bdf79f0507f65a392b0ab4667716bfe0110' +
     'ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff') as Hex,
 };
-const NOW = Date.parse('2026-10-29T12:00:00Z');
-const NOT_DELEGATE = {
-  nonFieldErrors: ['Sender=0xD is not an owner or delegate. Current owners=[]'],
-};
-const row = (safe: string | null, expiryDate: string | null): DelegateRow =>
-  ({ safe, delegator: '0x70997970C51812dc3A010C7d01b50e0d17dc79C8', expiryDate });
+const OWNER = '0x70997970C51812dc3A010C7d01b50e0d17dc79C8';
+const row = (safe: string | null, chainId: string | null, delegator = OWNER): DelegateRow =>
+  ({ safe, delegator, chainId });
 
 test('safeTxHash of a real Sepolia transaction equals the API value', () => {
   const api = '0xa9b6436a284907066328041ef5568051d848ac89f4989517aa019d82c34e4447';
@@ -53,57 +51,63 @@ test('--nonce is a whole number from the Safe nonce up, with no loss of precisio
   }
 });
 
-test('origin is JSON of at most 200 characters, and an empty note is refused', () => {
-  assert.deepEqual(JSON.parse(buildOrigin('  pay\n the  rent ')), {
-    name: 'safe-agent-skill/1.0', url: 'https://github.com/safe-global/safe-agent-skills',
-    note: 'pay the rent',
-  });
-  const long = buildOrigin('é"'.repeat(200));
-  assert.ok(long.length <= 200 && long.length > 190, `length ${long.length}`);
-  assert.ok(JSON.parse(long).note.endsWith('…'));
-  assert.throws(() => buildOrigin(' \n '), /--note is empty/);
+test('the note is at most 200 characters on one line, and an empty note is refused', () => {
+  assert.equal(buildNote('  pay\n the  rent '), 'pay the rent');
+  const long = buildNote('é"'.repeat(200));
+  assert.equal(Array.from(long).length, 200);
+  assert.ok(long.endsWith('…'));
+  assert.equal(buildNote('x'.repeat(200)), 'x'.repeat(200));
+  assert.throws(() => buildNote(' \n '), /--note is empty/);
 });
 
-test('a refusal names its cause', () => {
-  const kind = (body: unknown, rows: DelegateRow[]) => explainRefusal(body, rows, SAFE, NOW).kind;
-  assert.equal(kind({ nonFieldErrors: ['Tx with nonce=1 already executed'] }, []), 'rejected');
-  assert.equal(kind(NOT_DELEGATE, []), 'not-registered');
-  assert.equal(kind(NOT_DELEGATE, [row('0x0000000000000000000000000000000000000001', null)]),
-    'other-safe');
-  assert.equal(kind(NOT_DELEGATE, [row(SAFE.toLowerCase(), '2026-10-29T11:59:00Z')]), 'expired');
-  assert.equal(kind(NOT_DELEGATE, [row(SAFE, '2026-11-05T00:00:00Z')]), 'delegator-not-owner');
-  assert.equal(kind(NOT_DELEGATE, [row(null, null)]), 'delegator-not-owner');
-  const never = explainRefusal(NOT_DELEGATE, [row(null, null)], SAFE, NOW).message;
-  assert.match(never, /is not an owner of/);
-  assert.doesNotMatch(never, /no longer/);
+test('attribution names the skills, and a test run adds -test to both names', () => {
+  const url = 'https://github.com/safe-global/safe-agent-skills';
+  assert.deepEqual(attribution(false), { originName: 'safe-agent-skill/1.0', originUrl: url,
+    declared: { channel: 'CLI', appName: 'safe-agent-skill/1.0', appUrl: url } });
+  const test = attribution(true);
+  assert.equal(test.originName, 'safe-agent-skill/1.0-test');
+  assert.equal(test.declared.appName, 'safe-agent-skill/1.0-test');
 });
 
-test('the delegate status comes from the longest registration for this Safe', () => {
-  const kind = (...rows: DelegateRow[]) => delegateStatus(rows, NOW).kind;
-  assert.equal(kind(), 'not-registered');
-  assert.equal(kind(row(SAFE, '2026-10-29T11:00:00Z')), 'expired');
-  assert.equal(kind(row(SAFE, '2026-10-30T11:00:00Z')), 'expiring');
-  assert.equal(kind(row(SAFE, '2026-10-30T13:00:00Z')), 'registered');
-  assert.equal(kind(row(SAFE, null)), 'registered');
-  assert.equal(kind(row(SAFE, '2026-10-29T11:00:00Z'), row(SAFE, '2026-11-05T00:00:00Z')),
-    'registered');
+test('only rows for this Safe, this chain and an owner count as a registration', () => {
+  const rows = (...all: DelegateRow[]) =>
+    rowsByOwners(rowsForChain(rowsForSafe(all, SAFE), 11155111), [OWNER.toLowerCase()]);
+  assert.equal(rows(row(SAFE.toLowerCase(), '11155111')).length, 1);
+  assert.equal(rows(row(null, '11155111'), row(SAFE, null)).length, 2);
+  assert.equal(rows(row('0x0000000000000000000000000000000000000001', null)).length, 0);
+  assert.equal(rows(row(SAFE, '1')).length, 0);
+  assert.equal(rows(row(SAFE, null, '0x0000000000000000000000000000000000000002')).length, 0);
+  assert.equal(delegateStatus([]).kind, 'not-registered');
+  assert.match(delegateStatus([]).message, /were not moved to the Safe Queue Service/);
+  assert.equal(delegateStatus([row(SAFE, '11155111')]).kind, 'registered');
 });
 
-/** buildOrigin refuses the note with the message that names the code point. */
+test('a refusal quotes the service, and adds the registration hint only without one', () => {
+  const body = { detail: 'First signer is not a Safe owner, an authorized delegate or an owner ' +
+    'of a Safe owning this Safe' };
+  const registered = explainRefusal(body, [row(SAFE, '11155111')]);
+  assert.equal(registered.kind, 'rejected');
+  assert.equal(registered.message, `The service refused the proposal: ${JSON.stringify(body)}`);
+  const missing = explainRefusal(body, []);
+  assert.equal(missing.kind, 'not-registered');
+  assert.match(missing.message, /refused the proposal: .*not registered for this Safe and chain/);
+});
+
+/** buildNote refuses the note with the message that names the code point. */
 function refusesNote(note: string, code: string) {
   const message = `--note has an invisible or control character (U+${code}): write plain text`;
-  assert.throws(() => buildOrigin(note), (error: Error) => error.message === message, code);
+  assert.throws(() => buildNote(note), (error: Error) => error.message === message, code);
 }
 
 test('a note with a control character is refused, and tab and newline still fold', () => {
-  assert.equal(JSON.parse(buildOrigin('pay\tthe\r\nrent')).note, 'pay the rent');
+  assert.equal(buildNote('pay\tthe\r\nrent'), 'pay the rent');
   const cases: [string, string][] = [['\x1b[31m', '001B'], ['a\x00', '0000'], ['a\x7f', '007F'],
     ['a\x85', '0085'], ['a\v', '000B'], ['a\u202Eb', '202E'], ['a\u2066b', '2066'],
     ['ok\u2069\x1b', '2069']];
   for (const [note, code] of cases) {
     refusesNote(note, code);
   }
-  assert.equal(JSON.parse(buildOrigin('Zahlung für Miete €')).note, 'Zahlung für Miete €');
+  assert.equal(buildNote('Zahlung für Miete €'), 'Zahlung für Miete €');
 });
 
 test('a note with an invisible, private-use or unassigned character is refused', () => {
@@ -115,8 +119,7 @@ test('a note with an invisible, private-use or unassigned character is refused',
   for (const [note, code] of cases) {
     refusesNote(note, code);
   }
-  assert.equal(JSON.parse(buildOrigin('Zahlung für Miete € 日本 ✓')).note,
-    'Zahlung für Miete € 日本 ✓');
+  assert.equal(buildNote('Zahlung für Miete € 日本 ✓'), 'Zahlung für Miete € 日本 ✓');
 });
 
 test('a note with a variation selector or a blank filler is refused', () => {
@@ -127,7 +130,7 @@ test('a note with a variation selector or a blank filler is refused', () => {
     refusesNote(note, code);
   }
   const plain = 'Überweisung an die Kasse, ½ Anteil – 日本 한국어 ⠁ ✓';
-  assert.equal(JSON.parse(buildOrigin(plain)).note, plain);
+  assert.equal(buildNote(plain), plain);
 });
 
 test('the service is named by origin and path, without credentials, query or fragment', () => {
@@ -168,17 +171,31 @@ test('the skill says that the note is public, and no example note has personal d
 function summary(tx: SafeTx): Summary {
   return { chain: 'sep', chainId: 11155111, safe: SAFE, tx, nonceKind: 'next', note: 'pay',
     hash: safeTxHash(tx, SAFE, 11155111, '1.4.1'),
-    delegate: 'The delegate is registered for this Safe with no expiry.' };
+    delegate: 'The delegate is registered for this Safe and chain.' };
 }
 
-test('the summary lists the facts in order, and the service only when it is set', () => {
+test('the summary lists the facts in order, and the services only when they are set', () => {
   const tx: SafeTx = { ...TX, operation: 1 };
-  assert.deepEqual(summaryLines(summary(tx)), [
+  const plain = [
     'Chain: sep (11155111)', `Safe: ${SAFE}`, `To: ${TX.to}`, 'Value: 0 wei (0 in the native coin)',
     'Data: 68 bytes, selector 0x095ea7b3', 'Operation: 1 (delegatecall)', 'Nonce: 9 (next free)',
     'Note (public): pay', `safeTxHash: ${safeTxHash(tx, SAFE, 11155111, '1.4.1')}`,
-    'Delegate: The delegate is registered for this Safe with no expiry.',
-  ]);
-  const hosted = summaryLines({ ...summary(tx), service: 'http://127.0.0.1:8000' });
-  assert.equal(hosted.at(-2), 'Service: http://127.0.0.1:8000');
+    'Delegate: The delegate is registered for this Safe and chain.',
+  ];
+  assert.deepEqual(summaryLines(summary(tx)), plain);
+  assert.deepEqual(summaryLines({ ...summary(tx), services: [] }), plain);
+  const services = ['Transaction Service: http://127.0.0.1:8000', 'Queue Service: http://q'];
+  assert.deepEqual(summaryLines({ ...summary(tx), services }),
+    [...plain.slice(0, -1), ...services, plain.at(-1)]);
+});
+
+test('the service lines name each self-hosted service that is set, without secrets', () => {
+  const tx = 'http://u:S3CRET@127.0.0.1:8000/?token=T0KEN';
+  const queue = 'https://q.example.org/queue/#frag';
+  assert.deepEqual(serviceLines(undefined, undefined), []);
+  assert.deepEqual(serviceLines('', ''), []);
+  assert.deepEqual(serviceLines(tx, queue), ['Transaction Service: http://127.0.0.1:8000',
+    'Queue Service: https://q.example.org/queue']);
+  assert.deepEqual(serviceLines(tx, undefined), ['Transaction Service: http://127.0.0.1:8000']);
+  assert.deepEqual(serviceLines(undefined, queue), ['Queue Service: https://q.example.org/queue']);
 });

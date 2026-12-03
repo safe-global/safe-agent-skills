@@ -3,12 +3,15 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  closeSync, existsSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync,
+} from 'node:fs';
 import { createServer } from 'node:http';
 import type { IncomingHttpHeaders, IncomingMessage, ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { Readable } from 'node:stream';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { TLSSocket } from 'node:tls';
 import { fileURLToPath } from 'node:url';
@@ -21,7 +24,8 @@ const ESTIMATE = `/api/v1/safes/${SAFES[0]}/multisig-transactions/estimations/`;
 const BODY = `{"to":"${SAFES[1]}","value":"0","operation":0}`;
 const DIR = mkdtempSync(join(tmpdir(), 'safe-api-'));
 
-type Reply = { status: number; headers?: Record<string, string>; body?: string; delayMs?: number };
+type Reply = { status: number; headers?: Record<string, string>; body?: string; delayMs?: number;
+  cut?: boolean };
 type Seen = { method: string; url: string; headers: IncomingHttpHeaders; body: string; at: number };
 type Result = { code: number | null; stdout: string; stderr: string };
 
@@ -39,6 +43,12 @@ function stub(req: IncomingMessage, res: ServerResponse) {
     setTimeout(() => {
       if (reply.status === 0) return void req.socket.destroy();
       res.writeHead(reply.status, reply.headers);
+      // cut: the headers arrive, then the connection closes before the body. end(), not
+      // destroy(): destroy() can drop the headers still in the write buffer.
+      if (reply.cut) {
+        res.flushHeaders();
+        return void req.socket.end();
+      }
       res.end(reply.body ?? '');
     }, reply.delayMs ?? 0);
   });
@@ -80,6 +90,10 @@ const local = (): Record<string, string> => ({ SAFE_TX_SERVICE_URL: `${origin}/t
 
 async function run(args: string[], env = hosted(), input = ''): Promise<Result> {
   const child = spawn('bash', [SCRIPT, ...args], { env: { PATH: process.env.PATH ?? '', ...env } });
+  // A script that refuses its input exits before it reads stdin; that write may fail with EPIPE.
+  child.stdin.on('error', (error: NodeJS.ErrnoException) => {
+    if (error.code !== 'EPIPE') throw error;
+  });
   child.stdin.end(input);
   let stdout = '';
   let stderr = '';
@@ -187,6 +201,114 @@ test('/decoder paths go only to the hosted Safe Decoder Service', async () => {
   assert.equal(seen.length, 1);
 });
 
+test('/queue paths go to the hosted Safe Queue Service with the key', async () => {
+  const r = await run(['sep', 'GET', '/queue/api/v1/delegates?safe=' + SAFES[0]]);
+  assert.equal(r.code, 0);
+  assert.equal(seen[0].url, `/queue/api/v1/delegates?safe=${SAFES[0]}`);
+  assert.equal(seen[0].headers.authorization, `Bearer ${KEY}`);
+});
+
+test('a self-hosted Transaction Service needs SAFE_QUEUE_SERVICE_URL for /queue paths',
+  async () => {
+    const path = '/queue/api/v1/delegates?safe=' + SAFES[0];
+    const missing = await run(['gno', 'GET', path], { ...local(), SAFE_API_KEY: KEY });
+    assert.equal(missing.code, 2);
+    assert.match(missing.stderr, /set SAFE_QUEUE_SERVICE_URL/);
+    const alone = await run(['gno', 'GET', path],
+      { ...hosted(), SAFE_QUEUE_SERVICE_URL: `${origin}/queue-base` });
+    assert.equal(alone.code, 2);
+    assert.match(alone.stderr, /set both or neither/);
+    const bad = await run(['gno', 'GET', path], { ...local(), SAFE_QUEUE_SERVICE_URL: 'ftp://x' });
+    assert.equal(bad.code, 2);
+    assert.match(bad.stderr, /SAFE_QUEUE_SERVICE_URL must be/);
+    assert.equal(seen.length, 0);
+    const both = { ...local(), SAFE_QUEUE_SERVICE_URL: `${origin}/queue-base/`, SAFE_API_KEY: KEY };
+    assert.equal((await run(['gno', 'GET', path], both)).code, 0);
+    assert.equal(seen[0].url, `/queue-base/api/v1/delegates?safe=${SAFES[0]}`);
+    assert.equal(seen[0].headers.authorization, undefined);
+  });
+
+test('SAFE_AGENT_SKILL_TEST=1 marks the User-Agent as test traffic', async () => {
+  assert.equal((await run(['sep', 'GET', '/api/v1/about/'],
+    { ...hosted(), SAFE_AGENT_SKILL_TEST: '1' })).code, 0);
+  assert.equal(seen[0].headers['user-agent'],
+    'safe-agent-skill/1.0 (+https://github.com/safe-global/safe-agent-skills; test)');
+});
+
+/** Runs the script with fd 3 open, as scripts/lib.ts does; returns the exit code and fd 3. */
+async function runWithFd3(args: string[], env: Record<string, string>) {
+  const child = spawn('bash', [SCRIPT, ...args], { env: { PATH: process.env.PATH ?? '', ...env },
+    stdio: ['pipe', 'pipe', 'pipe', 'pipe'] });
+  child.stdin?.end();
+  let fd3 = '';
+  (child.stdio[3] as Readable).on('data', (chunk: Buffer) => (fd3 += chunk));
+  child.stdout?.resume();
+  child.stderr?.resume();
+  const [code] = (await once(child, 'close')) as [number | null];
+  return { code, fd3 };
+}
+
+test('with SAFE_API_STATUS_FD=3 the final HTTP status goes to fd 3 for every outcome',
+  async () => {
+    const get = ['gno', 'GET', '/api/v1/about/'];
+    const post = ['gno', 'POST', ESTIMATE, BODY];
+    const now = { 'retry-after': '0' };
+    const cases: [string, Reply[], string[], number, string][] = [
+      ['200', [{ status: 200, body: '{}' }], get, 0, '200\n'],
+      ['201', [{ status: 201, body: '{}' }], post, 0, '201\n'],
+      ['204', [{ status: 204 }], ['gno', 'DELETE', '/api/v1/about/'], 0, '204\n'],
+      ['301', [{ status: 301, headers: { location: '/x' } }], get, 4, '301\n'],
+      ['403', [{ status: 403, body: '{}' }], get, 4, '403\n'],
+      ['404', [{ status: 404, body: '{}' }], get, 4, '404\n'],
+      ['409', [{ status: 409, body: '{"detail":"exists"}' }], post, 4, '409\n'],
+      ['422', [{ status: 422, body: '{"detail":"no"}' }], post, 4, '422\n'],
+      ['429 x3', [1, 2, 3].map(() => ({ status: 429, headers: now })), get, 3, '429\n'],
+      ['503 then 200', [{ status: 503, headers: now }, { status: 200, body: '{}' }], get, 0,
+        '200\n'],
+      ['500 on POST', [{ status: 500, body: '{}' }], post, 5, '500\n'],
+      ['dropped connection', [{ status: 0 }], post, 5, '000\n'],
+      ['409 cut after the headers', [{ status: 409, cut: true }], post, 5, '409\n'],
+    ];
+    for (const [name, reply, args, code, fd3] of cases) {
+      replies = reply;
+      const r = await runWithFd3(args, { ...local(), SAFE_API_STATUS_FD: '3' });
+      assert.deepEqual(r, { code, fd3 }, name);
+    }
+    const usage = await runWithFd3(['gno', 'GET', '/api/v1/../x/'],
+      { ...local(), SAFE_API_STATUS_FD: '3' });
+    assert.deepEqual(usage, { code: 2, fd3: '' }, 'no request, no status');
+    replies = [{ status: 409, body: '{}' }];
+    assert.deepEqual(await runWithFd3(post, local()), { code: 4, fd3: '' }, 'not asked for');
+  });
+
+test('a direct call with SAFE_API_STATUS_FD=3 but no fd 3 keeps its exit code and output',
+  async () => {
+    replies = [{ status: 409, body: '{"detail":"exists"}' }];
+    const r = await run(['gno', 'POST', ESTIMATE, BODY], { ...local(), SAFE_API_STATUS_FD: '3' });
+    assert.equal(r.code, 4);
+    assert.equal(r.stdout, '{"detail":"exists"}');
+    assert.doesNotMatch(r.stderr, /Bad file descriptor/);
+  });
+
+test('an fd 3 that cannot be written leaves stdout and the exit code unchanged', async () => {
+  // macOS ships bash 3.2 as /bin/bash; it buffers a failed builtin write into stdout.
+  const shells = ['bash', ...(existsSync('/bin/bash') ? ['/bin/bash'] : [])];
+  for (const shell of shells) {
+    replies = [{ status: 409, body: '{"detail":"exists"}' }];
+    const readOnly = openSync('/dev/null', 'r');
+    const env = { PATH: process.env.PATH ?? '', ...local(), SAFE_API_STATUS_FD: '3' };
+    const child = spawn(shell, [SCRIPT, 'gno', 'POST', ESTIMATE, BODY],
+      { env, stdio: ['pipe', 'pipe', 'pipe', readOnly] });
+    child.stdin?.end();
+    let stdout = '';
+    child.stdout?.on('data', (chunk: Buffer) => (stdout += chunk));
+    child.stderr?.resume();
+    const [code] = (await once(child, 'close')) as [number | null];
+    closeSync(readOnly);
+    assert.deepEqual({ code, stdout }, { code: 4, stdout: '{"detail":"exists"}' }, shell);
+  }
+});
+
 test('429 with Retry-After is retried after the delay, then succeeds', async () => {
   replies = [{ status: 429, headers: { 'retry-after': '1' } }, { status: 200, body: '{"a":1}' }];
   const r = await run(['sep', 'GET', '/api/v1/about/']);
@@ -272,7 +394,7 @@ test('a redirect exits with the client code and the trailing-slash hint', async 
   replies = [{ status: 301, headers: { location: '/tx-service/sep/api/v1/about/' } }];
   const r = await run(['sep', 'GET', '/api/v1/about']);
   assert.equal(r.code, 4);
-  assert.match(r.stderr, /add the trailing slash/);
+  assert.match(r.stderr, /check the trailing slash/);
 });
 
 test('a connection dropped after the request exits with the network code', async () => {

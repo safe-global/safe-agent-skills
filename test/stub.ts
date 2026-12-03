@@ -9,7 +9,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { getAddress } from 'viem';
+import type { Address, Hex } from 'viem';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
+import { safeTxHash } from '../scripts/propose.ts';
 
 // The scripts run from a copy whose path has a space and a non-ASCII letter.
 const REPO = fileURLToPath(new URL('..', import.meta.url));
@@ -25,30 +27,49 @@ export const OWNER = privateKeyToAccount(OWNER_KEY);
 export const DELEGATE_KEY = generatePrivateKey();
 export const DELEGATE = privateKeyToAccount(DELEGATE_KEY).address;
 export const SAFE = getAddress(`0x${'5a'.repeat(20)}`);
-export const QUEUE = `/api/v2/safes/${SAFE}/multisig-transactions/`;
 export const CHAIN_ID = 31337;
-export const DAY_MS = 24 * 3600 * 1000;
+export const MULTISIG = '/queue/api/v1/multisig-transactions';
+export const PENDING = `/queue/api/v1/safes/${SAFE}/multisig-transactions`;
+export const DELEGATES = '/queue/api/v1/delegates';
 export const TO = `0x${'7'.repeat(40)}`;
 export const AS_DELEGATE = { SAFE_DELEGATE_PRIVATE_KEY: DELEGATE_KEY };
 export const AS_OWNER = { TEST_OWNER_KEY: OWNER_KEY };
 
-export type Reply = { status: number; body?: unknown; headers?: Record<string, string> };
+/** cut: send the status line and headers, then drop the connection before the body. */
+export type Reply = { status: number; body?: unknown; headers?: Record<string, string>;
+  cut?: boolean };
 export type Seen = { method: string; url: string; body: string };
 /** A fixed reply, or one computed from the request (for example from what was POSTed). */
 export type Route = Reply | ((request: Seen) => Reply);
 export type Result = { code: number | null; stdout: string; stderr: string };
 
+type Posted = { safe: Address; chainId: number; to: Address; value: string; data: Hex | null;
+  operation: 0 | 1; nonce: number; signatures?: Hex[] };
+
+/** The proposal as the service stores it: the POSTed fields, its safeTxHash and who proposed. */
+export function stored(posted: string) {
+  const { signatures, ...p } = JSON.parse(posted) as Posted;
+  const tx = { to: p.to, value: BigInt(p.value), data: p.data ?? '0x', operation: p.operation,
+    nonce: BigInt(p.nonce) };
+  return { ...p, safeTxHash: safeTxHash(tx, p.safe, p.chainId, '1.4.1'),
+    chainId: String(p.chainId), nonce: String(p.nonce), proposer: OWNER.address,
+    proposedVia: 'DELEGATE', proposedBy: DELEGATE, confirmations: [] };
+}
+
 function defaults(): Map<string, Route> {
-  const row = { safe: SAFE, delegate: DELEGATE, delegator: OWNER.address, label: 'test',
-    expiryDate: new Date(Date.now() + 7 * DAY_MS).toISOString() };
+  const row = { safe: SAFE, delegate: DELEGATE, delegator: OWNER.address,
+    chainId: String(CHAIN_ID), label: 'test' };
+  const none = { status: 200, body: { count: 0, results: [] } };
   return new Map<string, Route>(Object.entries({
     'GET /api/v1/about/ethereum-rpc/': { status: 200, body: { chain_id: CHAIN_ID } },
     [`GET /api/v1/safes/${SAFE}/`]: { status: 200,
-      body: { nonce: '5', owners: [OWNER.address], version: '1.4.1' } },
-    [`GET ${QUEUE}`]: { status: 200, body: { results: [] } },
-    'GET /api/v2/delegates/': { status: 200, body: { results: [row] } },
-    [`POST ${QUEUE}`]: { status: 201 },
-    'POST /api/v2/delegates/': { status: 201 },
+      body: { nonce: '5', threshold: 2, owners: [OWNER.address], version: '1.4.1' } },
+    [`GET ${MULTISIG}/queue`]: none,
+    [`GET ${PENDING}`]: none,
+    [`GET ${DELEGATES}`]: { status: 200, body: { results: [row] } },
+    [`POST ${MULTISIG}`]: (request: Seen) => ({ status: 201, body: stored(request.body) }),
+    [`POST ${DELEGATES}`]: { status: 201 },
+    [`DELETE ${DELEGATES}`]: { status: 204 },
   }));
 }
 
@@ -73,11 +94,18 @@ const server = createServer((req, res) => {
   req.on('end', () => {
     const { method = '' } = req;
     // A service URL with a query (?token=…) puts that query before every path; drop it.
-    const url = (req.url ?? '').replace(/^\/\?[^/]*/, '');
+    const url = (req.url ?? '').replace(/\/?\?[^/?]*(?=\/)/, '');
     const request = { method, url, body };
     seen.push(request);
     const reply = replyTo(request);
+    // Status 0: the connection drops after the request, with no response.
+    if (reply.status === 0) return void req.socket.destroy();
     res.writeHead(reply.status, { 'content-type': 'application/json', ...reply.headers });
+    if (reply.cut) {
+      // end(), not destroy(): destroy() can drop the headers still in the write buffer.
+      res.flushHeaders();
+      return void req.socket.end();
+    }
     res.end(reply.body === undefined ? '' : JSON.stringify(reply.body));
   });
 });
@@ -102,7 +130,8 @@ beforeEach(() => {
 
 export async function run(script: string, args: string[], env: Record<string, string> = {}) {
   const child = spawn(process.execPath, [join(ROOT, 'scripts', script), ...args], {
-    env: { PATH: process.env.PATH ?? '', HOME: DIR, SAFE_TX_SERVICE_URL: base, ...env },
+    env: { PATH: process.env.PATH ?? '', HOME: DIR, SAFE_TX_SERVICE_URL: base,
+      SAFE_QUEUE_SERVICE_URL: `${base}/queue`, ...env },
   });
   child.stdin.end();
   let stdout = '';
