@@ -17,9 +17,9 @@ export type OwnerChange = { swap: [Address, Address] } | { add: Address; thresho
 type Args = Record<string, Address | number>;
 type Plan = { data: Hex; method: string; args: Args; prevOwner: Address | null;
   owners: Address[]; threshold: number; notes: string[] };
-type Built = { data: Hex; summary: string[]; prevOwner: Address | null;
+export type Built = { data: Hex; summary: string[]; prevOwner: Address | null;
   change: { method: string; args: Args; ownersAfter: Address[]; thresholdAfter: number } };
-type At = { safe: Address; chain: string; tag: Hex };
+type At = { safe: Address; chain: string; tag: Hex; deadline?: AbortSignal };
 
 // SENTINEL_OWNERS of OwnerManager: the head of the linked list of owners.
 const SENTINEL: Address = '0x0000000000000000000000000000000000000001';
@@ -63,7 +63,7 @@ function checkVersion(version: string | null, where: string): string {
 async function callSafe(ep: RpcEndpoint, at: At, name: string, data: Hex) {
   const notSafe = (why: string) =>
     refused(`${at.safe} on ${at.chain} is not a set-up Safe: ${name} failed (${why})`);
-  const answer = await rpc(ep, 'eth_call', [{ to: at.safe, data }, at.tag]).catch(
+  const answer = await rpc(ep, 'eth_call', [{ to: at.safe, data }, at.tag], at.deadline).catch(
     (error: unknown) => {
       const evm = error instanceof CliError && error.code === 'rejected' ?
         EVM_ERROR_RE.exec(error.message)?.[1] : undefined;
@@ -114,23 +114,24 @@ function checkState(ep: RpcEndpoint, owners: readonly Address[], threshold: bigi
  * code at the Safe and of its VERSION() (1.3.0 or later). VERSION(), getOwners() and
  * getThreshold() read the same block: the latest one when the read starts. A revert or an EVM
  * error of these calls, and an account with an EIP-7702 delegation, are refused. */
-export async function readOwners(ep: RpcEndpoint, chain: string,
-  safe: Address): Promise<OwnerState> {
+export async function readOwners(ep: RpcEndpoint, chain: string, safe: Address,
+  deadline?: AbortSignal): Promise<OwnerState> {
   const chainId = chainIdOf(chain);
-  const id = BigInt(resultOf(ep, 'eth_chainId', await rpc(ep, 'eth_chainId', []), QUANTITY_RE));
+  const id = BigInt(resultOf(ep, 'eth_chainId', await rpc(ep, 'eth_chainId', [], deadline),
+    QUANTITY_RE));
   if (id !== BigInt(chainId)) {
     throw refused(`the RPC ${ep.host} serves chain ${id}, not ${chain} (${chainId}). ` +
       'Nothing was built.');
   }
-  const code = await codeAt(ep, safe);
+  const code = await codeAt(ep, safe, deadline);
   if (code === '0x') throw refused(`no contract at ${safe} on ${chain}`);
   if (code.toLowerCase().startsWith(DELEGATION)) {
     throw refused(`${safe} on ${chain} is an account with an EIP-7702 delegation, not a Safe ` +
       'proxy: its key can act alone');
   }
-  const block = BigInt(resultOf(ep, 'eth_blockNumber', await rpc(ep, 'eth_blockNumber', []),
-    QUANTITY_RE));
-  const at: At = { safe, chain, tag: `0x${block.toString(16)}` };
+  const block = BigInt(resultOf(ep, 'eth_blockNumber',
+    await rpc(ep, 'eth_blockNumber', [], deadline), QUANTITY_RE));
+  const at: At = { safe, chain, tag: `0x${block.toString(16)}`, deadline };
   const version = checkVersion(versionOf(await callSafe(ep, at, 'VERSION()', VERSION_CALL)),
     `${safe} on ${chain}`);
   const owners = await view(ep, at, 'getOwners');
@@ -252,7 +253,7 @@ function swapPair(values: Values): [Address, Address] {
   return [address({ swap: parts[0] }, 'swap'), address({ swap: parts[1] }, 'swap')];
 }
 
-function readChange(values: Values): OwnerChange {
+export function readChange(values: Values): OwnerChange {
   const threshold = thresholdOption(values);
   const kinds = KINDS.filter((kind) => values[kind] !== undefined);
   if (kinds.length > 1) throw usage('give only one of --swap, --add and --remove');

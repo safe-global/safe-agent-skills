@@ -38,9 +38,10 @@ export const AS_OWNER = { TEST_OWNER_KEY: OWNER_KEY };
 const API = 'https://api.safe.global';
 const CONFIG = 'https://safe-config.safe.global';
 
-/** cut: send the status line and headers, then drop the connection before the body. */
+/** cut: send the status line and headers, then drop the connection before the body; hang:
+ * never answer, until the client gives up. */
 export type Reply = { status: number; body?: unknown; headers?: Record<string, string>;
-  cut?: boolean };
+  cut?: boolean; hang?: boolean };
 export type Seen = { method: string; url: string; body: string };
 /** A fixed reply, or one computed from the request (for example from what was POSTed). */
 export type Route = Reply | ((request: Seen) => Reply);
@@ -111,6 +112,7 @@ const server = createServer((req, res) => {
     const reply = replyTo(request);
     // Status 0: the connection drops after the request, with no response.
     if (reply.status === 0) return void req.socket.destroy();
+    if (reply.hang) return;
     res.writeHead(reply.status, { 'content-type': 'application/json', ...reply.headers });
     if (reply.cut) {
       // end(), not destroy(): destroy() can drop the headers still in the write buffer.
