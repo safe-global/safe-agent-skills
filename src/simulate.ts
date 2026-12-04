@@ -23,10 +23,10 @@ const MULTISEND = new Set(['0xA238CBeb142c10Ef7Ad8442C6D1f9E89e07e7761',
 const ABI = parseAbi(['function VERSION() view returns (string)',
   'function simulateAndRevert(address targetContract, bytes calldataPayload)',
   'function simulate(address, uint256, bytes, uint8) returns (uint256, bool, bytes)']);
-const VERSION_CALL = encodeFunctionData({ abi: ABI, functionName: 'VERSION' });
+export const VERSION_CALL = encodeFunctionData({ abi: ABI, functionName: 'VERSION' });
 const HEX_RE = /^0x(?:[0-9a-fA-F]{2})*$/;
-const QUANTITY_RE = /^0x[0-9a-fA-F]{1,64}$/;
-const WEI_RE = /^[0-9]{1,78}$/;
+export const QUANTITY_RE = /^0x[0-9a-fA-F]{1,64}$/;
+export const WEI_RE = /^[0-9]{1,78}$/;
 const VERSION_RE = /^(\d{1,6})\.(\d{1,6})\.\d{1,6}$/;
 const HEAD_HEX_CHARS = 128;
 const MIN_PAYLOAD_BYTES = 128n;
@@ -38,14 +38,14 @@ const usage = (message: string) => new CliError('usage', message);
 const refused = (message: string) => new CliError('refused', message);
 const unexpected = (why: string) =>
   new CliError('server_error', `unexpected answer from simulateAndRevert: ${why}`);
-const isHex = (value: unknown, re = HEX_RE): value is Hex => typeof value === 'string' &&
+export const isHex = (value: unknown, re = HEX_RE): value is Hex => typeof value === 'string' &&
   re.test(value);
-const option = (values: Values, name: string) => {
+export const option = (values: Values, name: string) => {
   const value = values[name];
   return typeof value === 'string' ? value : undefined;
 };
 
-function address(values: Values, name: string): Address {
+export function address(values: Values, name: string): Address {
   const value = option(values, name) ?? '';
   if (!isAddress(value)) throw usage(`--${name} is not an address with a valid checksum: ${value}`);
   return getAddress(value);
@@ -63,7 +63,7 @@ function calldata(values: Values): Hex {
   return data;
 }
 
-function rpcOption(values: Values): RpcEndpoint | null {
+export function rpcOption(values: Values): RpcEndpoint | null {
   const value = option(values, 'rpc-url');
   const ep = value === undefined ? null : endpoint(value);
   if (ep !== null || value === undefined) return ep;
@@ -77,7 +77,7 @@ function readInput(values: Values): Input {
     operation: values.delegatecall === true ? 1 : 0, ep: rpcOption(values) };
 }
 
-function resultOf(ep: RpcEndpoint, method: string, answer: RpcAnswer, re = HEX_RE): Hex {
+export function resultOf(ep: RpcEndpoint, method: string, answer: RpcAnswer, re = HEX_RE): Hex {
   const result = 'result' in answer ? answer.result : undefined;
   if (!isHex(result, re)) throw new CliError('server_error', `${ep.host} ${method}: not hex`);
   return result;
@@ -98,7 +98,7 @@ async function connect(input: Input, configUrl: string): Promise<RpcEndpoint> {
 }
 
 /** VERSION() of the contract, or null when it has none or it is not an ABI string. */
-function versionOf(answer: RpcAnswer): string | null {
+export function versionOf(answer: RpcAnswer): string | null {
   if (!('result' in answer) || !isHex(answer.result) || answer.result === '0x') return null;
   try {
     return decodeFunctionResult({ abi: ABI, functionName: 'VERSION', data: answer.result });

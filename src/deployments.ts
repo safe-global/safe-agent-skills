@@ -21,6 +21,19 @@ export const ACCESSORS: Record<Flavour, readonly Address[]> = {
     '0x4191E2e12E8BC5002424CE0c51f9947b02675a44'],
 };
 
+// MultiSendCallOnly in safe-deployments v1.3.0, v1.4.1 and v1.5.0 multi_send_call_only.json, by
+// the Safe version: evm is canonical, then eip155; zksync is the EraVM build (none in v1.5.0).
+export const MULTISEND_CALL_ONLY: Record<Flavour, ReadonlyMap<string, readonly Address[]>> = {
+  evm: new Map<string, readonly Address[]>([
+    ['1.3.0', ['0x40A2aCCbd92BCA938b02010E17A5b8929b49130D',
+      '0xA1dabEF33b3B82c7814B6D82A79e50F4AC44102B']],
+    ['1.4.1', ['0x9641d764fc13c8B624c04430C7356C1C7C8102e2']],
+    ['1.5.0', ['0xA83c336B20401Af773B6219BA5027174338D1836']]]),
+  zksync: new Map<string, readonly Address[]>([
+    ['1.3.0', ['0xf220D3b4DFb23C4ade8C88E526C1353AbAcbC38F']],
+    ['1.4.1', ['0x0408EF011960d02349d50286D20531229BCef773']]]),
+};
+
 /** An EraVM singleton: its Safe cannot delegatecall a contract of the evm flavour. */
 export const isZksyncSingleton = (address: string) =>
   ZKSYNC_SINGLETONS.has(address.toLowerCase());

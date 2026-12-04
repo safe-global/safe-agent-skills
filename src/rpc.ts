@@ -23,7 +23,7 @@ const URL_RE = /^https?:\/\/[^\s\p{Cc}]+$/u;
 
 type Fetched = { status: number; body: unknown } | { code: ErrorCode; why: string };
 
-const isObject = (value: unknown): value is Record<string, unknown> =>
+export const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
 /** The endpoint of an http(s) URL with a host and no user name or password; else null. */
@@ -86,7 +86,7 @@ async function fetchJson(url: string, body?: string): Promise<Fetched> {
   }
 }
 
-function parseJson(text: string): unknown {
+export function parseJson(text: string): unknown {
   try {
     return JSON.parse(text);
   } catch {
