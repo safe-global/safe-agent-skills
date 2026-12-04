@@ -3,8 +3,9 @@ import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { readFileSync } from 'node:fs';
+import { PassThrough } from 'node:stream';
 import { fileURLToPath } from 'node:url';
-import { COMMANDS, help, main, manifest, processIo } from '../src/cli.ts';
+import { COMMANDS, ask, help, main, manifest, processIo } from '../src/cli.ts';
 import type { Command, Context, Io, Values } from '../src/cli.ts';
 import { CliError, EXIT } from '../src/errors.ts';
 import type { ErrorCode } from '../src/errors.ts';
@@ -18,6 +19,7 @@ const CLI = fileURLToPath(new URL('../src/cli.ts', import.meta.url));
 const BIG = 2n ** 70n;
 const REFUSED = 'item writes. A run with --json or without a terminal needs --yes.';
 let runs: { name: string; values: Values; ctx: Context }[] = [];
+let asked: string[] = [];
 const HEAD = {
   name: 'safe',
   version: VERSION,
@@ -74,8 +76,10 @@ const REGISTRY = [READ, WRITE];
 
 async function call(argv: string[], isTTY = false, commands: Command[] = REGISTRY) {
   runs = [];
+  asked = [];
   const io: Captured = { stdout: '', stderr: '', isTTY,
-    out: (text) => { io.stdout += text; }, err: (text) => { io.stderr += text; } };
+    out: (text) => { io.stdout += text; }, err: (text) => { io.stderr += text; },
+    confirm: async (question) => asked.push(question) < 0 };
   const code = await main(argv, commands, io);
   return { code, stdout: io.stdout, stderr: io.stderr };
 }
@@ -184,6 +188,50 @@ test('a command that writes needs --yes with --json or without a terminal', asyn
   assert.equal(runs.length, 1);
   assert.deepEqual(await call(['item'], true), { code: 0, stdout: 'written\n', stderr: '' });
   assert.deepEqual([runs.length, runs[0]?.ctx.yes], [1, false]);
+});
+
+test('the preview option of a write lifts the --yes rule; the option alone does not', async () => {
+  const dry: Command = { ...WRITE, preview: 'dry', options: { dry: { type: 'boolean',
+    description: 'Write nothing.' }, other: { type: 'boolean', description: 'x' } } };
+  for (const tty of [false, true]) {
+    assert.equal((await call(['item', '--dry', '--json'], tty, [dry])).code, 0);
+    assert.equal((await call(['item', '--other', '--json'], tty, [dry])).code, 2);
+  }
+  assert.equal((await call(['item', '--dry'], false, [dry])).code, 0);
+  assert.equal((await call(['item'], false, [dry])).code, 2);
+  assert.equal(runs.length, 0);
+  assert.match(help([dry], dry), /\nWith --dry it writes nothing and needs no --yes\.\n/);
+  const wrong: Command[] = [{ ...dry, preview: 'json' }, { ...dry, preview: 'nope' },
+    { ...dry, preview: 'tag', options: { tag: { type: 'string', description: 'x' } } }];
+  for (const bad of wrong) {
+    assert.deepEqual(await call(['item', '--json'], true, [bad]), { code: 5, stderr: '',
+      stdout: `${JSON.stringify({ ok: false, error: { code: 'internal', message: 'internal ' +
+        `error: item has the preview --${bad.preview}, which is not a boolean option of the ` +
+        'command' } })}\n` });
+    assert.equal(runs.length, 0);
+  }
+});
+
+test('Ctrl-C at a terminal prompt means no', async () => {
+  const output = Object.assign(new PassThrough(), { isTTY: true, columns: 80 });
+  const input = new PassThrough();
+  const answer = ask('q? ', input, output);
+  input.write('\x03');
+  assert.equal(await answer, false);
+});
+
+test('text that a command writes through its Io gets the escapes of main()', async () => {
+  const echo: Command = { name: 'echo', summary: 'Echo.', writes: false, options: {},
+    async run(_values, ctx) {
+      ctx.io.out('a\rb\x1b[2K\n');
+      ctx.io.err('a\rb\x1b[2K\n');
+      await ctx.io.confirm('a\rb\x1b[2K?');
+      return { data: null, text: [] };
+    } };
+  const shown = 'a\\x0db\\x1b[2K';
+  assert.deepEqual(await call(['echo'], true, [echo]),
+    { code: 0, stdout: `${shown}\n`, stderr: `${shown}\n` });
+  assert.deepEqual(asked, [`${shown}?`]);
 });
 
 test('empty text prints nothing; --json prints undefined data as null', async () => {
@@ -303,15 +351,18 @@ test('a bad option table is an internal error, and the command does not run', as
 
 test('the Io of the process takes isTTY from stdin, not from stdout', () => {
   const saved = { stdin: process.stdin.isTTY, stdout: process.stdout.isTTY };
+  const stderr = process.stderr.isTTY;
   try {
     for (const tty of [true, false]) {
       Object.assign(process.stdin, { isTTY: tty });
       Object.assign(process.stdout, { isTTY: !tty });
+      Object.assign(process.stderr, { isTTY: true });
       assert.equal(processIo().isTTY, tty);
     }
   } finally {
     Object.assign(process.stdin, { isTTY: saved.stdin });
     Object.assign(process.stdout, { isTTY: saved.stdout });
+    Object.assign(process.stderr, { isTTY: stderr });
   }
 });
 
@@ -319,17 +370,23 @@ test('safe manifest describes the commands, options and codes', async () => {
   const r = await call(['manifest'], false, COMMANDS);
   assert.deepEqual([r.code, r.stderr], [0, '']);
   assert.equal(r.stdout, `${JSON.stringify(manifest(COMMANDS), null, 2)}\n`);
-  assert.deepEqual(contract(r.stdout), { ...HEAD,
-    commands: [{ name: 'manifest', summary: 'string', writes: false, options: [] }] });
-  const j = await call(['manifest', '--json'], false, COMMANDS);
-  assert.deepEqual(JSON.parse(j.stdout), { ok: true, data: manifest(COMMANDS) });
   const option = (name: string, type: string, required = false, multiple = false) =>
     ({ name, type, required, multiple, description: 'string' });
+  const propose = ['chain', 'safe', 'to', 'value', 'data', 'note', 'nonce', 'key-file',
+    'delegatecall', 'dry-run', 'expect-hash'].map((name) => option(name,
+    ['delegatecall', 'dry-run'].includes(name) ? 'boolean' : 'string',
+    ['chain', 'safe', 'to', 'note'].includes(name)));
+  assert.deepEqual(contract(r.stdout), { ...HEAD, commands: [
+    { name: 'manifest', summary: 'string', writes: false, preview: null, options: [] },
+    { name: 'tx propose', summary: 'string', writes: true, preview: 'dry-run', options: propose },
+  ] });
+  const j = await call(['manifest', '--json'], false, COMMANDS);
+  assert.deepEqual(JSON.parse(j.stdout), { ok: true, data: manifest(COMMANDS) });
   assert.deepEqual(contract(JSON.stringify(manifest(REGISTRY))), { ...HEAD, commands: [
-    { name: 'item show', summary: 'string', writes: false, options: [
+    { name: 'item show', summary: 'string', writes: false, preview: null, options: [
       option('id', 'string', true), option('tag', 'string', false, true),
       option('full', 'boolean'), option('fail', 'string')] },
-    { name: 'item', summary: 'string', writes: true, options: [] },
+    { name: 'item', summary: 'string', writes: true, preview: null, options: [] },
   ] });
 });
 
@@ -358,7 +415,7 @@ test('node src/cli.ts sets the exit code and prints one JSON line', () => {
   assert.equal(ok.status, 0);
   const bad = run(['nope', '--json']);
   assert.equal(bad.stdout, '{"ok":false,"error":{"code":"usage",' +
-    '"message":"unknown command: \\"nope\\". Known commands: manifest."}}\n');
+    '"message":"unknown command: \\"nope\\". Known commands: manifest, tx propose."}}\n');
   assert.equal(bad.status, 2);
 });
 
