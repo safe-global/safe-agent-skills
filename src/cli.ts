@@ -3,7 +3,7 @@ import { inspect, parseArgs } from 'node:util';
 import type { ParseArgsOptionsConfig } from 'node:util';
 import { isEntry } from '../scripts/lib.ts';
 import { CliError, EXIT } from './errors.ts';
-import { escapeUnsafe } from './escape.ts';
+import { escapeLine, escapeUnsafe } from './escape.ts';
 import { BUILD } from './build.ts';
 import { OWNER } from './owner.ts';
 import { TX_PROPOSE } from './propose.ts';
@@ -17,6 +17,7 @@ export type Io = { out(text: string): void; err(text: string): void; isTTY: bool
   confirm(question: string): Promise<boolean> };
 export type Context = { io: Io; json: boolean; yes: boolean };
 export type Values = { [name: string]: string | boolean | string[] | boolean[] | undefined };
+/** text: one element per line; in an element main() shows \n and \t as escapes. */
 export type Result = { data: unknown; text: string[] };
 /** preview: a boolean option under which the command writes nothing and needs no --yes. */
 export type Command = { name: string; summary: string; writes: boolean; preview?: string;
@@ -113,9 +114,13 @@ function usage(message: string, commands: Command[]): CliError {
     commands.map((c) => c.name).join(', ')}.`);
 }
 
-function isParseError(error: unknown): error is Error {
-  return error instanceof Error && 'code' in error &&
-    String(error.code).startsWith('ERR_PARSE_ARGS_');
+// Node writes only this parse error on several lines, from option names of the table; the
+// other parse errors hold argv text, so they stay one line.
+const MULTILINE_PARSE_ERROR = 'ERR_PARSE_ARGS_INVALID_OPTION_VALUE';
+
+function isParseError(error: unknown): error is Error & { code: string } {
+  return error instanceof Error && 'code' in error && typeof error.code === 'string' &&
+    error.code.startsWith('ERR_PARSE_ARGS_');
 }
 
 function checkRepeats(tokens: { kind: string; name?: string }[], options: ParseArgsOptionsConfig) {
@@ -130,14 +135,9 @@ function checkRepeats(tokens: { kind: string; name?: string }[], options: ParseA
 }
 
 function parse(argv: string[], options: ParseArgsOptionsConfig, allowPositionals: boolean) {
-  try {
-    const parsed = parseArgs({ args: argv, options, strict: true, allowPositionals, tokens: true });
-    checkRepeats(parsed.tokens, options);
-    return { values: parsed.values as Values, positionals: parsed.positionals };
-  } catch (error) {
-    if (isParseError(error)) throw new CliError('usage', error.message);
-    throw error;
-  }
+  const parsed = parseArgs({ args: argv, options, strict: true, allowPositionals, tokens: true });
+  checkRepeats(parsed.tokens, options);
+  return { values: parsed.values as Values, positionals: parsed.positionals };
 }
 
 /** The parse table of a command: its options plus the globals, which it cannot reuse. */
@@ -184,9 +184,9 @@ function topLevel(argv: string[], commands: Command[]): Result {
   if (values.version === true) return { data: { version: VERSION }, text: [VERSION] };
   if (values.help === true) {
     const text = help(commands);
-    return { data: { help: text }, text: [text] };
+    return { data: { help: text }, text: text.split('\n') };
   }
-  throw new CliError('usage', `missing command\n\n${help(commands)}`);
+  throw new CliError('usage', ['missing command', '', ...help(commands).split('\n')]);
 }
 
 function checkRequired(command: Command, values: Values): void {
@@ -205,11 +205,15 @@ function checkWrite(command: Command, values: Values, io: Io, json: boolean): vo
   if (json || !io.isTTY) throw new CliError('refused', `${command.name} writes. ${WRITE_RULE}`);
 }
 
-/** The Io of a command: its text gets the escapes of the text that main() writes. */
+/** A write of a command: each \n and \t is escaped, but a \n at the very end. */
+const escapeWrite = (text: string) =>
+  (text.endsWith('\n') ? `${escapeLine(text.slice(0, -1))}\n` : escapeLine(text));
+
+/** The Io of a command: a write ends at most one line, and a question is one line. */
 function escapedIo(io: Io): Io {
-  const clean = (text: string) => escapeUnsafe(text, false);
-  return { isTTY: io.isTTY, out: (text) => io.out(clean(text)),
-    err: (text) => io.err(clean(text)), confirm: (question) => io.confirm(clean(question)) };
+  return { isTTY: io.isTTY, out: (text) => io.out(escapeWrite(text)),
+    err: (text) => io.err(escapeWrite(text)),
+    confirm: (question) => io.confirm(escapeLine(question)) };
 }
 
 async function dispatch(argv: string[], commands: Command[], io: Io, json: boolean) {
@@ -223,16 +227,23 @@ async function dispatch(argv: string[], commands: Command[], io: Io, json: boole
   }
   if (values.help === true) {
     const text = help(commands, command);
-    return { data: { help: text }, text: [text] };
+    return { data: { help: text }, text: text.split('\n') };
   }
   checkRequired(command, values);
   checkWrite(command, values, io, json);
   return command.run(values, { io: escapedIo(io), json, yes: values.yes === true });
 }
 
-/** A thrown value as a CliError: anything but a CliError with a known code is internal. */
+/**
+ * A thrown value as a CliError: a parseArgs error is a usage error, and anything else but a
+ * CliError with a known code is internal.
+ */
 function asCliError(error: unknown): CliError {
   if (error instanceof CliError && Object.hasOwn(EXIT, error.code)) return error;
+  if (isParseError(error)) {
+    const split = error.code === MULTILINE_PARSE_ERROR;
+    return new CliError('usage', split ? error.message.split('\n') : error.message);
+  }
   if (error instanceof Error) return new CliError('internal', `internal error: ${error.message}`);
   const text = typeof error === 'string' ? error : inspect(error);
   return new CliError('internal', `internal error: ${text}`);
@@ -247,12 +258,12 @@ export async function main(argv: string[], commands: Command[], io: Io): Promise
   try {
     const result = await dispatch(argv, commands, io, json);
     if (json) io.out(`${stringify({ ok: true, data: result.data ?? null })}\n`);
-    else if (result.text.length > 0) io.out(`${escapeUnsafe(result.text.join('\n'), false)}\n`);
+    else if (result.text.length > 0) io.out(`${result.text.map(escapeLine).join('\n')}\n`);
     return 0;
   } catch (error) {
     const e = asCliError(error);
     if (json) io.out(`${stringify({ ok: false, error: { code: e.code, message: e.message } })}\n`);
-    else io.err(`safe: ${escapeUnsafe(e.message, false)}\n`);
+    else io.err(`safe: ${e.lines.map(escapeLine).join('\n')}\n`);
     return e.exit;
   }
 }
@@ -262,7 +273,7 @@ export const COMMANDS: Command[] = [{
   summary: 'Print the commands, options, exit codes and error codes as JSON.',
   async run() {
     const data = manifest(COMMANDS);
-    return { data, text: [JSON.stringify(data, null, 2)] };
+    return { data, text: JSON.stringify(data, null, 2).split('\n') };
   },
 }, TX_PROPOSE, ...PROPOSER_COMMANDS, BUILD, OWNER, SIMULATE];
 

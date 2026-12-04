@@ -177,7 +177,8 @@ test('a bad argument or setting is refused before any request', async (t) => {
     new URL('../scripts/safe-api.sh', import.meta.url), 'utf8'))?.[1];
   assert.ok(missingKey);
   setEnv({ SAFE_API_KEY: '', SAFE_TX_SERVICE_URL: '' });
-  await assert.rejects(call('sep', 'GET', ABOUT), { code: 'usage', message: missingKey });
+  await assert.rejects(call('sep', 'GET', ABOUT),
+    { code: 'usage', message: missingKey, lines: missingKey.split('\n') });
   assert.deepEqual([sent.length, hits.length], [0, 0]);
   process.env.SAFE_API_KEY = KEY;
   await call('sep', 'GET', `${ABOUT}?ordering=a..b`);
@@ -226,7 +227,7 @@ test('hosted 429: the monthly quota is final, others retry; over 30 s ends it', 
   assert.ok(limited);
   assert.deepEqual([failure(retried)?.code, failure(retried)?.exit], ['rate_limited', 3]);
   assert.match(failure(retried)?.message ?? '', /^429 Too Many Requests after 3 attempt\(s\): ra/);
-  const lines = (failure(limited)?.message ?? '').split('\n');
+  const lines = failure(limited)?.lines ?? [];
   assert.deepEqual(lines.slice(0, 5), ['429 Too Many Requests after 1 attempt(s): rate limited.',
     'Retry-After: 120', 'X-RateLimit-Limit: 5000', 'X-RateLimit-Remaining: 0',
     'X-RateLimit-Reset: 1200']);

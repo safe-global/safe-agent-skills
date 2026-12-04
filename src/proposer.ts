@@ -10,7 +10,7 @@ import { CliError } from './errors.ts';
 import { call, failure } from './http.ts';
 import type { Method, Reply } from './http.ts';
 import {
-  BAD_KEY, READ_BACK_EXITS, chainIdOf, given, guard, messageOf, read,
+  BAD_KEY, READ_BACK_EXITS, chainIdOf, given, guard, linesOf, read,
 } from './propose.ts';
 
 const DELEGATES = '/queue/api/v1/delegates';
@@ -109,7 +109,7 @@ async function typedData(values: Values): Promise<Result> {
   const typed = { ...d, domain: { ...d.domain, chainId }, message: { ...d.message, totp } };
   const deadline = deadlineOf(totp);
   return { data: { typedData: typed, delegate, chainId, safe: s.safe, deadline }, text: [
-    JSON.stringify(typed, null, 2),
+    ...JSON.stringify(typed, null, 2).split('\n'),
     `Sign with eth_signTypedData_v4 as an owner of ${s.safe}. Valid until ${iso(deadline)}.`] };
 }
 
@@ -197,14 +197,15 @@ async function checkOwners(r: Registration): Promise<string[]> {
 }
 
 async function confirm(ctx: Context, summary: string[], question: string): Promise<void> {
-  ctx.io.err(`safe: summary\n${summary.map((line) => `  ${line}\n`).join('')}`);
+  ctx.io.err('safe: summary\n');
+  for (const line of summary) ctx.io.err(`  ${line}\n`);
   if (ctx.yes || (await ctx.io.confirm(`${question} [y/N] `))) return;
   throw new CliError('refused', 'not confirmed; nothing was signed or sent');
 }
 
 function unknownOutcome(cause: CliError, done: string, check: string): CliError {
-  return new CliError(cause.code, `the outcome is unknown: the service may have ${done}. ` +
-    `Check with: ${check}\n${cause.message}`);
+  return new CliError(cause.code, [`the outcome is unknown: the service may have ${done}. ` +
+    `Check with: ${check}`, ...cause.lines]);
 }
 
 /** The write; after a 5xx or with no answer the outcome is unknown. */
@@ -230,8 +231,8 @@ function registrationError(reply: Reply): CliError | null {
 
 function readBackFailed(cause: unknown, check: string): CliError {
   const kept = cause instanceof CliError && READ_BACK_EXITS.has(cause.exit);
-  return new CliError(kept ? cause.code : 'server_error', 'the service holds the ' +
-    `registration, but the read-back failed. Check with: ${check}\n${messageOf(cause)}`);
+  return new CliError(kept ? cause.code : 'server_error', ['the service holds the ' +
+    `registration, but the read-back failed. Check with: ${check}`, ...linesOf(cause)]);
 }
 
 const thisChain = (row: ServiceRow, chainId: number) =>

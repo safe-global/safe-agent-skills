@@ -30,10 +30,10 @@ const MONTHLY_QUOTA_RE = /monthly quota/i;
 const RETRY_ON_GET = new Set([502, 503, 504]);
 const LIMIT_HEADERS = ['Retry-After', 'X-RateLimit-Limit', 'X-RateLimit-Remaining',
   'X-RateLimit-Reset'];
-const MISSING_KEY = 'SAFE_API_KEY is not set. The hosted Safe Transaction Service needs an ' +
-  'API key.\n  1. Create a key at https://developer.safe.global (API Keys section).\n' +
-  '  2. Export it in the environment, never as an argument: export SAFE_API_KEY=<your key>\n' +
-  '  For a self-hosted service, set SAFE_TX_SERVICE_URL instead.';
+const MISSING_KEY = ['SAFE_API_KEY is not set. The hosted Safe Transaction Service needs an ' +
+  'API key.', '  1. Create a key at https://developer.safe.global (API Keys section).',
+  '  2. Export it in the environment, never as an argument: export SAFE_API_KEY=<your key>',
+  '  For a self-hosted service, set SAFE_TX_SERVICE_URL instead.'];
 const STILL_WORKS = 'Still works: Safe{Wallet}, where owners review, confirm and execute. ' +
   'Do not retry in a loop.';
 
@@ -45,7 +45,7 @@ type Wait = { ms: number; text: string };
 type Rule = { code: ErrorCode; hint: string };
 
 const note = (line: string) => void process.stderr.write(`safe: ${escapeUnsafe(line, false)}\n`);
-const usage = (message: string) => new CliError('usage', message);
+const usage = (message: string | readonly string[]) => new CliError('usage', message);
 /** The monthly quota of the hosted API, on the parsed body: decides the retry and the error. */
 const monthlyQuota = (keySent: boolean, body: unknown) => keySent &&
   MONTHLY_QUOTA_RE.test(typeof body === 'string' ? body : JSON.stringify(body));
@@ -301,7 +301,7 @@ function tooManyRequests(reply: Reply): CliError {
   const what = monthly ? 'the monthly quota of the Safe API account is used up.' : 'rate limited.';
   const lines = [`429 Too Many Requests after ${reply.attempts} attempt(s): ${what}`,
     ...limitLines(reply.headers), STILL_WORKS];
-  return new CliError(monthly ? 'quota_exhausted' : 'rate_limited', lines.join('\n'));
+  return new CliError(monthly ? 'quota_exhausted' : 'rate_limited', lines);
 }
 
 const KEY_OR_CHAIN: Rule = { code: 'rejected', hint: 'Check SAFE_API_KEY and the chain slug.' };

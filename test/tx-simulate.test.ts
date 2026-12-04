@@ -92,17 +92,31 @@ const isSimulation = (h: Hit) => callData(h).startsWith('0xb4faba09');
 // 0x, simulateAndRevert selector and 3 words, simulate selector and 3 words: 2+8+192+8+192.
 const opWord = (h: Hit | undefined) => callData(h).slice(402, 466);
 
-function route(hit: Hit): Reply {
-  const [first] = hit.params ?? [];
-  if (hit.path.startsWith('/api/')) return configs[hit.path] ?? { status: 404, body: {} };
-  if (!hit.path.startsWith('/rpc')) return { status: 403, body: { error: 'Blocked' } };
+function getCode(first: unknown): Reply {
+  if (first === world.codeError) return fail(-32602, 'bad');
+  return ok(world.code.includes(String(first)) ? '0x60' : '0x');
+}
+
+/** The answer by JSON-RPC method; any other method is an eth_call. */
+const METHODS = new Map<string, (first: unknown) => Reply>([
+  ['eth_chainId', () => ok(world.chainId)],
+  ['eth_getStorageAt', () => ok(world.slot)],
+  ['eth_getCode', getCode],
+]);
+
+function rpcReply(hit: Hit): Reply {
   const queued = queue.shift();
   if (queued !== undefined) return queued;
-  if (hit.method === 'eth_chainId') return ok(world.chainId);
-  if (hit.method === 'eth_getStorageAt') return ok(world.slot);
-  if (hit.method === 'eth_getCode' && first === world.codeError) return fail(-32602, 'bad');
-  if (hit.method === 'eth_getCode') return ok(world.code.includes(String(first)) ? '0x60' : '0x');
+  const [first] = hit.params ?? [];
+  const reply = METHODS.get(hit.method ?? '');
+  if (reply !== undefined) return reply(first);
   return JSON.stringify(first).includes('0xffa1ad74') ? world.version : world.simulation;
+}
+
+function route(hit: Hit): Reply {
+  if (hit.path.startsWith('/api/')) return configs[hit.path] ?? { status: 404, body: {} };
+  if (!hit.path.startsWith('/rpc')) return { status: 403, body: { error: 'Blocked' } };
+  return rpcReply(hit);
 }
 
 const server = createServer(async (req, res) => {
@@ -190,6 +204,7 @@ test('a revert gives its reason, a panic code, raw data or no reason, with exit 
     assert.deepEqual((await json()).data.revert, revert);
     const r = await sim();
     assert.deepEqual([r.code, r.lines.length, r.lines[1]], [0, 5, `Result: would revert: ${text}`]);
+    assert.ok(!r.lines.some((line) => line.startsWith('Result: would succeed')), text);
   }
   world.simulation = reverted(S6);
   for (const to of MULTISENDS) {

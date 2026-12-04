@@ -100,6 +100,7 @@ test('typed-data: the proposer from the key or --delegate; --all-chains signs ch
     const text = await runCli(['proposer', 'typed-data', ...SCOPE], AS_DELEGATE);
     const at = text.stdout.lastIndexOf('\nSign with');
     const shown = JSON.parse(text.stdout.slice(0, at));
+    assert.equal(text.stdout.slice(0, at), JSON.stringify(shown, null, 2));
     assert.deepEqual([shown.types, shown.domain], [typedData.types, typedData.domain]);
     const until = new Date((shown.message.totp + 2) * 3600_000).toISOString()
       .replace('.000Z', 'Z');
@@ -288,6 +289,17 @@ test('every outcome of the registration POST and of the read-back', async (t) =>
   }
 });
 
+test('in text mode a failed read-back of add keeps the lines of the 429', async () => {
+  routes.set(`GET ${DELEGATES}`, { status: 429, headers: { 'retry-after': '120' } });
+  const args = [...add(await sign()), '--yes'];
+  const { message } = (await cli(args)).out.error;
+  assert.ok(message.includes('\n429 Too Many Requests'), message);
+  const text = await runCli(args, AS_DELEGATE);
+  // The "Retry after" line holds the time of the run.
+  const stamp = (s: string) => s.replace(/\(\d{4}-\d\d-\d\dT[\d:]+Z\)/g, '(T)');
+  assert.ok(stamp(text.stderr).endsWith(`safe: ${stamp(message)}\n`), text.stderr);
+});
+
 test('list keeps this Safe or every Safe, on this chain or every chain; it marks non-owners',
   async () => {
     const other = getAddress(`0x${'6b'.repeat(20)}`);
@@ -402,6 +414,8 @@ test('remove: a 404 is nothing to remove; a 5xx leaves the outcome unknown', asy
   assert.ok(lost.out.error.message.startsWith('the outcome is unknown: the service may have ' +
     `removed the registration. Check with: safe proposer list --chain local --safe ${SAFE} ` +
     `--delegate ${DELEGATE}\n`), lost.out.error.message);
+  const text = await runCli([...REMOVE, '--yes'], AS_DELEGATE);
+  assert.ok(text.stderr.endsWith(`safe: ${lost.out.error.message}\n`), text.stderr);
 });
 
 test('add and remove ask first: only y sends; n and the end of the input refuse', async () => {

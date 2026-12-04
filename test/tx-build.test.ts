@@ -367,6 +367,19 @@ test('meta.createdFromSafeAddress: a warning on stderr when it is not --safe', a
   assert.equal((await json(batch([APPROVE_TX], { meta: null }))).stderr, '');
 });
 
+test('text output: a file key or a file path with a newline stays on one line', async () => {
+  const key = await run(batch([{ ...APPROVE_TX, contractInputsValues: { 'a\nb': 1 } }]));
+  assert.deepEqual(key, { code: 2, stdout: '',
+    stderr: `safe: ${T0}.contractInputsValues."a\\nb": not a string\n` });
+  const io = { stderr: '', isTTY: false, confirm: async () => false, out: () => {},
+    err: (text: string) => { io.stderr += text; } };
+  const missing = join(DIR, 'x\nResult.json');
+  const code = await main(['tx', 'build', ...ARGV, '--from-file', missing], COMMANDS, io);
+  const shown = missing.replace('\n', '\\n');
+  assert.deepEqual([code, io.stderr],
+    [2, `safe: --from-file: ENOENT: no such file or directory, open '${shown}'\n`]);
+});
+
 test('the file: at most 1 MiB, UTF-8, and a read error is a usage error', async () => {
   const text = batch([APPROVE_TX]);
   assert.equal((await run(text.padEnd(1024 * 1024))).code, 0);

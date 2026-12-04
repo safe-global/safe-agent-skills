@@ -11,3 +11,8 @@ export function escapeUnsafe(text: string, json: boolean): string {
     return `${prefix}${code.toString(16).padStart(width, '0')}`;
   });
 }
+
+/** Text on one line: escapeUnsafe for text, then each \n and \t as the two characters. */
+export function escapeLine(text: string): string {
+  return escapeUnsafe(text, false).replace(/[\n\t]/g, (c) => (c === '\n' ? '\\n' : '\\t'));
+}
