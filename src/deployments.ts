@@ -1,5 +1,5 @@
 import { getAddress } from 'viem';
-import type { Address } from 'viem';
+import type { Address, Hex } from 'viem';
 import { CliError } from './errors.ts';
 import { rpc } from './rpc.ts';
 import type { RpcEndpoint } from './rpc.ts';
@@ -59,12 +59,21 @@ export const BATCH_CONTRACTS: ReadonlyMap<string, BatchContract> = new Map(
 export const isZksyncSingleton = (address: string) =>
   ZKSYNC_SINGLETONS.has(address.toLowerCase());
 
-/** The singleton of a Safe proxy: the address in its storage slot 0. */
-export async function readSingleton(ep: RpcEndpoint, safe: Address): Promise<Address> {
-  const answer = await rpc(ep, 'eth_getStorageAt', [safe, '0x0', 'latest']);
-  const slot = 'result' in answer ? answer.result : undefined;
-  if (typeof slot !== 'string' || !SLOT_ADDRESS_RE.test(slot)) {
-    throw new CliError('server_error', `${ep.host} eth_getStorageAt: slot 0 is not an address`);
+/** Where a storage read runs: tag is a block tag (default latest); signal: as for rpc(). */
+type ReadAt = { signal?: AbortSignal; tag?: string };
+
+/** The address in a storage slot of a contract. */
+export async function slotAddress(ep: RpcEndpoint, at: Address, slot: Hex,
+  read: ReadAt = {}): Promise<Address> {
+  const answer = await rpc(ep, 'eth_getStorageAt', [at, slot, read.tag ?? 'latest'], read.signal);
+  const value = 'result' in answer ? answer.result : undefined;
+  if (typeof value !== 'string' || !SLOT_ADDRESS_RE.test(value)) {
+    throw new CliError('server_error',
+      `${ep.host} eth_getStorageAt: slot ${slot} is not an address`);
   }
-  return getAddress(`0x${slot.slice(-40)}`);
+  return getAddress(`0x${value.slice(-40)}`);
 }
+
+/** The singleton of a Safe proxy: the address in its storage slot 0. */
+export const readSingleton = (ep: RpcEndpoint, safe: Address, read?: ReadAt) =>
+  slotAddress(ep, safe, '0x0', read);

@@ -8,6 +8,9 @@ import { APP, identity } from './identity.ts';
 export type RpcEndpoint = { url: string; host: string };
 type RpcError = { code: number; message: string; data: unknown };
 export type RpcAnswer = { result: unknown } | { error: RpcError };
+/** rpc: the public RPC of a chain or why there is none; shortName: its chain prefix, as `eth` in
+ * `eth:0x…`. */
+type ConfigChain = { rpc: RpcEndpoint | string; shortName: string | null };
 
 export const CONFIG_URL = 'https://safe-config.safe.global';
 const TIMEOUT_MS = 60_000;
@@ -15,13 +18,22 @@ const MAX_BODY_BYTES = 10 * 1024 * 1024;
 const MAX_ATTEMPTS = 3;
 const BACKOFF_BASE_MS = 1000;
 const MAX_JITTER_MS = 999;
+const MAX_RETRY_MS = 5_000;
+const RETRY_AFTER_RE = /^[0-9]{1,6}$/;
 const MAX_TEXT_CHARS = 1000;
 const RATE_LIMIT_CODES = new Set([15, -32005, -32011]);
 const RATE_LIMIT_RE = /rate limit|request limit/i;
+const BEHIND_RE = /block not found|header not found/i;
 const REVERT_RE = /revert/i;
 const URL_RE = /^https?:\/\/[^\s\p{Cc}]+$/u;
+const MAX_CONFIG_PAGES = 5;
+const CONFIG_PAGE_SIZE = 100;
+const SHORT_NAME_RE = /^[A-Za-z0-9-]{1,40}$/;
 
-type Fetched = { status: number; body: unknown } | { code: ErrorCode; why: string };
+type Fetched = { status: number; headers: Headers; body: unknown } |
+  { code: ErrorCode; why: string };
+type Fail = (why: string) => CliError;
+type Page = { results: unknown[]; next: string | null };
 
 export const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -68,17 +80,21 @@ function describe(error: unknown): string {
     error.cause.name}`;
 }
 
-/** A GET, or a POST of a JSON body; never sends a key. The body is undefined when not JSON. */
-async function fetchJson(url: string, body?: string): Promise<Fetched> {
+/** A GET, or a POST of a JSON body; never sends a key. The body is undefined when not JSON.
+ * signal can abort it before TIMEOUT_MS. */
+async function fetchJson(url: string, body?: string, signal?: AbortSignal): Promise<Fetched> {
   const test = process.env.SAFE_AGENT_SKILL_TEST === '1';
   const headers = { 'User-Agent': identity(APP, test).userAgent, Accept: 'application/json',
     'Content-Type': 'application/json' };
   try {
     // ponytail: TIMEOUT_MS bounds connect, send and read together; fetch has no connect limit.
+    const timeout = AbortSignal.timeout(TIMEOUT_MS);
     const response = await fetch(url, { method: body === undefined ? 'GET' : 'POST', headers,
-      body, redirect: 'manual', signal: AbortSignal.timeout(TIMEOUT_MS) });
+      body, redirect: 'manual', signal: signal ? AbortSignal.any([timeout, signal]) : timeout });
     const text = await readText(response.body);
-    if (text !== null) return { status: response.status, body: parseJson(text) };
+    if (text !== null) {
+      return { status: response.status, headers: response.headers, body: parseJson(text) };
+    }
     return { code: 'server_error', why: `HTTP ${response.status}: the response body is over ` +
       `MAX_BODY_BYTES = ${MAX_BODY_BYTES} bytes; the rest was not read` };
   } catch (error) {
@@ -114,6 +130,15 @@ function rateLimited(status: number, answer: RpcAnswer | null): boolean {
   return RATE_LIMIT_CODES.has(error.code) || byText;
 }
 
+/** Why another attempt can succeed, else null: a rate limit, or a node of a load-balanced RPC
+ * that does not have the block of the call yet. */
+function retryReason(status: number, answer: RpcAnswer | null):
+  { code: ErrorCode; why: string } | null {
+  if (rateLimited(status, answer)) return { code: 'rate_limited', why: 'rate limited' };
+  const behind = answer !== null && 'error' in answer && BEHIND_RE.test(answer.error.message);
+  return behind ? { code: 'server_error', why: 'block not found' } : null;
+}
+
 /** The answer; throws for an error that is not a revert, and for a body that is no answer. */
 function settle(line: string, status: number, answer: RpcAnswer | null): RpcAnswer {
   if (answer !== null && 'error' in answer && !isRevert(answer.error)) {
@@ -125,26 +150,71 @@ function settle(line: string, status: number, answer: RpcAnswer | null): RpcAnsw
   throw new CliError(code, `${line} -> HTTP ${status}: not a JSON-RPC answer. Check the RPC URL.`);
 }
 
-/** One JSON-RPC call: its result or its revert. Retries a rate limit up to MAX_ATTEMPTS
- * times, then throws 'rate_limited'. Messages name the host of the endpoint only. */
-export async function rpc(ep: RpcEndpoint, method: string, params: unknown[]): Promise<RpcAnswer> {
+/** The wait after a rate limit: Retry-After, else a backoff; at most MAX_RETRY_MS. */
+function retryMs(attempt: number, headers: Headers): number {
+  const after = headers.get('retry-after') ?? '';
+  const ms = RETRY_AFTER_RE.test(after) ? Number(after) * 1000 :
+    2 ** (attempt - 1) * BACKOFF_BASE_MS + Math.floor(Math.random() * (MAX_JITTER_MS + 1));
+  return Math.min(ms, MAX_RETRY_MS);
+}
+
+async function attempts(ep: RpcEndpoint, method: string, params: unknown[],
+  deadline?: AbortSignal): Promise<RpcAnswer> {
   const line = `${ep.host} ${method}`;
   const body = JSON.stringify({ jsonrpc: '2.0', id: 1, method, params });
   for (let attempt = 1; ; attempt++) {
-    const got = await fetchJson(ep.url, body);
+    const got = await fetchJson(ep.url, body, deadline);
     if ('why' in got) throw new CliError(got.code, `${line} -> ${got.why}`);
     const answer = asAnswer(got.body);
-    if (!rateLimited(got.status, answer)) return settle(line, got.status, answer);
+    const retry = retryReason(got.status, answer);
+    if (retry === null) return settle(line, got.status, answer);
     if (attempt >= MAX_ATTEMPTS) {
-      throw new CliError('rate_limited', `${line} -> rate limited after ${attempt} attempts. ` +
-        'Wait, or pass --rpc-url with another RPC.');
+      throw new CliError(retry.code, `${line} -> ${retry.why} after ${attempt} attempts. ` +
+        'Wait, or use another RPC.');
     }
-    const ms = 2 ** (attempt - 1) * BACKOFF_BASE_MS +
-      Math.floor(Math.random() * (MAX_JITTER_MS + 1));
-    const note = `${line} -> rate limited; retry in ${(ms / 1000).toFixed(3)}s`;
+    const ms = retryMs(attempt, got.headers);
+    const note = `${line} -> ${retry.why}; retry in ${(ms / 1000).toFixed(3)}s`;
     process.stderr.write(`safe: ${escapeUnsafe(note, false)}\n`);
-    await sleep(ms);
+    await sleep(ms, undefined, { signal: deadline });
   }
+}
+
+/** The promise, or a rejection with the reason of the signal when the signal aborts first. */
+export function raceAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  const aborted = Promise.withResolvers<never>();
+  const stop = () => aborted.reject(signal.reason);
+  signal.addEventListener('abort', stop, { once: true });
+  if (signal.aborted) stop();
+  return Promise.race([promise, aborted.promise])
+    .finally(() => signal.removeEventListener('abort', stop));
+}
+
+const lanes = new Map<string, Promise<unknown>>();
+
+/** One JSON-RPC call: its result or its revert. Retries a rate limit up to MAX_ATTEMPTS times,
+ * then throws 'rate_limited'; retries "block not found" (a node behind the others) the same
+ * way, then throws 'server_error'. Messages name the host of the endpoint only. With a
+ * deadline, the host gets one call at a time, its retries included, and the deadline ends the
+ * call, also while it waits for its turn. */
+export function rpc(ep: RpcEndpoint, method: string, params: unknown[],
+  deadline?: AbortSignal): Promise<RpcAnswer> {
+  if (deadline === undefined) return attempts(ep, method, params);
+  const turn = (lanes.get(ep.host) ?? Promise.resolve()).then(() => {
+    deadline.throwIfAborted();
+    return attempts(ep, method, params, deadline);
+  });
+  lanes.set(ep.host, turn.catch(() => undefined));
+  return raceAbort(turn, deadline);
+}
+
+/** The publicRpcUri of a chain of the Safe Config Service when it needs no authentication,
+ * else why not. rpcUri is never used. */
+function publicRpcUri(chain: unknown): RpcEndpoint | string {
+  const field = isObject(chain) ? chain.publicRpcUri : undefined;
+  if (!isObject(field)) return 'no publicRpcUri';
+  if (field.authentication !== 'NO_AUTHENTICATION') return 'it needs authentication';
+  const ep = typeof field.value === 'string' ? endpoint(field.value) : null;
+  return ep ?? 'publicRpcUri is not an http(s) URL';
 }
 
 /** The publicRpcUri of a chain in the Safe Config Service, when it needs no authentication. */
@@ -154,11 +224,52 @@ export async function publicRpc(chainId: number, configUrl: string): Promise<Rpc
     chainId} from the Safe Config Service (${new URL(url).host}): ${why}. Pass --rpc-url.`);
   const got = await fetchJson(url);
   if ('why' in got) throw fail(got.why);
-  const field = isObject(got.body) ? got.body.publicRpcUri : undefined;
   if (got.status !== 200) throw fail(`HTTP ${got.status}`);
-  if (!isObject(field)) throw fail('no publicRpcUri');
-  if (field.authentication !== 'NO_AUTHENTICATION') throw fail('it needs authentication');
-  const ep = typeof field.value === 'string' ? endpoint(field.value) : null;
-  if (ep === null) throw fail('publicRpcUri is not an http(s) URL');
+  const ep = publicRpcUri(got.body);
+  if (typeof ep === 'string') throw fail(ep);
   return ep;
+}
+
+/** The URL of the next page, on the origin of this page; null after the last page. */
+function nextPage(next: unknown, url: string, fail: Fail): string | null {
+  if (next === null || next === undefined) return null;
+  const parsed = typeof next === 'string' ? URL.parse(next) : null;
+  if (parsed?.origin !== new URL(url).origin) throw fail('next is not a URL of the same service');
+  return parsed.href;
+}
+
+async function configPage(url: string, signal: AbortSignal, fail: Fail): Promise<Page> {
+  const got = await fetchJson(url, undefined, signal);
+  if ('why' in got) throw fail(got.why);
+  if (got.status !== 200) throw fail(`HTTP ${got.status}`);
+  const body: Record<string, unknown> = isObject(got.body) ? got.body : {};
+  if (!Array.isArray(body.results)) throw fail('no results list');
+  return { results: body.results, next: nextPage(body.next, url, fail) };
+}
+
+/** A chain of the chain list: its ID, its public RPC or why there is none, and its shortName
+ * (null when missing or not a plain name). */
+function configEntry(chain: unknown): [number, ConfigChain] {
+  const entry: Record<string, unknown> = isObject(chain) ? chain : {};
+  const { shortName } = entry;
+  const name = typeof shortName === 'string' && SHORT_NAME_RE.test(shortName) ? shortName : null;
+  return [Number(entry.chainId), { rpc: publicRpcUri(chain), shortName: name }];
+}
+
+/** Each chain in the chain list of the Safe Config Service, by chain ID; at most
+ * MAX_CONFIG_PAGES pages. signal aborts the read. */
+export async function configChains(signal: AbortSignal): Promise<Map<number, ConfigChain>> {
+  const fail = (why: string) => new CliError('network_error', 'no chain list from the Safe ' +
+    `Config Service (${new URL(CONFIG_URL).host}): ${why}`);
+  const chains = new Map<number, ConfigChain>();
+  let url: string | null = `${CONFIG_URL}/api/v1/chains/?limit=${CONFIG_PAGE_SIZE}`;
+  for (let pages = 0; url !== null; pages++) {
+    if (pages === MAX_CONFIG_PAGES) {
+      throw fail(`more than MAX_CONFIG_PAGES = ${MAX_CONFIG_PAGES} pages`);
+    }
+    const page = await configPage(url, signal, fail);
+    for (const chain of page.results) chains.set(...configEntry(chain));
+    url = page.next;
+  }
+  return chains;
 }

@@ -430,3 +430,42 @@ test('a 429 pauses all calls until its wait ends; a 503 pauses only its own call
   const idle = waited.start - backoff.end;
   assert.ok(idle >= 990, `${waited.url} started ${idle} ms into the 1000 ms 429 backoff`);
 });
+
+test('a signal ends a call in flight, in the wait for its turn and in a retry wait', async () => {
+  process.env.SAFE_TX_SERVICE_URL = origin;
+  steps = [{ status: 200, body: '{}', delayMs: 1000 },
+    { status: 503, headers: { 'retry-after': '1' } }];
+  const aborted = (n: string) => ({ code: 'network_error',
+    message: `gno GET ${ABOUT}?n=${n} -> aborted: The operation was aborted due to timeout` });
+  const at = (n: string, ms: number) =>
+    call('gno', 'GET', `${ABOUT}?n=${n}`, undefined, AbortSignal.timeout(ms));
+  const start = performance.now();
+  // a is in flight at 400 ms: the lane may hold it for the 200 ms gap after the previous test.
+  const [flight, queued] = [at('a', 400), at('b', 50)];
+  await assert.rejects(queued, aborted('b'));
+  assert.ok(performance.now() - start < 250, 'b waited for the end of a');
+  await assert.rejects(flight, aborted('a'));
+  await assert.rejects(at('c', 500), aborted('c'));
+  assert.ok(performance.now() - start < 1300, 'c waited for the answer to a or its retry');
+  assert.deepEqual(hits.map((h) => h.url.slice(-1)), ['a', 'c']);
+});
+
+test('calls aborted in the queue or in the gap leave no gap in the lane', async () => {
+  process.env.SAFE_TX_SERVICE_URL = origin;
+  steps = [{ status: 200, body: '{}', delayMs: 500 }];
+  const first = call('gno', 'GET', `${ABOUT}?n=a`);
+  const queued = Array.from({ length: 8 }, (_, i) => call('gno', 'GET', `${ABOUT}?n=q${i}`,
+    undefined, AbortSignal.timeout(50)).catch(() => null));
+  const gap = new AbortController();
+  queued.push(call('gno', 'GET', `${ABOUT}?n=g`, undefined, gap.signal).catch(() => null));
+  await first;
+  setTimeout(() => gap.abort(), 50); // 50 ms into the MIN_GAP_MS gap after a
+  await Promise.all(queued);
+  await call('gno', 'GET', `${ABOUT}?n=b`);
+  const [a, b] = hits;
+  assert.ok(a);
+  assert.ok(b);
+  assert.deepEqual(hits.map((h) => h.url.slice(-1)), ['a', 'b']);
+  // MIN_GAP_MS = 200 after a; each aborted call that sent or held the lane adds 200 ms more.
+  assert.ok(b.start - a.end < 300, `b started ${b.start - a.end} ms after the end of a`);
+});

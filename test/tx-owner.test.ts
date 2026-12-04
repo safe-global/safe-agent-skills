@@ -301,7 +301,7 @@ test('readOwners: an answer that breaks the rules of OwnerManager is a server er
   }
 });
 
-test('readOwners: a revert or an EVM error of a call means no set-up Safe', async () => {
+test('readOwners: a revert or an EVM error of a call means no set-up Safe', async (t) => {
   const notSafe = (call: string, code: number, message: string) => `${SAFE} on sep is not a ` +
     `set-up Safe: ${call} failed (JSON-RPC error ${code}: "${message}")`;
   const reverted = 'execution reverted';
@@ -318,9 +318,10 @@ test('readOwners: a revert or an EVM error of a call means no set-up Safe', asyn
     world = { ...fresh(), ...over };
     await assert.rejects(readOwners(ep, 'sep', SAFE), { code: 'refused', message });
   }
+  t.mock.method(Math, 'random', () => 0);
   world = { ...fresh(), owners: fail(-32000, 'header not found') };
-  await assert.rejects(readOwners(ep, 'sep', SAFE), { code: 'rejected',
-    message: `${host} eth_call -> JSON-RPC error -32000: "header not found"` });
+  await assert.rejects(readOwners(ep, 'sep', SAFE), { code: 'server_error',
+    message: `${host} eth_call -> block not found after 3 attempts. Wait, or use another RPC.` });
   world = { ...fresh(), owners: fail(-32003, evm) };
   await fails('refused', notSafe('getOwners()', -32003, evm), { threshold: '1' });
 });

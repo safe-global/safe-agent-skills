@@ -3,6 +3,7 @@ import { CliError } from './errors.ts';
 import type { ErrorCode } from './errors.ts';
 import { escapeUnsafe } from './escape.ts';
 import { APP, identity } from './identity.ts';
+import { raceAbort } from './rpc.ts';
 
 export type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 /** keySent: the request carried SAFE_API_KEY, so a quota body comes from the hosted API. */
@@ -37,7 +38,8 @@ const MISSING_KEY = ['SAFE_API_KEY is not set. The hosted Safe Transaction Servi
 const STILL_WORKS = 'Still works: Safe{Wallet}, where owners review, confirm and execute. ' +
   'Do not retry in a loop.';
 
-type Prepared = { line: string; method: Method; url: string; init: RequestInit; keySent: boolean };
+type Prepared = { line: string; method: Method; url: string; init: RequestInit; keySent: boolean;
+  signal?: AbortSignal };
 type Answer = { status: number; headers: Headers; body: unknown };
 /** error: no response arrived; fatal: the call ends at once with this error. */
 type Outcome = Answer | { error: unknown } | { fatal: CliError };
@@ -46,6 +48,8 @@ type Rule = { code: ErrorCode; hint: string };
 
 const note = (line: string) => void process.stderr.write(`safe: ${escapeUnsafe(line, false)}\n`);
 const usage = (message: string | readonly string[]) => new CliError('usage', message);
+const aborted = (p: Prepared) =>
+  new CliError('network_error', `${p.line} -> aborted: ${describe(p.signal?.reason)}`);
 /** The monthly quota of the hosted API, on the parsed body: decides the retry and the error. */
 const monthlyQuota = (keySent: boolean, body: unknown) => keySent &&
   MONTHLY_QUOTA_RE.test(typeof body === 'string' ? body : JSON.stringify(body));
@@ -165,7 +169,9 @@ async function send(p: Prepared): Promise<Outcome> {
   try {
     // ponytail: fetch has no connect timeout; TIMEOUT_MS bounds connect, send and read together.
     // A separate connect limit needs an undici Agent (connect.timeout).
-    const response = await fetch(p.url, { ...p.init, signal: AbortSignal.timeout(TIMEOUT_MS) });
+    const timeout = AbortSignal.timeout(TIMEOUT_MS);
+    const signal = p.signal ? AbortSignal.any([timeout, p.signal]) : timeout;
+    const response = await fetch(p.url, { ...p.init, signal });
     const text = await readText(response.body);
     if (text === null) {
       noteStatus(p.line, response.status, response.headers);
@@ -182,16 +188,20 @@ async function send(p: Prepared): Promise<Outcome> {
 let lane: Promise<unknown> = Promise.resolve();
 let laneFreeAt = 0;
 
-/** One request at a time per process, each at least MIN_GAP_MS after the previous one ended. */
+/** One request at a time per process, each at least MIN_GAP_MS after the previous one ended.
+ * A call aborted before it can send (in the queue or in the gap) sends nothing and moves no
+ * gap. */
 function paced(p: Prepared): Promise<Outcome> {
-  const turn = lane.then(async () => {
+  const turn = lane.then(async (): Promise<Outcome> => {
     while (performance.now() < laneFreeAt) await sleep(Math.ceil(laneFreeAt - performance.now()));
+    if (p.signal?.aborted) return { fatal: aborted(p) };
     const outcome = await send(p);
     laneFreeAt = performance.now() + MIN_GAP_MS;
     return outcome;
   });
   lane = turn;
-  return turn;
+  if (p.signal === undefined) return turn;
+  return raceAbort(turn, p.signal).catch((): Outcome => ({ fatal: aborted(p) }));
 }
 
 function retryable(method: Method, outcome: Outcome, keySent: boolean): boolean {
@@ -258,10 +268,11 @@ function settle(p: Prepared, outcome: Outcome, attempts: number): Reply {
 }
 
 /** Calls the hosted Safe API or the self-hosted services; status lines go to stderr. Throws
- * CliError 'usage' before any request, and 'network_error' when no response arrived. */
-export async function call(chain: string, method: Method, path: string,
-  body?: unknown): Promise<Reply> {
-  const p = prepare(chain, method, path, body);
+ * CliError 'usage' before any request, and 'network_error' when no response arrived or when
+ * signal aborted the call: in flight, in the wait for its turn or in a retry wait. */
+export async function call(chain: string, method: Method, path: string, body?: unknown,
+  signal?: AbortSignal): Promise<Reply> {
+  const p: Prepared = { ...prepare(chain, method, path, body), signal };
   for (let attempt = 1; ; attempt++) {
     const outcome = await paced(p);
     const wait = nextWait(p, outcome, attempt);
@@ -272,7 +283,7 @@ export async function call(chain: string, method: Method, path: string,
     if ('status' in outcome && outcome.status === 429) {
       laneFreeAt = Math.max(laneFreeAt, performance.now() + wait.ms);
     }
-    await sleep(wait.ms);
+    await sleep(wait.ms, undefined, { signal }).catch(() => Promise.reject(aborted(p)));
   }
 }
 
