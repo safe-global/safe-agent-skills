@@ -6,7 +6,8 @@ import { addressArg, api, chainIdOf, isEntry, loadKey } from './lib.ts';
 
 const NAME = 'safe-agent-skill/1.0';
 const URL_ = 'https://github.com/safe-global/safe-agent-skills';
-const DAY_MS = 24 * 3600 * 1000;
+const NOTE_MAX = 200;
+const MULTISIG = '/queue/api/v1/multisig-transactions';
 const USAGE = `usage: propose.ts --chain <slug> --safe <address> --to <address> --note <one line>
     [--value <wei>] [--data 0x...] [--delegatecall] [--nonce <n>] [--key-file <path>] [--dry-run]
     [--expect-hash <safeTxHash>]
@@ -23,13 +24,12 @@ const INVISIBLE_RE = new RegExp(`${CONTROL_RE.source}|${BLANK_RE.source}`, 'u');
 const SERVICE_UNREADABLE = '(not shown: not an http(s) URL)';
 
 export type SafeTx = { to: Address; value: bigint; data: Hex; operation: 0 | 1; nonce: bigint };
-export type DelegateRow = { safe: string | null; delegator: string; expiryDate: string | null };
-export type Refusal = { kind: string; message: string };
-export type DelegateStatus = { kind: 'registered' | 'expiring' | 'expired' | 'not-registered';
-  message: string };
+export type DelegateRow = { safe: string | null; delegator: string; chainId: string | null };
+export type Refusal = { kind: 'rejected' | 'not-registered'; message: string };
+export type DelegateStatus = { kind: 'registered' | 'not-registered'; message: string };
 export type NonceKind = 'next' | 'given' | 'replaces';
 export type Summary = { chain: string; chainId: number; safe: Address; tx: SafeTx;
-  nonceKind: NonceKind; note: string; hash: Hex; service?: string; delegate: string };
+  nonceKind: NonceKind; note: string; hash: Hex; services?: string[]; delegate: string };
 
 const VERSION_RE = /^(\d+)\.(\d+)\.\d+(\+[0-9A-Za-z.]+)?$/;
 
@@ -68,8 +68,8 @@ export function wantedNonce(wanted: string, safeNonce: number): number {
   return nonce;
 }
 
-/** The origin JSON that Safe{Wallet} shows; the service stores at most 200 characters. */
-export function buildOrigin(note: string): string {
+/** The public note of the proposal; the service stores at most 200 characters. */
+export function buildNote(note: string): string {
   const control = INVISIBLE_RE.exec(note)?.[0];
   if (control !== undefined) {
     const code = (control.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, '0');
@@ -77,10 +77,15 @@ export function buildOrigin(note: string): string {
   }
   const chars = Array.from(note.replace(/\s+/g, ' ').trim());
   if (chars.length === 0) throw new Error('--note is empty: describe the transaction in one line');
-  const origin = (text: string) => JSON.stringify({ name: NAME, url: URL_, note: text });
-  let n = chars.length;
-  while (origin(chars.slice(0, n).join('') + (n < chars.length ? '…' : '')).length > 200) n--;
-  return origin(chars.slice(0, n).join('') + (n < chars.length ? '…' : ''));
+  if (chars.length <= NOTE_MAX) return chars.join('');
+  return `${chars.slice(0, NOTE_MAX - 1).join('')}…`;
+}
+
+/** Who proposed: originName and originUrl, and declared for the metrics (not verified). */
+export function attribution(test: boolean) {
+  const name = test ? `${NAME}-test` : NAME;
+  return { originName: name, originUrl: URL_,
+    declared: { channel: 'CLI', appName: name, appUrl: URL_ } };
 }
 
 /** Origin and path of the service URL, without credentials, query or fragment. */
@@ -94,66 +99,47 @@ export function serviceName(raw: string): string {
   }
 }
 
-const expiryOf = (row: DelegateRow) => (row.expiryDate ? Date.parse(row.expiryDate) : Infinity);
+/** The self-hosted services: the Transaction Service gives the owners, nonce and Safe version
+ * that decide the safeTxHash; the Queue Service stores the proposal. */
+export function serviceLines(txUrl?: string, queueUrl?: string): string[] {
+  const services = [['Transaction Service', txUrl], ['Queue Service', queueUrl]] as const;
+  return services.flatMap(([name, url]) => (url ? [`${name}: ${serviceName(url)}`] : []));
+}
 
 /** The rows the service checks for this Safe: its own, and those for every Safe (safe null). */
 export const rowsForSafe = (rows: DelegateRow[], safe: Address) =>
   rows.filter((r) => r.safe === null || r.safe.toLowerCase() === safe.toLowerCase());
 
+/** The rows for this chain: its own, and those for every chain (chainId null). */
+export const rowsForChain = (rows: DelegateRow[], chainId: number) =>
+  rows.filter((r) => r.chainId === null || r.chainId === String(chainId));
+
 /** The rows whose delegator is an owner; the service ignores the others. */
 export const rowsByOwners = (rows: DelegateRow[], owners: string[]) =>
   rows.filter((r) => owners.some((owner) => owner.toLowerCase() === r.delegator.toLowerCase()));
 
-/** The status of the registration for this Safe that lasts longest. */
-export function delegateStatus(rows: DelegateRow[], now: number): DelegateStatus {
-  const register = 'An owner must register it (the register-delegate skill).';
-  const row = [...rows].sort((a, b) => expiryOf(b) - expiryOf(a))[0];
-  if (!row) {
-    const message = 'The delegate is not registered for this Safe, and the service refuses its ' +
-      `proposals. ${register}`;
-    return { kind: 'not-registered', message };
+const REGISTER = 'An owner must register it with the register-delegate skill. Registrations ' +
+  'made with version 1.0.0 of the skills were not moved to the Safe Queue Service: register ' +
+  'again.';
+
+/** The rows are the registrations that apply to this Safe, chain and its owners. */
+export function delegateStatus(rows: DelegateRow[]): DelegateStatus {
+  if (rows.length > 0) {
+    return { kind: 'registered', message: 'The delegate is registered for this Safe and chain.' };
   }
-  const expiry = expiryOf(row);
-  if (expiry <= now) {
-    const message = `The delegate registration expired at ${row.expiryDate}. ${register}`;
-    return { kind: 'expired', message };
-  }
-  if (expiry - now < DAY_MS) {
-    const message = `The delegate registration expires at ${row.expiryDate}. Renewal needs the ` +
-      'owner to sign again (the register-delegate skill).';
-    return { kind: 'expiring', message };
-  }
-  const until = row.expiryDate ? `until ${row.expiryDate}` : 'with no expiry';
-  return { kind: 'registered', message: `The delegate is registered for this Safe ${until}.` };
+  const message = 'The delegate is not registered for this Safe and chain, and the service ' +
+    `refuses its proposals. ${REGISTER}`;
+  return { kind: 'not-registered', message };
 }
 
-/** Explains a 4xx refusal of a proposal; rows are all registrations of the delegate. */
-export function explainRefusal(
-  body: unknown, rows: DelegateRow[], safe: Address, now: number,
-): Refusal {
-  const again = 'An owner must register it again with the register-delegate skill.';
+/** Explains a 4xx refusal of a proposal; rows are the registrations that apply to it. */
+export function explainRefusal(body: unknown, rows: DelegateRow[]): Refusal {
   const text = JSON.stringify(body);
-  if (!text.includes('is not an owner or delegate')) {
+  if (rows.length > 0) {
     return { kind: 'rejected', message: `The service refused the proposal: ${text}` };
   }
-  const own = rowsForSafe(rows, safe);
-  const live = own.find((r) => r.expiryDate === null || Date.parse(r.expiryDate) > now);
-  if (live) {
-    const message = `The delegator ${live.delegator} is not an owner of ${safe}. ${again}`;
-    return { kind: 'delegator-not-owner', message };
-  }
-  if (own.length > 0) {
-    const message = `The delegate registration expired at ${own[0].expiryDate}. ${again}`;
-    return { kind: 'expired', message };
-  }
-  if (rows.length > 0) {
-    const others = rows.map((r) => r.safe).join(', ');
-    const message = `The delegate is registered for ${others}, not for ${safe}. ${again}`;
-    return { kind: 'other-safe', message };
-  }
-  const message = 'The delegate is not registered, or an expired registration was already ' +
-    `cleaned up. ${again}`;
-  return { kind: 'not-registered', message };
+  return { kind: 'not-registered',
+    message: `The service refused the proposal: ${text}. ${delegateStatus(rows).message}` };
 }
 
 export const valueLine = (value: bigint) =>
@@ -184,7 +170,7 @@ export function summaryLines(s: Summary): string[] {
     nonceLine(s.tx.nonce, s.nonceKind),
     `Note (public): ${s.note}`,
     `safeTxHash: ${s.hash}`,
-    ...(s.service ? [`Service: ${s.service}`] : []),
+    ...(s.services ?? []),
     `Delegate: ${s.delegate}`,
   ];
 }
@@ -194,7 +180,7 @@ function die(message: string, code = 2): never {
   process.exit(code);
 }
 
-type SafeInfo = { nonce: string; owners: string[]; version: string | null };
+type SafeInfo = { nonce: string; threshold: number; owners: string[]; version: string | null };
 
 function read<T>(chain: string, path: string): T {
   const r = api(chain, 'GET', path);
@@ -203,18 +189,23 @@ function read<T>(chain: string, path: string): T {
 }
 
 type Picked = { nonce: number; kind: NonceKind };
+type Target = { chain: string; chainId: number; safe: Address };
 
-function pickNonce(chain: string, safe: Address, safeNonce: number, wanted?: string): Picked {
-  const queue = `/api/v2/safes/${safe}/multisig-transactions/`;
+/** The pending proposals of the Safe with this nonce. */
+const atNonce = (t: Target, nonce: number) =>
+  `/queue/api/v1/safes/${t.safe}/multisig-transactions?chainId=${t.chainId}&nonce=${nonce}` +
+  '&executed=false';
+
+function pickNonce(t: Target, safeNonce: number, wanted?: string): Picked {
   if (wanted !== undefined) {
     const nonce = wantedNonce(wanted, safeNonce);
-    const pending = read<{ count?: number; results?: unknown[] }>(chain,
-      `${queue}?nonce=${nonce}&executed=false`);
+    const pending = read<{ count?: number; results?: unknown[] }>(t.chain, atNonce(t, nonce));
     const count = pending.count ?? pending.results?.length ?? 0;
     return { nonce, kind: count > 0 ? 'replaces' : 'given' };
   }
-  const last = read<{ results: { nonce: string }[] }>(chain,
-    `${queue}?executed=false&nonce__gte=${safeNonce}&ordering=-nonce&limit=1`);
+  // The queue holds only nonces from the Safe nonce up; nonceOrder must be camel case.
+  const last = read<{ results: { nonce: string }[] }>(t.chain,
+    `${MULTISIG}/queue?safes=${t.safe}:${t.chainId}&nonceOrder=desc&limit=1`);
   const highest = last.results.length ? Number(last.results[0].nonce) : null;
   return { nonce: nextNonce(safeNonce, highest), kind: 'next' };
 }
@@ -248,32 +239,28 @@ function checkExpectedHash(expected: string | undefined, hash: Hex, nonce: numbe
 
 type Options = ReturnType<typeof parse>;
 
-type Request = { method: string; path: string; body: object };
+type Request = { method: string; path: string;
+  body: ReturnType<typeof proposalBody> & { signatures?: Hex[] } };
 
 const checkLines = (chain: string, hash: Hex) => `  safeTxHash: ${hash}\n` +
-  `  Check: scripts/safe-api.sh ${chain} GET /api/v2/multisig-transactions/${hash}/`;
+  `  Check: scripts/safe-api.sh ${chain} GET ${MULTISIG}/${hash}`;
 
 function unknownOutcome(chain: string, hash: Hex): never {
   die('the outcome is unknown: the service may have stored the proposal.\n' +
     `${checkLines(chain, hash)}\n  200: it is proposed. 404: it is not; run propose.ts again.`, 5);
 }
 
-/** A 4xx stays the outcome; the delegate rows read before the POST only name its cause. */
-function refused(safe: Address, rows: DelegateRow[], body: unknown): never {
-  die(explainRefusal(body, rows, safe, Date.now()).message, 4);
-}
-
 /** After a stored proposal every read-back failure exits 5, except a 429 (3). */
 function readBack(chain: string, hash: Hex): Record<string, unknown> {
-  const back = api(chain, 'GET', `/api/v2/multisig-transactions/${hash}/`);
+  const back = api(chain, 'GET', `${MULTISIG}/${hash}`);
   if (back.exit === 0) return back.body as Record<string, unknown>;
   die('proposed: the service stored the proposal, but the read-back failed. Do not propose ' +
     `it again.\n${checkLines(chain, hash)}`, back.exit === 3 ? 3 : 5);
 }
 
 /** Separate runs do not coordinate, so two proposals can share a nonce. */
-function warnSameNonce(chain: string, safe: Address, nonce: number) {
-  const r = api(chain, 'GET', `/api/v2/safes/${safe}/multisig-transactions/?nonce=${nonce}`);
+function warnSameNonce(t: Target, nonce: number) {
+  const r = api(t.chain, 'GET', atNonce(t, nonce));
   const body = r.body;
   const counted = typeof body === 'object' && body !== null && 'count' in body;
   const count = counted ? Number(body.count) : 0;
@@ -285,24 +272,36 @@ function warnSameNonce(chain: string, safe: Address, nonce: number) {
   }
 }
 
-type Report = { rows: DelegateRow[]; summary: string[]; nonce: number };
+type Report = { rows: DelegateRow[]; summary: string[]; nonce: number; threshold: number };
 
-function send(o: Options, hash: Hex, request: Request, report: Report) {
-  const posted = api(o.chain, request.method, request.path, request.body);
-  if (posted.exit === 5) unknownOutcome(o.chain, hash);
-  if (posted.exit === 4) refused(o.safe, report.rows, posted.body);
-  if (posted.exit !== 0) process.exit(posted.exit);
-  const t = readBack(o.chain, hash);
-  const { safeTxHash: h, nonce, proposer, proposedByDelegate, origin, confirmationsRequired } = t;
+/** The JSON line of a stored proposal: sent now, or already stored by an earlier run. */
+function report(mode: 'sent' | 'exists', t: Record<string, unknown>, r: Report) {
+  const { safeTxHash: h, nonce, proposer, proposedVia, proposedBy, originName, notes } = t;
   const confirmations = (t.confirmations as unknown[] | null)?.length ?? 0;
-  console.log(JSON.stringify({ mode: 'sent', safeTxHash: h, nonce, proposer, proposedByDelegate,
-    origin, confirmations, confirmationsRequired, summary: report.summary }));
+  console.log(JSON.stringify({ mode, safeTxHash: h, nonce, proposer, proposedVia, proposedBy,
+    originName, notes, confirmations, confirmationsRequired: r.threshold, summary: r.summary }));
+  return h;
+}
+
+function send(o: Options, t: Target, hash: Hex, request: Request, r: Report) {
+  const posted = api(o.chain, request.method, request.path, request.body);
+  if (posted.status === 409) {
+    // The service answers 409 only after every other check passed: the proposal is pending.
+    report('exists', readBack(o.chain, hash), r);
+    process.stderr.write('propose: already proposed; nothing new was stored.\n');
+    return warnSameNonce(t, r.nonce);
+  }
+  if (posted.exit === 5) unknownOutcome(o.chain, hash);
+  if (posted.exit === 4) die(explainRefusal(posted.body, r.rows).message, 4);
+  if (posted.exit !== 0) process.exit(posted.exit);
+  const body = posted.body as Record<string, unknown> | null;
+  const h = report('sent', body?.safeTxHash ? body : readBack(o.chain, hash), r);
   process.stderr.write('propose: proposed. Owners confirm and execute it in Safe{Wallet}.\n');
   if (typeof h !== 'string' || h.toLowerCase() !== hash.toLowerCase()) {
     process.stderr.write(`propose: WARNING the service returned safeTxHash ${String(h)}, not ` +
       `${hash}. Check the proposal in Safe{Wallet} before anyone confirms it.\n`);
   }
-  warnSameNonce(o.chain, o.safe, report.nonce);
+  warnSameNonce(t, r.nonce);
 }
 
 /** The delegatecall warning, if any, then the summary. */
@@ -314,47 +313,54 @@ function writeSummary(o: Options, summary: string[]) {
   process.stderr.write(`propose: summary\n${summary.map((line) => `  ${line}\n`).join('')}`);
 }
 
+/** The proposal without its signature; the service computes the safeTxHash itself. */
+function proposalBody(t: Target, tx: SafeTx, note: string) {
+  return { chainId: t.chainId, safe: t.safe, to: tx.to, value: tx.value.toString(),
+    data: tx.data === '0x' ? null : tx.data, operation: tx.operation, safeTxGas: 0, baseGas: 0,
+    gasPrice: 0, gasToken: zeroAddress, refundReceiver: zeroAddress, nonce: Number(tx.nonce),
+    notes: note, ...attribution(process.env.SAFE_AGENT_SKILL_TEST === '1') };
+}
+
+function dryRun(o: Options, hash: Hex, request: Request, summary: string[], s: DelegateStatus) {
+  console.log(JSON.stringify({ mode: 'dry-run', safeTxHash: hash, summary,
+    delegate: { status: s.kind, message: s.message }, request, next: { expectHash: hash } },
+  null, 2));
+  writeSummary(o, summary);
+  checkExpectedHash(o['expect-hash'], hash, request.body.nonce);
+  process.stderr.write('propose: to send, run again without --dry-run and with ' +
+    `--expect-hash ${hash}\n`);
+  process.stderr.write('propose: dry run only; nothing was signed or sent.\n');
+}
+
 async function main(argv: string[]) {
   const o = parse(argv);
-  const origin = buildOrigin(o.note);
+  const note = buildNote(o.note);
   const delegate = privateKeyToAccount(loadKey(o['key-file']));
   const info = read<SafeInfo>(o.chain, `/api/v1/safes/${o.safe}/`);
   if (info.owners.some((owner) => getAddress(owner) === delegate.address)) {
     die('this key is an owner of the Safe. propose.ts signs only as a delegate; owners use ' +
       'Safe{Wallet}.');
   }
-  const picked = pickNonce(o.chain, o.safe, Number(info.nonce), o.nonce);
+  const t: Target = { chain: o.chain, chainId: chainIdOf(o.chain), safe: o.safe };
+  const picked = pickNonce(t, Number(info.nonce), o.nonce);
   const tx: SafeTx = { to: o.to, value: BigInt(o.value), data: o.data as Hex,
     operation: o.delegatecall ? 1 : 0, nonce: BigInt(picked.nonce) };
-  const chainId = chainIdOf(o.chain);
-  const hash = safeTxHash(tx, o.safe, chainId, info.version);
-  const { results: rows } = read<{ results: DelegateRow[] }>(o.chain,
-    `/api/v2/delegates/?delegate=${delegate.address}`);
-  const status = delegateStatus(rowsByOwners(rowsForSafe(rows, o.safe), info.owners), Date.now());
-  const service = process.env.SAFE_TX_SERVICE_URL;
-  const summary = summaryLines({ chain: o.chain, chainId, safe: o.safe, tx,
-    nonceKind: picked.kind, note: JSON.parse(origin).note, hash,
-    service: service ? serviceName(service) : undefined, delegate: status.message });
-  const body = { to: tx.to, value: o.value, data: tx.data, operation: tx.operation, safeTxGas: 0,
-    baseGas: 0, gasPrice: 0, gasToken: zeroAddress, refundReceiver: zeroAddress,
-    nonce: picked.nonce, contractTransactionHash: hash, sender: delegate.address, origin };
-  const request = { method: 'POST', path: `/api/v2/safes/${o.safe}/multisig-transactions/`, body };
-  if (o['dry-run']) {
-    console.log(JSON.stringify({ mode: 'dry-run', safeTxHash: hash, summary,
-      delegate: { status: status.kind, message: status.message }, request,
-      next: { expectHash: hash } }, null, 2));
-    writeSummary(o, summary);
-    checkExpectedHash(o['expect-hash'], hash, picked.nonce);
-    process.stderr.write('propose: to send, run again without --dry-run and with ' +
-      `--expect-hash ${hash}\n`);
-    return void process.stderr.write('propose: dry run only; nothing was signed or sent.\n');
-  }
+  const hash = safeTxHash(tx, o.safe, t.chainId, info.version);
+  const { results: all } = read<{ results: DelegateRow[] }>(o.chain,
+    `/queue/api/v1/delegates?delegate=${delegate.address}&limit=100`);
+  const rows = rowsByOwners(rowsForChain(rowsForSafe(all, o.safe), t.chainId), info.owners);
+  const status = delegateStatus(rows);
+  const summary = summaryLines({ chain: o.chain, chainId: t.chainId, safe: o.safe, tx,
+    nonceKind: picked.kind, note, hash, delegate: status.message,
+    services: serviceLines(process.env.SAFE_TX_SERVICE_URL, process.env.SAFE_QUEUE_SERVICE_URL) });
+  const request = { method: 'POST', path: MULTISIG, body: proposalBody(t, tx, note) };
+  if (o['dry-run']) return dryRun(o, hash, request, summary, status);
   writeSummary(o, summary);
   checkExpectedHash(o['expect-hash'], hash, picked.nonce);
-  if (status.kind === 'expired' || status.kind === 'not-registered') die(status.message, 4);
+  if (status.kind === 'not-registered') die(status.message, 4);
   const signature = await delegate.sign({ hash });
-  send(o, hash, { ...request, body: { ...body, signature } },
-    { rows, summary, nonce: picked.nonce });
+  send(o, t, hash, { ...request, body: { ...request.body, signatures: [signature] } },
+    { rows, summary, nonce: picked.nonce, threshold: info.threshold });
 }
 
 if (isEntry(import.meta.url)) {

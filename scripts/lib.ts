@@ -6,7 +6,8 @@ import type { Address, Hex } from 'viem';
 
 const SAFE_API = fileURLToPath(new URL('./safe-api.sh', import.meta.url));
 
-export type ApiResult = { exit: number; body: unknown };
+/** status is the final HTTP status received, or null when none arrived (no request or no reply). */
+export type ApiResult = { exit: number; status: number | null; body: unknown };
 
 /** True when node runs this module as its script; import.meta.main is missing before 24.2. */
 export function isEntry(moduleUrl: string): boolean {
@@ -28,16 +29,19 @@ let lastRunEnd = 0;
 export function api(chain: string, method: string, path: string, body?: unknown): ApiResult {
   const args = [SAFE_API, chain, method, path, ...(body === undefined ? [] : ['-'])];
   const input = body === undefined ? '' : JSON.stringify(body);
-  const stdio: ['pipe', 'pipe', 'inherit'] = ['pipe', 'pipe', 'inherit'];
+  const stdio: ['pipe', 'pipe', 'inherit', 'pipe'] = ['pipe', 'pipe', 'inherit', 'pipe'];
+  const env = { ...process.env, SAFE_API_STATUS_FD: '3' };
   const wait = lastRunEnd + MIN_GAP_MS - Date.now();
   if (wait > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, wait);
-  const r = spawnSync('bash', args, { input, encoding: 'utf8', stdio });
+  const r = spawnSync('bash', args, { input, encoding: 'utf8', stdio, env });
   lastRunEnd = Date.now();
   if (r.error) throw r.error;
+  const code = /^[1-5]\d\d$/.exec((r.output[3] ?? '').trim())?.[0];
+  const status = code === undefined ? null : Number(code);
   try {
-    return { exit: r.status ?? 5, body: r.stdout ? JSON.parse(r.stdout) : null };
+    return { exit: r.status ?? 5, status, body: r.stdout ? JSON.parse(r.stdout) : null };
   } catch {
-    return { exit: r.status ?? 5, body: r.stdout };
+    return { exit: r.status ?? 5, status, body: r.stdout };
   }
 }
 
