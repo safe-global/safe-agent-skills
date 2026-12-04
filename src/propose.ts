@@ -1,4 +1,4 @@
-import { getAddress, zeroAddress } from 'viem';
+import { getAddress, isAddress, zeroAddress } from 'viem';
 import type { Address, Hex } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 import { addressArg, loadKey } from '../scripts/lib.ts';
@@ -10,6 +10,8 @@ import type { DelegateRow, DelegateStatus, NonceKind, SafeTx } from '../scripts/
 import type { Command, Context, Io, Option, Result, Values } from './cli.ts';
 import { CliError, EXIT } from './errors.ts';
 import type { ErrorCode } from './errors.ts';
+import { batchNote, risks, safeChanges } from './guard.ts';
+import type { Trusted } from './guard.ts';
 import { call, failure } from './http.ts';
 import type { Reply } from './http.ts';
 import { APP, identity } from './identity.ts';
@@ -42,15 +44,20 @@ const OPTIONS = {
     description: 'A file with the delegate key, mode 0600 (default SAFE_DELEGATE_PRIVATE_KEY).' },
   delegatecall: { type: 'boolean',
     description: "Operation 1: the target runs with the Safe's storage and funds." },
+  'allow-safe-changes': { type: 'boolean', description: 'Allow a transaction that can change ' +
+    'the Safe: its owners, threshold, modules, guard or singleton. --yes does not cover it.' },
   'dry-run': { type: 'boolean', description: 'Show the proposal; sign and send nothing.' },
   'expect-hash': { type: 'string', description: 'Send only when this is the safeTxHash.' },
 } satisfies Record<string, Option>;
 
 type Input = { chain: string; safe: Address; to: Address; value: bigint; data: Hex; note: string;
-  nonce?: string; delegatecall: boolean; dryRun: boolean; expectHash?: string };
-type SafeInfo = { nonce: string; threshold: number; owners: string[]; version: string | null };
+  nonce?: string; delegatecall: boolean; allowSafeChanges: boolean; dryRun: boolean;
+  expectHash?: string };
+type SafeInfo = { nonce: string; threshold: number; owners: string[]; version: string | null;
+  modules?: unknown; guard?: unknown; fallbackHandler?: unknown; moduleGuard?: unknown };
 type Target = { chain: string; chainId: number; safe: Address };
-type Report = { rows: DelegateRow[]; summary: string[]; nonce: number; threshold: number };
+type Shown = { summary: string[]; changes: string[]; risks: string[] };
+type Report = Shown & { rows: DelegateRow[]; nonce: number; threshold: number };
 type Stored = Record<string, unknown>;
 
 const isRecord = (value: unknown): value is Stored =>
@@ -94,7 +101,8 @@ function input(values: Values): Input {
     safe: guard('usage', () => addressArg('safe', String(values.safe))),
     to: guard('usage', () => addressArg('to', String(values.to))),
     note: guard('usage', () => buildNote(String(values.note))), nonce: given(values, 'nonce'),
-    delegatecall: values.delegatecall === true, dryRun: values['dry-run'] === true };
+    delegatecall: values.delegatecall === true, dryRun: values['dry-run'] === true,
+    allowSafeChanges: values['allow-safe-changes'] === true };
 }
 
 export async function read<T>(chain: string, path: string): Promise<T> {
@@ -109,6 +117,40 @@ export async function chainIdOf(chain: string): Promise<number> {
     ?.chain_id;
   if (typeof id !== 'number') throw new CliError('server_error', 'the service gave no chain_id');
   return id;
+}
+
+/** The non-zero address of this role; null means none; a value that is not an address stops. */
+function trustedAddress(role: string, value: unknown): Address | null {
+  if (value === null) return null;
+  if (typeof value !== 'string' || !isAddress(value, { strict: false })) {
+    throw new CliError('server_error', `the service gave a ${role} that is not an address`);
+  }
+  return value.toLowerCase() === zeroAddress ? null : getAddress(value);
+}
+
+/** Safe 1.5.0 added the module guard; a version that does not parse counts as 1.5.0 or later. */
+function hasModuleGuard(version: string | null): boolean {
+  const match = /^(\d+)\.(\d+)\./.exec(version ?? '');
+  if (match === null) return true;
+  const [major, minor] = [Number(match[1]), Number(match[2])];
+  return major > 1 || (major === 1 && minor >= 5);
+}
+
+/** The modules, guards and fallback handler of the Safe: a call to one can change the Safe. */
+function trustedOf(info: SafeInfo): Trusted[] {
+  const required: (keyof SafeInfo)[] = ['modules', 'guard', 'fallbackHandler',
+    ...(hasModuleGuard(info.version) ? ['moduleGuard' as const] : [])];
+  const absent = required.find((field) => info[field] === undefined);
+  if (absent !== undefined) throw new CliError('server_error', `the service gave no ${absent}`);
+  const modules: unknown[] = Array.isArray(info.modules) ? info.modules : [info.modules];
+  if (modules.includes(null)) throw new CliError('server_error', 'the service gave no modules');
+  const listed: [string, unknown][] = [...modules.map((m): [string, unknown] => ['module', m]),
+    ['guard', info.guard], ['fallback handler', info.fallbackHandler],
+    ['module guard', info.moduleGuard ?? null]];
+  return listed.flatMap(([role, value]) => {
+    const address = trustedAddress(role, value);
+    return address === null ? [] : [{ role, address }];
+  });
 }
 
 /** The pending proposals of the Safe with this nonce. */
@@ -148,14 +190,14 @@ function proposalBody(t: Target, tx: SafeTx, note: string) {
     notes: note, originName, originUrl, declared };
 }
 
-/** The delegatecall warning, if any, then the summary. */
-function writeSummary(io: Io, o: Input, summary: string[]): void {
-  if (o.delegatecall) {
-    io.err(`safe: WARNING operation 1 (delegatecall): ${o.to} runs with the Safe's storage and ` +
-      'funds. Owners must trust that contract.\n');
+/** The batch of the transaction, a warning for each change of the Safe and risk, the summary. */
+function writeSummary(io: Io, tx: SafeTx, shown: Shown): void {
+  const batch = shown.changes.length === 0 ? batchNote(tx) : null;
+  const notes = [...shown.changes, ...shown.risks].map((warning) => `WARNING ${warning}`);
+  for (const note of [...(batch === null ? [] : [batch]), ...notes, 'summary']) {
+    io.err(`safe: ${note}\n`);
   }
-  io.err('safe: summary\n');
-  for (const line of summary) io.err(`  ${line}\n`);
+  for (const line of shown.summary) io.err(`  ${line}\n`);
 }
 
 /** Stops unless the transaction hashes to the safeTxHash that --expect-hash gives. */
@@ -166,15 +208,26 @@ function checkExpectedHash(expected: string | undefined, hash: Hex, nonce: numbe
     'the dry run again and check its summary.');
 }
 
-function dryRun(io: Io, body: Stored, hash: Hex, summary: string[], s: DelegateStatus) {
-  const next = `to send, run again without --dry-run and with --expect-hash ${hash}`;
-  io.err(`safe: ${next}\n`);
+/** --yes never covers a change of the Safe. */
+function checkSafeChanges(changes: string[], allowed: boolean): void {
+  if (changes.length === 0 || allowed) return;
+  throw new CliError('refused', `this transaction can change the Safe: ${changes.join('; ')}. ` +
+    'Nothing was signed or sent. If the owners want this change, run again with ' +
+    '--allow-safe-changes.');
+}
+
+function dryRun(io: Io, body: Stored, hash: Hex, s: DelegateStatus, shown: Shown) {
+  const flag = shown.changes.length > 0
+    ? ' and --allow-safe-changes, which a change of the Safe needs' : '';
+  const next = `run again without --dry-run and with --expect-hash ${hash}${flag}`;
+  io.err(`safe: to send, ${next}\n`);
   io.err('safe: dry run only; nothing was signed or sent.\n');
-  const data = { mode: 'dry-run', safeTxHash: hash, summary,
+  const data = { mode: 'dry-run', safeTxHash: hash, summary: shown.summary,
+    safeChanges: shown.changes, risks: shown.risks,
     delegate: { status: s.kind, message: s.message },
     request: { method: 'POST', path: MULTISIG, body }, next: { expectHash: hash } };
-  return { data, text: [...summary, `Dry run only; nothing was signed or sent. To send, run ` +
-    `again without --dry-run and with --expect-hash ${hash}.`] };
+  return { data, text: [...shown.summary,
+    `Dry run only; nothing was signed or sent. To send, ${next}.`] };
 }
 
 const checkLines = (chain: string, hash: Hex) => [`  safeTxHash: ${hash}`,
@@ -238,7 +291,7 @@ function report(mode: 'sent' | 'exists', t: Stored, r: Report): Result {
   const { safeTxHash: h, nonce, proposer, proposedVia, proposedBy, originName, notes } = t;
   const confirmations = Array.isArray(t.confirmations) ? t.confirmations.length : 0;
   const data = { mode, safeTxHash: h, nonce, proposer, proposedVia, proposedBy, originName,
-    notes, confirmations, confirmationsRequired: r.threshold, summary: r.summary };
+    notes, confirmations, confirmationsRequired: r.threshold, summary: r.summary, risks: r.risks };
   const done = mode === 'sent' ? 'Proposed' : 'Already proposed; nothing new was stored';
   return { data, text: [...r.summary, `${done}: safeTxHash ${String(h)}, ${confirmations} of ` +
     `${r.threshold} confirmations. Owners confirm and execute it in Safe{Wallet}.`] };
@@ -280,6 +333,7 @@ async function propose(values: Values, ctx: Context): Promise<Result> {
     throw new CliError('refused', OWNER_KEY);
   }
   const t: Target = { chain: o.chain, chainId: await chainIdOf(o.chain), safe: o.safe };
+  const trusted = trustedOf(info);
   const picked = await pickNonce(t, Number(info.nonce), o.nonce);
   const tx: SafeTx = { to: o.to, value: o.value, data: o.data, operation: o.delegatecall ? 1 : 0,
     nonce: BigInt(picked.nonce) };
@@ -290,16 +344,18 @@ async function propose(values: Values, ctx: Context): Promise<Result> {
     nonceKind: picked.kind, note: o.note, hash, delegate: status.message,
     services: serviceLines(process.env.SAFE_TX_SERVICE_URL, process.env.SAFE_QUEUE_SERVICE_URL) });
   const body = proposalBody(t, tx, o.note);
-  writeSummary(ctx.io, o, summary);
+  const shown: Shown = { summary, changes: safeChanges(tx, o.safe, trusted), risks: risks(tx) };
+  writeSummary(ctx.io, tx, shown);
   checkExpectedHash(o.expectHash, hash, picked.nonce);
-  if (o.dryRun) return dryRun(ctx.io, body, hash, summary, status);
+  if (o.dryRun) return dryRun(ctx.io, body, hash, status, shown);
+  checkSafeChanges(shown.changes, o.allowSafeChanges);
   if (status.kind === 'not-registered') throw new CliError('rejected', status.message);
   if (!ctx.yes && !(await ctx.io.confirm(QUESTION))) {
     throw new CliError('refused', 'not confirmed; nothing was signed or sent');
   }
   const signature = await delegate.sign({ hash });
   return send(ctx.io, t, hash, { ...body, signatures: [signature] },
-    { rows, summary, nonce: picked.nonce, threshold: info.threshold });
+    { ...shown, rows, nonce: picked.nonce, threshold: info.threshold });
 }
 
 export const TX_PROPOSE: Command = {

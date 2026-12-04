@@ -27,7 +27,7 @@ type At = { path: string; json: boolean };
 const MAX_CALLS = 100;
 const MAX_FILE_BYTES = 1024 * 1024;
 const MAX_NESTING = 16;
-const MULTISEND_ABI = parseAbi(['function multiSend(bytes transactions) payable']);
+export const MULTISEND_ABI = parseAbi(['function multiSend(bytes transactions) payable']);
 const OPERATION_CALL = '0x00';
 const OPERATIONS = ['call', 'delegatecall'] as const;
 // The Transaction Builder sends no calldata for these two.

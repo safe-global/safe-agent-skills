@@ -8,7 +8,7 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { getAddress } from 'viem';
+import { getAddress, zeroAddress } from 'viem';
 import type { Address, Hex } from 'viem';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { safeTxHash } from '../scripts/propose.ts';
@@ -63,7 +63,8 @@ function defaults(): Map<string, Route> {
   return new Map<string, Route>(Object.entries({
     'GET /api/v1/about/ethereum-rpc/': { status: 200, body: { chain_id: CHAIN_ID } },
     [`GET /api/v1/safes/${SAFE}/`]: { status: 200,
-      body: { nonce: '5', threshold: 2, owners: [OWNER.address], version: '1.4.1' } },
+      body: { nonce: '5', threshold: 2, owners: [OWNER.address], version: '1.4.1', modules: [],
+        guard: zeroAddress, fallbackHandler: zeroAddress } },
     [`GET ${MULTISIG}/queue`]: none,
     [`GET ${PENDING}`]: none,
     [`GET ${DELEGATES}`]: { status: 200, body: { results: [row] } },
