@@ -1,0 +1,374 @@
+import { hashTypedData, recoverAddress, zeroAddress } from 'viem';
+import type { Address, Hex } from 'viem';
+import { privateKeyToAccount } from 'viem/accounts';
+import { addressArg, loadKey } from '../scripts/lib.ts';
+import {
+  checkDelegateSignature, deadlineOf, delegateTypedData, normaliseV, totpAt,
+} from '../scripts/sign-delegate.ts';
+import type { Command, Context, Option, Result, Values } from './cli.ts';
+import { CliError } from './errors.ts';
+import { call, failure } from './http.ts';
+import type { Method, Reply } from './http.ts';
+import {
+  BAD_KEY, READ_BACK_EXITS, chainIdOf, given, guard, messageOf, read,
+} from './propose.ts';
+
+const DELEGATES = '/queue/api/v1/delegates';
+const EVERY_CHAIN = 0;
+const HOUR_S = 3600;
+const LABEL_MAX_CHARS = 50;
+const ROWS_MAX = 100;
+const MAX_OWNERS_READ = 20;
+const DEFAULT_LABEL = 'safe-cli';
+const SIGNATURE_RE = /^0x[0-9a-fA-F]{130}$/;
+const CLOCK = 'Check the system clock, and sign again after the hour starts.';
+// A newline or a line separator adds a line to the text output; a bidi mark reorders it.
+const LABEL_UNSAFE_RE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
+
+const SCOPE = {
+  chain: { type: 'string', required: true, description: 'The chain slug, for example sep.' },
+  safe: { type: 'string', required: true, description: 'The address of the Safe.' },
+} satisfies Record<string, Option>;
+const ALL_CHAINS = {
+  'all-chains': { type: 'boolean', description: 'Every chain: chainId 0 in the typed data and ' +
+    'the request. --chain still names the service.' },
+} satisfies Record<string, Option>;
+const KEY_FILE = {
+  'key-file': { type: 'string',
+    description: 'A file with the proposer key, mode 0600 (default SAFE_DELEGATE_PRIVATE_KEY).' },
+} satisfies Record<string, Option>;
+const PROPOSER = { ...KEY_FILE,
+  delegate: { type: 'string', description: 'The proposer address (default: the address of ' +
+    'the proposer key).' },
+} satisfies Record<string, Option>;
+
+type Scope = { chain: string; safe: Address; allChains: boolean };
+type Row = { delegate: string; delegator: string; label: string | null; chainId: number | null;
+  safe: string | null; delegatorIsOwner: boolean };
+type ServiceRow = { delegate: string; delegator: string; label: string | null;
+  safe: string | null; chainId: string | number | null };
+/** filter: the query text of an optional proposer, as "&delegate=0x…", else empty. */
+type Query = { s: Scope; chainId: number; owners: string[]; filter: string };
+type Registration = { s: Scope; delegate: Address; delegator: Address; signature: Hex;
+  label: string };
+
+const iso = (seconds: number) => new Date(seconds * 1000).toISOString().replace('.000Z', 'Z');
+const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+const owns = (owners: string[], address: string) => owners.some((owner) => same(owner, address));
+const where = (s: Scope) => (s.allChains ? 'every chain' : s.chain);
+const chainLine = (s: Scope, chainId: number) =>
+  `Chain: ${s.allChains ? 'every chain (chainId 0)' : `${s.chain} (${chainId})`}`;
+const listCommand = (s: Scope, delegate: Address) =>
+  `safe proposer list --chain ${s.chain} --safe ${s.safe} --delegate ${delegate}`;
+const addressOf = (values: Values, name: string) =>
+  guard('usage', () => addressArg(name, String(values[name])));
+
+function rowLine(r: Row): string {
+  const chain = r.chainId === null ? 'every chain' : `chain ${r.chainId}`;
+  const label = r.label === null ? '' : `, label ${JSON.stringify(r.label)}`;
+  const inactive = r.delegatorIsOwner ? '' : ` (inactive: ${r.delegator} is not an owner)`;
+  return `${r.delegate} by ${r.delegator} on ${chain}${r.safe === null ? ', every Safe' : ''}` +
+    `${label}${inactive}`;
+}
+
+function proposerKey(values: Values) {
+  const key = guard('usage', () => loadKey(given(values, 'key-file')));
+  return guard('usage', () => privateKeyToAccount(key), BAD_KEY);
+}
+
+function scopeOf(values: Values): Scope {
+  const safe = addressOf(values, 'safe');
+  if (safe === zeroAddress) {
+    throw new CliError('usage', '--safe is the zero address, which means every Safe: name one ' +
+      'Safe');
+  }
+  return { chain: String(values.chain), safe, allChains: values['all-chains'] === true };
+}
+
+/** The proposer from --delegate, else the address of the proposer key. */
+function proposerOf(values: Values): Address {
+  if (values.delegate === undefined) return proposerKey(values).address;
+  if (values['key-file'] !== undefined) {
+    throw new CliError('usage', '--delegate and --key-file both name the proposer: give one');
+  }
+  return addressOf(values, 'delegate');
+}
+
+/** The chainId of the typed data and of the request: 0 for every chain. */
+async function signedChainId(s: Scope): Promise<number> {
+  return s.allChains ? EVERY_CHAIN : chainIdOf(s.chain);
+}
+
+async function typedData(values: Values): Promise<Result> {
+  const s = scopeOf(values);
+  const delegate = proposerOf(values);
+  const chainId = await signedChainId(s);
+  const totp = totpAt(Date.now() / 1000);
+  const d = delegateTypedData(delegate, totp, chainId, s.safe);
+  // eth_signTypedData_v4 takes JSON numbers.
+  const typed = { ...d, domain: { ...d.domain, chainId }, message: { ...d.message, totp } };
+  const deadline = deadlineOf(totp);
+  return { data: { typedData: typed, delegate, chainId, safe: s.safe, deadline }, text: [
+    JSON.stringify(typed, null, 2),
+    `Sign with eth_signTypedData_v4 as an owner of ${s.safe}. Valid until ${iso(deadline)}.`] };
+}
+
+function labelOf(values: Values): string {
+  const label = given(values, 'label') ?? DEFAULT_LABEL;
+  const unsafe = LABEL_UNSAFE_RE.exec(label)?.[0];
+  if (unsafe !== undefined) {
+    const code = (unsafe.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, '0');
+    throw new CliError('usage', `--label has a control or format character (U+${code}): ` +
+      'write plain text');
+  }
+  if ([...label].length > LABEL_MAX_CHARS) {
+    throw new CliError('usage', `--label has more than ${LABEL_MAX_CHARS} characters`);
+  }
+  return label;
+}
+
+function registration(values: Values): Registration {
+  const s = scopeOf(values);
+  const delegator = addressOf(values, 'delegator');
+  const signature = String(values.signature);
+  if (!SIGNATURE_RE.test(signature)) {
+    throw new CliError('usage', '--signature is 65 bytes of 0x-prefixed hex');
+  }
+  return { s, delegator, signature: normaliseV(signature as Hex), label: labelOf(values),
+    delegate: proposerOf(values) };
+}
+
+async function mismatch(r: Registration, chainId: number, now: number): Promise<string> {
+  const hash = hashTypedData(delegateTypedData(r.delegate, totpAt(now), chainId, r.s.safe));
+  const signer = await recoverAddress({ hash, signature: r.signature }).catch(() => null);
+  const recovered = signer === null ? ''
+    : ` (on the typed data of this hour it recovers to ${signer})`;
+  const command = `safe proposer typed-data --chain ${r.s.chain} --safe ${r.s.safe} --delegate ` +
+    `${r.delegate}${r.s.allChains ? ' --all-chains' : ''}`;
+  return `the signature does not recover to ${r.delegator} for this delegate, Safe and chain in ` +
+    `the last 48 hours${recovered}. Nothing was sent. Sign the output of "${command}" with ` +
+    `${r.delegator}.`;
+}
+
+/** Refuses a signature that the service would refuse: another signer, typed data or hour. */
+async function checkSignature(r: Registration, chainId: number): Promise<void> {
+  const now = Date.now() / 1000;
+  const check = await checkDelegateSignature(r.signature, r.delegate, r.delegator,
+    { chainId, safe: r.s.safe }, now);
+  if (check.status === 'valid') return;
+  if (check.status === 'future') {
+    throw new CliError('refused', `the signature is for the next UTC hour (from ${
+      iso((totpAt(now) + 1) * HOUR_S)}): the clock of the signer is ahead of this clock. ` +
+      `Nothing was sent. ${CLOCK}`);
+  }
+  if (check.status === 'expired') {
+    throw new CliError('refused', `the signature expired at ${iso(check.deadline ?? 0)}. ` +
+      'Nothing was sent. Run safe proposer typed-data again and ask the owner to sign again.');
+  }
+  throw new CliError('refused', await mismatch(r, chainId, now));
+}
+
+async function ownersOf(s: Scope): Promise<string[]> {
+  const reply = await call(s.chain, 'GET', `/api/v1/safes/${s.safe}/`);
+  if (reply.status === 404) {
+    throw new CliError('rejected', `the Safe ${s.safe} is not known on ${s.chain}`);
+  }
+  const error = failure(reply);
+  if (error !== null) throw error;
+  // Trusted as read() trusts a body: the Transaction Service schema of a Safe.
+  const info = reply.body as { owners: string[] };
+  return info.owners;
+}
+
+/** tx propose refuses a proposer key that owns the Safe, so such a proposer is useless. */
+function refuseOwner(owners: string[], delegate: Address, nothing: string): void {
+  if (!owns(owners, delegate)) return;
+  throw new CliError('refused', `the proposer ${delegate} is an owner of the Safe. A proposer ` +
+    `key must not own the Safe; owners use Safe{Wallet}. ${nothing}`);
+}
+
+/** The service stores a registration by a non-owner, but it never lets the delegate propose. */
+async function checkOwners(r: Registration): Promise<string[]> {
+  const owners = await ownersOf(r.s);
+  refuseOwner(owners, r.delegate, 'Nothing was sent.');
+  if (owns(owners, r.delegator)) return owners;
+  throw new CliError('refused', `${r.delegator} is not an owner of ${r.s.safe} on ${r.s.chain} ` +
+    `(owners: ${owners.join(', ')}). Nothing was sent. Sign with one of these owners.`);
+}
+
+async function confirm(ctx: Context, summary: string[], question: string): Promise<void> {
+  ctx.io.err(`safe: summary\n${summary.map((line) => `  ${line}\n`).join('')}`);
+  if (ctx.yes || (await ctx.io.confirm(`${question} [y/N] `))) return;
+  throw new CliError('refused', 'not confirmed; nothing was signed or sent');
+}
+
+function unknownOutcome(cause: CliError, done: string, check: string): CliError {
+  return new CliError(cause.code, `the outcome is unknown: the service may have ${done}. ` +
+    `Check with: ${check}\n${cause.message}`);
+}
+
+/** The write; after a 5xx or with no answer the outcome is unknown. */
+async function send(s: Scope, method: Method, body: unknown, done: string, check: string) {
+  const reply = await call(s.chain, method, DELEGATES, body).catch((error: unknown) => {
+    if (!(error instanceof CliError) || error.code === 'usage') throw error;
+    throw unknownOutcome(error, done, check);
+  });
+  const error = failure(reply);
+  if (error?.code === 'server_error') throw unknownOutcome(error, done, check);
+  return reply;
+}
+
+/** A 409 is an earlier registration; a signature refusal after the local check is the clock. */
+function registrationError(reply: Reply): CliError | null {
+  const error = reply.status === 409 ? null : failure(reply);
+  if (error?.code !== 'rejected') return error;
+  const text = JSON.stringify(reply.body);
+  const clock = /signature/i.test(text)
+    ? ` The signature passed the local check, so the clocks probably differ. ${CLOCK}` : '';
+  return new CliError('rejected', `registration refused: ${error.message} ${text}${clock}`);
+}
+
+function readBackFailed(cause: unknown, check: string): CliError {
+  const kept = cause instanceof CliError && READ_BACK_EXITS.has(cause.exit);
+  return new CliError(kept ? cause.code : 'server_error', 'the service holds the ' +
+    `registration, but the read-back failed. Check with: ${check}\n${messageOf(cause)}`);
+}
+
+const thisChain = (row: ServiceRow, chainId: number) =>
+  row.chainId === null || String(row.chainId) === String(chainId);
+
+function asRow(row: ServiceRow, owners: string[]): Row {
+  return { delegate: row.delegate, delegator: row.delegator, label: row.label ?? null,
+    chainId: row.chainId === null ? null : Number(row.chainId), safe: row.safe,
+    delegatorIsOwner: owns(owners, row.delegator) };
+}
+
+/** One page of registrations. The chainId filter of the service is exact: none is sent. */
+async function page(ctx: Context, chain: string, query: string, what: string) {
+  const body = await read<{ results?: ServiceRow[]; next?: unknown } | null>(chain,
+    `${DELEGATES}?${query}&limit=${ROWS_MAX}`);
+  if (body?.next) {
+    ctx.io.err(`safe: WARNING only the first ${ROWS_MAX} registrations of ${what} are read.\n`);
+  }
+  return body?.results ?? [];
+}
+
+/** The registrations scoped to this Safe, on this chain or every chain. */
+async function safeRows(ctx: Context, q: Query): Promise<Row[]> {
+  const found = await page(ctx, q.s.chain, `safe=${q.s.safe}${q.filter}`, 'this Safe');
+  return found.filter((row) => row.safe !== null && same(row.safe, q.s.safe) &&
+    thisChain(row, q.chainId)).map((row) => asRow(row, q.owners));
+}
+
+/** A safe filter misses the registrations for every Safe, so they are read by owner. */
+async function everySafeRows(ctx: Context, q: Query): Promise<Row[]> {
+  if (q.owners.length > MAX_OWNERS_READ) {
+    ctx.io.err('safe: WARNING only the registrations for every Safe of the first ' +
+      `${MAX_OWNERS_READ} of ${q.owners.length} owners are read.\n`);
+  }
+  const rows: Row[] = [];
+  for (const owner of q.owners.slice(0, MAX_OWNERS_READ)) {
+    const found = await page(ctx, q.s.chain, `delegator=${owner}${q.filter}`, `owner ${owner}`);
+    rows.push(...found.filter((row) => row.safe === null && same(row.delegator, owner) &&
+      thisChain(row, q.chainId)).map((row) => asRow(row, q.owners)));
+  }
+  return rows;
+}
+
+async function add(values: Values, ctx: Context): Promise<Result> {
+  const r = registration(values);
+  const chainId = await chainIdOf(r.s.chain);
+  const signedId = r.s.allChains ? EVERY_CHAIN : chainId;
+  await checkSignature(r, signedId);
+  const owners = await checkOwners(r);
+  await confirm(ctx, [`Proposer: ${r.delegate}`, `Safe: ${r.s.safe}`, chainLine(r.s, chainId),
+    `Owner: ${r.delegator}`, `Label: ${r.label}`],
+  `Register ${r.delegate} as a proposer of ${r.s.safe} on ${where(r.s)}?`);
+  const check = listCommand(r.s, r.delegate);
+  const body = { delegate: r.delegate, delegator: r.delegator, signature: r.signature,
+    label: r.label, chainId: signedId, safe: r.s.safe };
+  const reply = await send(r.s, 'POST', body, 'stored the registration', check);
+  const error = registrationError(reply);
+  if (error !== null) throw error;
+  const q = { s: r.s, chainId, owners, filter: `&delegate=${r.delegate}` };
+  const rows = await safeRows(ctx, q)
+    .catch((cause: unknown) => { throw readBackFailed(cause, check); });
+  if (!rows.some((row) => same(row.delegate, r.delegate))) {
+    ctx.io.err(`safe: WARNING the read-back shows no registration of ${r.delegate}. Check ` +
+      `with: ${check}\n`);
+  }
+  const mode = reply.status === 409 ? 'exists' : 'registered';
+  const done = `${mode === 'exists' ? 'Already registered' : 'Registered'}: ${r.delegate} may ` +
+    `propose to ${r.s.safe} on ${where(r.s)}. It has no expiry: safe proposer remove ends it.`;
+  return { data: { mode, rows }, text: [...rows.map(rowLine), done] };
+}
+
+async function list(values: Values, ctx: Context): Promise<Result> {
+  const s = scopeOf(values);
+  const filter = values.delegate === undefined ? '' : `&delegate=${addressOf(values, 'delegate')}`;
+  const chainId = await chainIdOf(s.chain);
+  const q: Query = { s, chainId, owners: await ownersOf(s), filter };
+  const rows = [...await safeRows(ctx, q), ...await everySafeRows(ctx, q)];
+  const none = `No proposers of ${s.safe} on ${s.chain} or on every chain.`;
+  return { data: { rows }, text: rows.length === 0 ? [none] : rows.map(rowLine) };
+}
+
+/** A 404 means that no registration matched; a 2xx means that it is gone. */
+function removalError(reply: Reply, searched: string, allChains: boolean): CliError | null {
+  const error = failure(reply);
+  if (error?.code !== 'rejected') return error;
+  const text = JSON.stringify(reply.body);
+  if (reply.status !== 404) {
+    return new CliError('rejected', `removal refused: ${error.message} ${text}`);
+  }
+  const hint = allChains ? '' : ' A registration for every chain goes only with --all-chains.';
+  return new CliError('rejected', `nothing to remove: no registration of ${searched} (${text}).` +
+    hint);
+}
+
+/** The proposer key signs its own removal; no owner signs, and the key must not own the Safe. */
+async function remove(values: Values, ctx: Context): Promise<Result> {
+  const s = scopeOf(values);
+  const delegator = addressOf(values, 'delegator');
+  const key = proposerKey(values);
+  const delegate = key.address;
+  const chainId = await signedChainId(s);
+  refuseOwner(await ownersOf(s), delegate, 'Nothing was signed or sent.');
+  await confirm(ctx, [`Proposer: ${delegate}`, `Safe: ${s.safe}`, chainLine(s, chainId),
+    `Owner: ${delegator}`], `Remove ${delegate} as a proposer of ${s.safe} on ${where(s)}?`);
+  const signature = await key.signTypedData(
+    delegateTypedData(delegate, totpAt(Date.now() / 1000), chainId, s.safe, 'delete'));
+  const body = { delegate, delegator, signature, chainId, safe: s.safe };
+  const reply = await send(s, 'DELETE', body, 'removed the registration', listCommand(s, delegate));
+  const searched = `${delegate} by ${delegator} for ${s.safe} on ${where(s)}`;
+  const error = removalError(reply, searched, s.allChains);
+  if (error !== null) throw error;
+  return { data: { mode: 'removed', delegate, delegator, chainId },
+    text: [`Removed: ${delegate} may no longer propose to ${s.safe} on ${where(s)}.`] };
+}
+
+export const PROPOSER_COMMANDS: Command[] = [{
+  name: 'proposer typed-data', writes: false, run: typedData,
+  options: { ...SCOPE, ...PROPOSER, ...ALL_CHAINS },
+  summary: 'Print the typed data that an owner signs in a wallet to register a proposer.',
+}, {
+  name: 'proposer add', writes: true, run: add,
+  summary: 'Register a proposer of a Safe with the typed-data signature of an owner.',
+  options: { ...SCOPE, ...PROPOSER, ...ALL_CHAINS,
+    delegator: { type: 'string', required: true, description: 'The owner that signed.' },
+    signature: { type: 'string', required: true,
+      description: 'The 65-byte eth_signTypedData_v4 signature of the owner.' },
+    label: { type: 'string', description: `A label of at most ${LABEL_MAX_CHARS} characters ` +
+      `(default ${DEFAULT_LABEL}).` } },
+}, {
+  name: 'proposer list', writes: false, run: list,
+  summary: 'List the proposers of a Safe on this chain and on every chain, also those for ' +
+    'every Safe.',
+  options: { ...SCOPE,
+    delegate: { type: 'string', description: 'Only the registrations of this proposer.' } },
+}, {
+  name: 'proposer remove', writes: true, run: remove,
+  summary: 'Remove a proposer of a Safe; the proposer key signs its own removal.',
+  options: { ...SCOPE, ...KEY_FILE, ...ALL_CHAINS,
+    delegator: { type: 'string', required: true, description: 'The owner that registered it.' } },
+}];

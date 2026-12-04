@@ -376,9 +376,19 @@ test('safe manifest describes the commands, options and codes', async () => {
     'delegatecall', 'dry-run', 'expect-hash'].map((name) => option(name,
     ['delegatecall', 'dry-run'].includes(name) ? 'boolean' : 'string',
     ['chain', 'safe', 'to', 'note'].includes(name)));
+  const proposer = (name: string, writes: boolean, names: string[]) => ({ name: `proposer ${name}`,
+    summary: 'string', writes, preview: null, options: names.map((o) => option(o,
+      o === 'all-chains' ? 'boolean' : 'string',
+      ['chain', 'safe', 'delegator', 'signature'].includes(o))) });
+  const scope = ['chain', 'safe'];
   assert.deepEqual(contract(r.stdout), { ...HEAD, commands: [
     { name: 'manifest', summary: 'string', writes: false, preview: null, options: [] },
     { name: 'tx propose', summary: 'string', writes: true, preview: 'dry-run', options: propose },
+    proposer('typed-data', false, [...scope, 'key-file', 'delegate', 'all-chains']),
+    proposer('add', true, [...scope, 'key-file', 'delegate', 'all-chains', 'delegator',
+      'signature', 'label']),
+    proposer('list', false, [...scope, 'delegate']),
+    proposer('remove', true, [...scope, 'key-file', 'all-chains', 'delegator']),
   ] });
   const j = await call(['manifest', '--json'], false, COMMANDS);
   assert.deepEqual(JSON.parse(j.stdout), { ok: true, data: manifest(COMMANDS) });
@@ -415,7 +425,8 @@ test('node src/cli.ts sets the exit code and prints one JSON line', () => {
   assert.equal(ok.status, 0);
   const bad = run(['nope', '--json']);
   assert.equal(bad.stdout, '{"ok":false,"error":{"code":"usage",' +
-    '"message":"unknown command: \\"nope\\". Known commands: manifest, tx propose."}}\n');
+    '"message":"unknown command: \\"nope\\". Known commands: manifest, tx propose, proposer ' +
+    'typed-data, proposer add, proposer list, proposer remove."}}\n');
   assert.equal(bad.status, 2);
 });
 

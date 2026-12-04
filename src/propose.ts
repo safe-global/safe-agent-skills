@@ -24,10 +24,10 @@ const QUESTION = 'Propose this transaction? [y/N] ';
 const OWNER_KEY = 'this key is an owner of the Safe. safe tx propose signs only as a delegate; ' +
   'owners use Safe{Wallet}.';
 /** A failed read-back keeps a rate limit (3) or a server error (5); anything else exits 5. */
-const READ_BACK_EXITS = new Set<number>([EXIT.rate_limited, EXIT.server_error]);
+export const READ_BACK_EXITS = new Set<number>([EXIT.rate_limited, EXIT.server_error]);
 // The message of loadKey(): the error of privateKeyToAccount() shows a key out of range.
-const BAD_KEY = 'set SAFE_DELEGATE_PRIVATE_KEY or pass --key-file <path> (from sign-delegate.ts ' +
-  'new-key)';
+export const BAD_KEY = 'set SAFE_DELEGATE_PRIVATE_KEY or pass --key-file <path> (from ' +
+  'sign-delegate.ts new-key)';
 
 const OPTIONS = {
   chain: { type: 'string', required: true, description: 'The chain slug, for example sep.' },
@@ -55,15 +55,16 @@ type Stored = Record<string, unknown>;
 
 const isRecord = (value: unknown): value is Stored =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
-const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
+export const messageOf = (error: unknown) =>
+  (error instanceof Error ? error.message : String(error));
 
-function given(values: Values, name: string): string | undefined {
+export function given(values: Values, name: string): string | undefined {
   const value = values[name];
   return typeof value === 'string' ? value : undefined;
 }
 
 /** Runs a check of the scripts, whose Error becomes a CliError with this code and message. */
-function guard<T>(code: ErrorCode, check: () => T, message?: string): T {
+export function guard<T>(code: ErrorCode, check: () => T, message?: string): T {
   try {
     return check();
   } catch (error) {
@@ -93,14 +94,14 @@ function input(values: Values): Input {
     delegatecall: values.delegatecall === true, dryRun: values['dry-run'] === true };
 }
 
-async function read<T>(chain: string, path: string): Promise<T> {
+export async function read<T>(chain: string, path: string): Promise<T> {
   const reply = await call(chain, 'GET', path);
   const error = failure(reply);
   if (error !== null) throw error;
   return reply.body as T;
 }
 
-async function chainIdOf(chain: string): Promise<number> {
+export async function chainIdOf(chain: string): Promise<number> {
   const id = (await read<{ chain_id?: unknown } | null>(chain, '/api/v1/about/ethereum-rpc/'))
     ?.chain_id;
   if (typeof id !== 'number') throw new CliError('server_error', 'the service gave no chain_id');
