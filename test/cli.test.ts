@@ -392,6 +392,10 @@ test('safe manifest describes the commands, options and codes', async () => {
     { name: 'tx build', summary: 'string', writes: false, preview: null, options: [
       option('chain', 'string', true), option('safe', 'string', true),
       option('from-file', 'string', true), option('rpc-url', 'string')] },
+    { name: 'tx owner', summary: 'string', writes: false, preview: null, options: [
+      option('chain', 'string', true), option('safe', 'string', true), option('swap', 'string'),
+      option('add', 'string'), option('remove', 'string'), option('threshold', 'string'),
+      option('rpc-url', 'string')] },
     { name: 'tx simulate', summary: 'string', writes: false, preview: null, options: [
       option('chain', 'string', true), option('safe', 'string', true),
       option('to', 'string', true), option('value', 'string'), option('data', 'string'),
@@ -433,7 +437,8 @@ test('node src/cli.ts sets the exit code and prints one JSON line', () => {
   const bad = run(['nope', '--json']);
   assert.equal(bad.stdout, '{"ok":false,"error":{"code":"usage",' +
     '"message":"unknown command: \\"nope\\". Known commands: manifest, tx propose, proposer ' +
-    'typed-data, proposer add, proposer list, proposer remove, tx build, tx simulate."}}\n');
+    'typed-data, proposer add, proposer list, proposer remove, tx build, tx owner, ' +
+    'tx simulate."}}\n');
   assert.equal(bad.status, 2);
 });
 

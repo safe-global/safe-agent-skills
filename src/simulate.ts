@@ -27,7 +27,7 @@ export const VERSION_CALL = encodeFunctionData({ abi: ABI, functionName: 'VERSIO
 const HEX_RE = /^0x(?:[0-9a-fA-F]{2})*$/;
 export const QUANTITY_RE = /^0x[0-9a-fA-F]{1,64}$/;
 export const WEI_RE = /^[0-9]{1,78}$/;
-const VERSION_RE = /^(\d{1,6})\.(\d{1,6})\.\d{1,6}$/;
+export const VERSION_RE = /^(\d{1,6})\.(\d{1,6})\.\d{1,6}$/;
 const HEAD_HEX_CHARS = 128;
 const MIN_PAYLOAD_BYTES = 128n;
 const FROM_1_3_0 = 'simulateAndRevert exists from Safe 1.3.0';
@@ -83,7 +83,7 @@ export function resultOf(ep: RpcEndpoint, method: string, answer: RpcAnswer, re 
   return result;
 }
 
-async function codeAt(ep: RpcEndpoint, address: Address): Promise<Hex> {
+export async function codeAt(ep: RpcEndpoint, address: Address): Promise<Hex> {
   return resultOf(ep, 'eth_getCode', await rpc(ep, 'eth_getCode', [address, 'latest']));
 }
 
