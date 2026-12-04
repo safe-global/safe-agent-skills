@@ -43,7 +43,8 @@ const isErrorCode = (code: unknown): code is ErrorCode =>
   typeof code === 'string' && Object.hasOwn(EXIT, code);
 
 const THROWN: Record<string, unknown> = { plain: new Error('boom'), string: 'not an error',
-  nullproto: Object.create(null), badcode: new CliError('nonsense' as ErrorCode, 'cast') };
+  nullproto: Object.create(null), badcode: new CliError('nonsense' as ErrorCode, 'cast'),
+  data: new CliError('rejected', ['first', 'second'], { data: { rows: [1n] } }) };
 
 const READ: Command = {
   name: 'item show', summary: 'Show an item.', writes: false,
@@ -93,6 +94,18 @@ test('a read command gets its options; --json and --yes reach the context', asyn
   assert.deepEqual(await call(['--json', 'item', 'show', '--id', '7']), { code: 0, stderr: '',
     stdout: `{"ok":true,"data":{"id":"7","amounts":["${BIG}",{"nested":"1"}]}}\n` });
   assert.deepEqual(runs.map((x) => [x.ctx.json, x.ctx.yes]), [[true, false]]);
+});
+
+test('with --json an error prints its data, and only an error with data has the key', async () => {
+  const argv = ['item', 'show', '--id', '1', '--fail'];
+  const printed = '{"ok":false,"error":{"code":"rejected","message":"first\\nsecond"},' +
+    '"data":{"rows":["1"]}}\n';
+  assert.deepEqual(await call(['--json', ...argv, 'data']),
+    { code: 4, stderr: '', stdout: printed });
+  assert.deepEqual(await call([...argv, 'data']),
+    { code: 4, stdout: '', stderr: 'safe: first\nsecond\n' });
+  assert.deepEqual(await call(['--json', ...argv, 'rejected']), { code: 4, stderr: '',
+    stdout: '{"ok":false,"error":{"code":"rejected","message":"failed with rejected"}}\n' });
 });
 
 test('the longest run of leading words names the command', async () => {
@@ -422,10 +435,10 @@ test('safe manifest describes the commands, options and codes', async () => {
   assert.equal(r.stdout, `${JSON.stringify(manifest(COMMANDS), null, 2)}\n`);
   const option = (name: string, type: string, required = false, multiple = false) =>
     ({ name, type, required, multiple, description: 'string' });
-  const propose = ['chain', 'safe', 'to', 'value', 'data', 'note', 'nonce', 'key-file',
-    'delegatecall', 'allow-safe-changes', 'dry-run', 'expect-hash'].map((name) => option(name,
-    ['delegatecall', 'allow-safe-changes', 'dry-run'].includes(name) ? 'boolean' : 'string',
-    ['chain', 'safe', 'to', 'note'].includes(name)));
+  const propose = ['chain', 'chains', 'safe', 'to', 'value', 'data', 'note', 'nonce', 'key-file',
+    'delegatecall', 'allow-safe-changes', 'dry-run', 'expect-hash', 'expect-plan'].map((name) =>
+    option(name, ['delegatecall', 'allow-safe-changes', 'dry-run'].includes(name) ? 'boolean'
+      : 'string', ['safe', 'to', 'note'].includes(name)));
   const proposer = (name: string, writes: boolean, names: string[]) => ({ name: `proposer ${name}`,
     summary: 'string', writes, preview: null, options: names.map((o) => option(o,
       o === 'all-chains' ? 'boolean' : 'string',
