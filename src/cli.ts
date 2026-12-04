@@ -6,6 +6,7 @@ import { CliError, EXIT } from './errors.ts';
 import { escapeUnsafe } from './escape.ts';
 import { TX_PROPOSE } from './propose.ts';
 import { PROPOSER_COMMANDS } from './proposer.ts';
+import { SIMULATE } from './simulate.ts';
 import { VERSION } from './version.ts';
 
 export type Option = { type: 'string' | 'boolean'; description: string;
@@ -261,7 +262,7 @@ export const COMMANDS: Command[] = [{
     const data = manifest(COMMANDS);
     return { data, text: [JSON.stringify(data, null, 2)] };
   },
-}, TX_PROPOSE, ...PROPOSER_COMMANDS];
+}, TX_PROPOSE, ...PROPOSER_COMMANDS, SIMULATE];
 
 /** Asks on output and reads one line: true only for y or yes in any case. The end of the input
  * and Ctrl-C mean no. */
