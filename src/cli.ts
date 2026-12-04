@@ -1,17 +1,21 @@
+import { createInterface } from 'node:readline';
 import { inspect, parseArgs } from 'node:util';
 import type { ParseArgsOptionsConfig } from 'node:util';
 import { isEntry } from '../scripts/lib.ts';
 import { CliError, EXIT } from './errors.ts';
 import { escapeUnsafe } from './escape.ts';
+import { TX_PROPOSE } from './propose.ts';
 import { VERSION } from './version.ts';
 
 export type Option = { type: 'string' | 'boolean'; description: string;
   required?: boolean; multiple?: boolean };
-export type Io = { out(text: string): void; err(text: string): void; isTTY: boolean };
+export type Io = { out(text: string): void; err(text: string): void; isTTY: boolean;
+  confirm(question: string): Promise<boolean> };
 export type Context = { io: Io; json: boolean; yes: boolean };
 export type Values = { [name: string]: string | boolean | string[] | boolean[] | undefined };
 export type Result = { data: unknown; text: string[] };
-export type Command = { name: string; summary: string; writes: boolean;
+/** preview: a boolean option under which the command writes nothing and needs no --yes. */
+export type Command = { name: string; summary: string; writes: boolean; preview?: string;
   options: Record<string, Option>; run(values: Values, ctx: Context): Promise<Result> };
 
 const GLOBALS = {
@@ -32,6 +36,7 @@ const EXIT_TEXT = {
   5: 'Server or network error. For a write, the outcome is unknown.',
 };
 const WRITE_RULE = 'A run with --json or without a terminal needs --yes.';
+const YES_RE = /^y(es)?$/i;
 
 const stringify = (value: unknown) => escapeUnsafe(
   JSON.stringify(value, (_key, v: unknown) => (typeof v === 'bigint' ? v.toString() : v)), true);
@@ -48,7 +53,7 @@ export function manifest(commands: Command[]): unknown {
     version: VERSION,
     globalOptions: optionList(GLOBALS),
     commands: commands.map((c) => ({ name: c.name, summary: c.summary, writes: c.writes,
-      options: optionList(c.options) })),
+      preview: c.preview ?? null, options: optionList(c.options) })),
     exitCodes: EXIT_TEXT,
     errorCodes: EXIT,
   };
@@ -70,6 +75,9 @@ function optionRows(options: Record<string, Option>): [string, string][] {
 function commandHelp(command: Command): string {
   const lines = [`usage: safe ${command.name} [options]`, '', command.summary];
   if (command.writes) lines.push(`This command writes. ${WRITE_RULE}`);
+  if (command.preview) {
+    lines.push(`With --${command.preview} it writes nothing and needs no --yes.`);
+  }
   const rows = optionRows(command.options);
   if (rows.length > 0) lines.push('', 'Options:', ...table(rows));
   lines.push('', 'Global options:', ...table(optionRows(GLOBALS)));
@@ -130,6 +138,11 @@ function parse(argv: string[], options: ParseArgsOptionsConfig, allowPositionals
 
 /** The parse table of a command: its options plus the globals, which it cannot reuse. */
 function parseTable(command: Command): ParseArgsOptionsConfig {
+  const { preview } = command;
+  if (preview !== undefined && command.options[preview]?.type !== 'boolean') {
+    throw new Error(`${command.name} has the preview --${preview}, which is not a boolean ` +
+      'option of the command');
+  }
   const config: ParseArgsOptionsConfig = { ...PARSE_GLOBALS };
   for (const [name, o] of Object.entries(command.options)) {
     if (Object.hasOwn(TOP_LEVEL, name)) {
@@ -181,6 +194,20 @@ function checkRequired(command: Command, values: Values): void {
   }
 }
 
+/** Refuses a write with --json or without a terminal, unless --yes or the preview option. */
+function checkWrite(command: Command, values: Values, io: Io, json: boolean): void {
+  const previewing = command.preview !== undefined && values[command.preview] === true;
+  if (!command.writes || values.yes === true || previewing) return;
+  if (json || !io.isTTY) throw new CliError('refused', `${command.name} writes. ${WRITE_RULE}`);
+}
+
+/** The Io of a command: its text gets the escapes of the text that main() writes. */
+function escapedIo(io: Io): Io {
+  const clean = (text: string) => escapeUnsafe(text, false);
+  return { isTTY: io.isTTY, out: (text) => io.out(clean(text)),
+    err: (text) => io.err(clean(text)), confirm: (question) => io.confirm(clean(question)) };
+}
+
 async function dispatch(argv: string[], commands: Command[], io: Io, json: boolean) {
   const words = leadingWords(argv);
   if (words.length === 0) return topLevel(argv, commands);
@@ -195,12 +222,8 @@ async function dispatch(argv: string[], commands: Command[], io: Io, json: boole
     return { data: { help: text }, text: [text] };
   }
   checkRequired(command, values);
-  const yes = values.yes === true;
-  const unattended = json || !io.isTTY;
-  if (command.writes && !yes && unattended) {
-    throw new CliError('refused', `${command.name} writes. ${WRITE_RULE}`);
-  }
-  return command.run(values, { io, json, yes });
+  checkWrite(command, values, io, json);
+  return command.run(values, { io: escapedIo(io), json, yes: values.yes === true });
 }
 
 /** A thrown value as a CliError: anything but a CliError with a known code is internal. */
@@ -237,12 +260,31 @@ export const COMMANDS: Command[] = [{
     const data = manifest(COMMANDS);
     return { data, text: [JSON.stringify(data, null, 2)] };
   },
-}];
+}, TX_PROPOSE];
 
-/** The Io of this process: a run is interactive when stdin is a terminal. */
+/** Asks on output and reads one line: true only for y or yes in any case. The end of the input
+ * and Ctrl-C mean no. */
+export async function ask(question: string, input: NodeJS.ReadableStream,
+  output: NodeJS.WritableStream): Promise<boolean> {
+  const rl = createInterface({ input, output });
+  const { promise, resolve } = Promise.withResolvers<string>();
+  rl.once('close', () => resolve(''));
+  rl.once('SIGINT', () => rl.close());
+  // ponytail: Node has no tcflush, so a line typed before the question counts as the answer.
+  rl.question(question, resolve);
+  try {
+    return YES_RE.test((await promise).trim());
+  } finally {
+    rl.close();
+  }
+}
+
+/** The Io of this process: a run is interactive when stdin and stderr are terminals. */
 export function processIo(): Io {
   return { out: (text) => { process.stdout.write(text); },
-    err: (text) => { process.stderr.write(text); }, isTTY: Boolean(process.stdin.isTTY) };
+    err: (text) => { process.stderr.write(text); },
+    isTTY: Boolean(process.stdin.isTTY && process.stderr.isTTY),
+    confirm: (question) => ask(question, process.stdin, process.stderr) };
 }
 
 if (isEntry(import.meta.url)) {

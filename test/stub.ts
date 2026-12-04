@@ -13,12 +13,12 @@ import type { Address, Hex } from 'viem';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { safeTxHash } from '../scripts/propose.ts';
 
-// The scripts run from a copy whose path has a space and a non-ASCII letter.
+// The scripts and the CLI run from a copy whose path has a space and a non-ASCII letter.
 const REPO = fileURLToPath(new URL('..', import.meta.url));
 export const DIR = mkdtempSync(join(tmpdir(), 'scripts-'));
 const ROOT = join(DIR, 'safe agent é');
 mkdirSync(ROOT);
-cpSync(join(REPO, 'scripts'), join(ROOT, 'scripts'), { recursive: true });
+for (const dir of ['scripts', 'src']) cpSync(join(REPO, dir), join(ROOT, dir), { recursive: true });
 cpSync(join(REPO, 'package.json'), join(ROOT, 'package.json'));
 symlinkSync(join(REPO, 'node_modules'), join(ROOT, 'node_modules'));
 
@@ -128,10 +128,13 @@ beforeEach(() => {
   clearSeen();
 });
 
+/** The URLs of the stub as the self-hosted Transaction Service and Queue Service. */
+export const serviceEnv = () =>
+  ({ SAFE_TX_SERVICE_URL: base, SAFE_QUEUE_SERVICE_URL: `${base}/queue` });
+
 export async function run(script: string, args: string[], env: Record<string, string> = {}) {
   const child = spawn(process.execPath, [join(ROOT, 'scripts', script), ...args], {
-    env: { PATH: process.env.PATH ?? '', HOME: DIR, SAFE_TX_SERVICE_URL: base,
-      SAFE_QUEUE_SERVICE_URL: `${base}/queue`, ...env },
+    env: { PATH: process.env.PATH ?? '', HOME: DIR, ...serviceEnv(), ...env },
   });
   child.stdin.end();
   let stdout = '';
@@ -144,5 +147,9 @@ export async function run(script: string, args: string[], env: Record<string, st
   }
   return { code, stdout, stderr } as Result;
 }
+
+/** Runs node src/cli.ts of the copy; its stdin is an empty pipe, not a terminal. */
+export const runCli = (args: string[], env: Record<string, string> = {}) =>
+  run(join('..', 'src', 'cli.ts'), args, env);
 
 export const posts = () => seen.filter((s) => s.method === 'POST');
