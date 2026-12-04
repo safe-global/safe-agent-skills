@@ -90,17 +90,23 @@ function decode(ep: RpcEndpoint, owners: Hex, threshold: Hex) {
   }
 }
 
-/** The threshold as a number, after the rules of OwnerManager are checked on the state. */
-function checkState(ep: RpcEndpoint, owners: readonly Address[], threshold: bigint): number {
+/** The rule of OwnerManager that the owners and the threshold of a Safe break, or null. */
+export function brokenOwnerRule(owners: readonly Address[], threshold: bigint): string | null {
   const distinct = new Set(owners).size === owners.length;
   const valid = owners.every((owner) => owner !== zeroAddress && owner !== SENTINEL);
   if (owners.length === 0 || !distinct || !valid) {
-    throw unexpected(ep, 'getOwners() is not a list of distinct owners');
+    return 'getOwners() is not a list of distinct owners';
   }
   if (threshold < 1n || threshold > BigInt(owners.length)) {
-    throw unexpected(ep, `getThreshold() ${threshold} is not from 1 to the ${owners.length} ` +
-      'owner(s)');
+    return `getThreshold() ${threshold} is not from 1 to the ${owners.length} owner(s)`;
   }
+  return null;
+}
+
+/** The threshold as a number, after the rules of OwnerManager are checked on the state. */
+function checkState(ep: RpcEndpoint, owners: readonly Address[], threshold: bigint): number {
+  const rule = brokenOwnerRule(owners, threshold);
+  if (rule !== null) throw unexpected(ep, rule);
   return Number(threshold);
 }
 

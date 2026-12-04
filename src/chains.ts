@@ -3,7 +3,7 @@ import { CliError } from './errors.ts';
 /** The chain slugs of the README section "Chains", with their chain IDs. */
 export const CHAINS: Readonly<Record<string, number>> = {
   eth: 1, oeth: 10, xdc: 50, bnb: 56, gno: 100, unichain: 130, pol: 137, monad: 143, sonic: 146,
-  okb: 196, opbnb: 204, lens: 232, zksync: 324, wc: 480, bot: 677, stable: 988, hyper: 999,
+  okb: 196, opbnb: 204, zksync: 324, wc: 480, bot: 677, stable: 988, hyper: 999,
   kairos: 1001, pharos: 1672, peaq: 3338, tempo: 4217, mega: 4326, robinhood: 4663,
   mantle: 5000, 'mnt-sep': 5003, arc: 5042, kaia: 8217, base: 8453, plasma: 9745,
   'monad-testnet': 10143, chi: 10200, '0g': 16661, fluent: 25363, arb1: 42161, celo: 42220,

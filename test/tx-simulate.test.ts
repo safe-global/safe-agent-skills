@@ -303,7 +303,7 @@ test('strict decode: any other answer of simulateAndRevert is a server error', a
   }
   for (const bad of [`0x${'1'.repeat(64)}`, `0x${'0'.repeat(40)}`, `${slot(SAFE_L2_1_4_1)}0`, 7]) {
     world.slot = bad;
-    await fails('server_error', `${host} eth_getStorageAt: slot 0 is not an address`);
+    await fails('server_error', `${host} eth_getStorageAt: slot 0x0 is not an address`);
   }
   for (const chainId of ['0x', 'nonsense', 7]) {
     world.chainId = chainId;
@@ -321,7 +321,7 @@ test('a rate limit is retried up to 3 attempts with backoff, then rate_limited',
     `safe: ${host} eth_chainId -> rate limited; retry in 2.000s\n`]);
   queue = [fail(15, 'a'), fail(-32005, 'b'), fail(-32011, 'c'), ok('0xaa36a7')];
   await fails('rate_limited', `${host} eth_chainId -> rate limited after 3 attempts. Wait, or ` +
-    'pass --rpc-url with another RPC.');
+    'use another RPC.');
   assert.equal(queue.length, 1);
   [queue, stderr] = [[{ status: 429, text: 'x' }], []];
   await rpc({ url: `${origin}/rpc`, host: 'a\u001b[2J\u202eb' }, 'eth_chainId', []);

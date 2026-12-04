@@ -144,7 +144,7 @@ Source: [Safe docs, Supported Networks, Transaction Service](https://docs.safe.g
 Slugs with chain IDs:
 
 `eth` (1), `oeth` (10), `xdc` (50), `bnb` (56), `gno` (100), `unichain` (130), `pol` (137),
-`monad` (143), `sonic` (146), `okb` (196), `opbnb` (204), `lens` (232), `zksync` (324), `wc`
+`monad` (143), `sonic` (146), `okb` (196), `opbnb` (204), `zksync` (324), `wc`
 (480), `bot` (677), `stable` (988), `hyper` (999), `kairos` (1001), `pharos` (1672), `peaq`
 (3338), `tempo` (4217), `mega` (4326), `robinhood` (4663), `mantle` (5000), `mnt-sep` (5003),
 `arc` (5042), `kaia` (8217), `base` (8453), `plasma` (9745), `monad-testnet` (10143), `chi`
@@ -152,6 +152,9 @@ Slugs with chain IDs:
 `hemi` (43111), `avax` (43114), `robinhood-testnet` (46630), `ink` (57073), `linea` (59144), `bep`
 (80069), `berachain` (80094), `basesep` (84532), `ctc` (102030), `scr` (534352), `katana`
 (747474), `arc-testnet` (5042002), `celo-sep` (11142220), `sep` (11155111), `aurora` (1313161554)
+
+Lens (chain ID 232) is in the Safe docs list, but the Safe Config Service does not list it and
+the hosted API does not serve it, so it is left out.
 
 An unknown slug gets HTTP 404. The OpenAPI spec of a chain is at
 `https://api.safe.global/tx-service/<chain>/schema/`.
