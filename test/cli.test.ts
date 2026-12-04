@@ -1,0 +1,372 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { COMMANDS, help, main, manifest, processIo } from '../src/cli.ts';
+import type { Command, Context, Io, Values } from '../src/cli.ts';
+import { CliError, EXIT } from '../src/errors.ts';
+import type { ErrorCode } from '../src/errors.ts';
+import { VERSION } from '../src/version.ts';
+
+type Captured = Io & { stdout: string; stderr: string };
+type Shape = { globalOptions: { name: string }[];
+  commands: { name: string; options: { name: string }[] }[] };
+
+const CLI = fileURLToPath(new URL('../src/cli.ts', import.meta.url));
+const BIG = 2n ** 70n;
+const REFUSED = 'item writes. A run with --json or without a terminal needs --yes.';
+let runs: { name: string; values: Values; ctx: Context }[] = [];
+const HEAD = {
+  name: 'safe',
+  version: VERSION,
+  globalOptions: ['json', 'yes', 'help'].map((name) =>
+    ({ name, type: 'boolean', required: false, multiple: false, description: 'string' })),
+  exitCodes: {
+    0: 'Success',
+    2: 'Bad input, or a local rule refused the command. Nothing was sent.',
+    3: 'Rate limit or monthly quota reached.',
+    4: 'The service refused the request.',
+    5: 'Server or network error. For a write, the outcome is unknown.',
+  },
+  errorCodes: EXIT,
+};
+
+/** The manifest JSON, with each description and summary replaced by its type. */
+const contract = (text: string): unknown => JSON.parse(text, (key, value: unknown) =>
+  (key === 'description' || key === 'summary' ? typeof value : value));
+
+const isErrorCode = (code: unknown): code is ErrorCode =>
+  typeof code === 'string' && Object.hasOwn(EXIT, code);
+
+const THROWN: Record<string, unknown> = { plain: new Error('boom'), string: 'not an error',
+  nullproto: Object.create(null), badcode: new CliError('nonsense' as ErrorCode, 'cast') };
+
+const READ: Command = {
+  name: 'item show', summary: 'Show an item.', writes: false,
+  options: {
+    id: { type: 'string', description: 'The item id.', required: true },
+    tag: { type: 'string', description: 'A tag to match.', multiple: true },
+    full: { type: 'boolean', description: 'Show every field.' },
+    fail: { type: 'string', description: 'Fail with this error code, or a THROWN key.' },
+  },
+  async run(values, ctx) {
+    runs.push({ name: 'item show', values, ctx });
+    const fail = values.fail;
+    if (typeof fail === 'string' && Object.hasOwn(THROWN, fail)) throw THROWN[fail];
+    if (isErrorCode(fail)) throw new CliError(fail, `failed with ${fail}`);
+    if (values.id === 'quiet') return { data: undefined, text: [] };
+    return { data: { id: values.id, tags: values.tag, amounts: [BIG, { nested: 1n }] },
+      text: [`id ${values.id}`, 'second line'] };
+  },
+};
+
+const WRITE: Command = {
+  name: 'item', summary: 'Write an item.', writes: true, options: {},
+  async run(values, ctx) {
+    runs.push({ name: 'item', values, ctx });
+    return { data: { written: true }, text: ['written'] };
+  },
+};
+
+const REGISTRY = [READ, WRITE];
+
+async function call(argv: string[], isTTY = false, commands: Command[] = REGISTRY) {
+  runs = [];
+  const io: Captured = { stdout: '', stderr: '', isTTY,
+    out: (text) => { io.stdout += text; }, err: (text) => { io.stderr += text; } };
+  const code = await main(argv, commands, io);
+  return { code, stdout: io.stdout, stderr: io.stderr };
+}
+
+test('a read command gets its options; --json and --yes reach the context', async () => {
+  const r = await call(['item', 'show', '--id', '7', '--tag', 'a', '--tag', 'b', '--full',
+    '--yes']);
+  assert.deepEqual(r, { code: 0, stdout: 'id 7\nsecond line\n', stderr: '' });
+  assert.deepEqual(runs.map((x) => [x.name, x.values.id, x.values.tag, x.values.full,
+    x.ctx.json, x.ctx.yes]), [['item show', '7', ['a', 'b'], true, false, true]]);
+  assert.deepEqual(await call(['--json', 'item', 'show', '--id', '7']), { code: 0, stderr: '',
+    stdout: `{"ok":true,"data":{"id":"7","amounts":["${BIG}",{"nested":"1"}]}}\n` });
+  assert.deepEqual(runs.map((x) => [x.ctx.json, x.ctx.yes]), [[true, false]]);
+});
+
+test('the longest run of leading words names the command', async () => {
+  await call(['item', 'show', '--id', '1']);
+  assert.deepEqual(runs.map((r) => r.name), ['item show']);
+  await call(['item', '--yes']);
+  assert.deepEqual(runs.map((r) => r.name), ['item']);
+  assert.deepEqual(await call(['-h', 'item', 'show']),
+    { code: 0, stdout: `${help(REGISTRY, READ)}\n`, stderr: '' });
+  assert.deepEqual(await call(['--yes', 'item']), { code: 0, stdout: 'written\n', stderr: '' });
+  assert.deepEqual(runs.map((r) => r.name), ['item']);
+});
+
+test('an unknown command or a word after the command is a usage error', async () => {
+  const cases: [string[], string][] = [
+    [['nope'], 'unknown command: "nope"'],
+    [['nope', 'more'], 'unknown command: "nope" "more"'],
+    [['item show', '--id', '1'], 'unknown command: "item show"'],
+    [['item show', 'extra', '--id', '1'], 'unknown command: "item show" "extra"'],
+    [['item', 'show', 'extra', '--id', '1'], 'unexpected argument "extra" after "item show"'],
+    [['item', 'show', '--id', '1', 'extra'], 'unexpected argument "extra" after "item show"'],
+    [['item', 'extra', '--yes'], 'unexpected argument "extra" after "item"'],
+    [['item', '--yes', '--', 'x'], 'unexpected argument "x" after "item"'],
+  ];
+  for (const [argv, message] of cases) {
+    const r = await call(argv);
+    const stderr = `safe: ${message}. Known commands: item show, item.\n`;
+    assert.deepEqual(r, { code: 2, stdout: '', stderr }, argv.join(' '));
+    assert.equal(runs.length, 0);
+  }
+});
+
+test('a bad option is a usage error', async () => {
+  const cases: [string[], RegExp][] = [
+    [['item', 'show', '--id', '1', '--bogus'], /^safe: Unknown option '--bogus'/],
+    [['item', 'show', '--id'], /^safe: Option '--id <value>' argument missing/],
+    [['item', 'show', '--id', '1', '--full=yes'], /^safe: Option '--full' does not take/],
+    [['item', 'show'], /^safe: missing required option: --id\n$/],
+    [['--version', 'item'], /^safe: Unexpected argument 'item'/],
+    [['--bogus'], /^safe: Unknown option '--bogus'/],
+    [['item', 'show', '--id', '1', '--id', '2'], /^safe: option --id is given more than once\n$/],
+    [['item', 'show', '--id', '1', '--full', '--full'],
+      /^safe: option --full is given more than once\n$/],
+    [['item', '--yes', '--yes'], /^safe: option --yes is given more than once\n$/],
+  ];
+  for (const [argv, stderr] of cases) {
+    const r = await call(argv);
+    assert.deepEqual([r.code, r.stdout, runs.length], [2, '', 0], argv.join(' '));
+    assert.match(r.stderr, stderr);
+  }
+});
+
+test('help goes to stdout with exit 0, and the command does not run', async () => {
+  assert.deepEqual(await call([]), { code: 2, stdout: '',
+    stderr: `safe: missing command\n\n${help(REGISTRY)}\n` });
+  for (const argv of [['--help'], ['-h']]) {
+    assert.deepEqual(await call(argv), { code: 0, stdout: `${help(REGISTRY)}\n`, stderr: '' });
+  }
+  const show = await call(['item', 'show', '--help']);
+  assert.deepEqual(show, { code: 0, stdout: `${help(REGISTRY, READ)}\n`, stderr: '' });
+  const write = await call(['item', '-h', '--json']);
+  assert.equal(write.code, 0);
+  assert.deepEqual(JSON.parse(write.stdout), { ok: true, data: { help: help(REGISTRY, WRITE) } });
+  assert.equal(runs.length, 0);
+  assert.match(help(REGISTRY, WRITE),
+    /This command writes\. A run with --json or without a terminal needs --yes\./);
+  assert.match(help(REGISTRY),
+    /--yes +Let a command that writes run with --json or without a terminal\./);
+});
+
+test('--version prints the version of package.json', async () => {
+  const pkg: unknown = JSON.parse(readFileSync(new URL('../package.json', import.meta.url),
+    'utf8'));
+  assert.ok(pkg !== null && typeof pkg === 'object' && 'version' in pkg);
+  assert.equal(VERSION, pkg.version);
+  assert.deepEqual(await call(['--version']), { code: 0, stdout: `${VERSION}\n`, stderr: '' });
+  assert.deepEqual(await call(['--version', '--json']),
+    { code: 0, stdout: `{"ok":true,"data":{"version":"${VERSION}"}}\n`, stderr: '' });
+});
+
+test('a command that writes needs --yes with --json or without a terminal', async () => {
+  const body = { ok: false, error: { code: 'refused', message: REFUSED } };
+  const refused = `${JSON.stringify(body)}\n`;
+  assert.deepEqual(await call(['item']), { code: 2, stdout: '', stderr: `safe: ${REFUSED}\n` });
+  assert.equal(runs.length, 0);
+  for (const tty of [false, true]) {
+    assert.deepEqual(await call(['item', '--json'], tty), { code: 2, stdout: refused, stderr: '' });
+    assert.equal(runs.length, 0);
+    assert.deepEqual(await call(['item', '--json', '--yes'], tty),
+      { code: 0, stdout: '{"ok":true,"data":{"written":true}}\n', stderr: '' });
+  }
+  assert.deepEqual(await call(['item', '--yes']), { code: 0, stdout: 'written\n', stderr: '' });
+  assert.equal(runs.length, 1);
+  assert.deepEqual(await call(['item'], true), { code: 0, stdout: 'written\n', stderr: '' });
+  assert.deepEqual([runs.length, runs[0]?.ctx.yes], [1, false]);
+});
+
+test('empty text prints nothing; --json prints undefined data as null', async () => {
+  assert.deepEqual(await call(['item', 'show', '--id', 'quiet']),
+    { code: 0, stdout: '', stderr: '' });
+  assert.deepEqual(await call(['item', 'show', '--id', 'quiet', '--json']),
+    { code: 0, stdout: '{"ok":true,"data":null}\n', stderr: '' });
+});
+
+test('a thrown error gives its exit code; any other value is internal', async () => {
+  const exits = { usage: 2, refused: 2, rate_limited: 3, quota_exhausted: 3, rejected: 4,
+    server_error: 5, network_error: 5, internal: 5 };
+  const cases: [string, string, number, string][] = [
+    ...Object.entries(exits).map(([c, exit]): [string, string, number, string] =>
+      [c, c, exit, `failed with ${c}`]),
+    ['plain', 'internal', 5, 'internal error: boom'],
+    ['string', 'internal', 5, 'internal error: not an error'],
+    ['nullproto', 'internal', 5, 'internal error: [Object: null prototype] {}'],
+    ['badcode', 'internal', 5, 'internal error: cast'],
+  ];
+  for (const [fail, code, exit, message] of cases) {
+    const argv = ['item', 'show', '--id', '1', '--fail', fail];
+    assert.deepEqual(await call(argv), { code: exit, stdout: '', stderr: `safe: ${message}\n` });
+    assert.deepEqual(await call([...argv, '--json']), { code: exit, stderr: '',
+      stdout: `${JSON.stringify({ ok: false, error: { code, message } })}\n` });
+  }
+});
+
+test('with --json, stdout holds exactly one JSON object in every case', async () => {
+  const cases = [[], ['--help'], ['--version'], ['nope'], ['item'], ['item', 'show'],
+    ['item', 'show', '--bogus'], ['item', 'show', '--id', '1', 'extra'],
+    ['item', 'show', '--id', '1', '--fail', 'plain'], ['item', 'show', '--id', '1'],
+    ['item', 'show', '--help'], ['--version', 'item']];
+  const raw = [['--json', 'item', 'show', '--id'], ['item', 'show', '--id', '1', '--json=1'],
+    ['--json=true', 'item', 'show', '--id', '1']];
+  for (const argv of [...cases.map((c) => [...c, '--json']), ...raw]) {
+    const r = await call(argv);
+    assert.match(r.stdout, /^[^\n]+\n$/, argv.join(' '));
+    assert.equal(r.stderr, '');
+    const body: unknown = JSON.parse(r.stdout);
+    assert.ok(body !== null && typeof body === 'object' && 'ok' in body);
+    assert.equal(body.ok, r.code === 0, argv.join(' '));
+  }
+});
+
+test('--json escapes U+2028, U+2029 and U+0085, so every line splitter sees one line', async () => {
+  // Python str.splitlines() ends a line at each character of this class.
+  const oneLine = /^[^\n\v\f\r\x1c-\x1e\x85\u2028\u2029]+\n$/;
+  for (const word of ['a\u2028b', 'a\u2029b', 'a\u0085b']) {
+    const usage = await call([word, '--json']);
+    const data = await call(['item', 'show', '--id', word, '--json']);
+    for (const r of [usage, data]) assert.match(r.stdout, oneLine, JSON.stringify(word));
+    assert.deepEqual(JSON.parse(usage.stdout), { ok: false, error: { code: 'usage',
+      message: `unknown command: ${JSON.stringify(word)}. Known commands: item show, item.` } });
+    assert.deepEqual(JSON.parse(data.stdout),
+      { ok: true, data: { id: word, amounts: [`${BIG}`, { nested: '1' }] } });
+  }
+});
+
+test('text output shows control and format characters as escapes; --json is lossless', async () => {
+  const word = 'a\rb\x1b[2Kc\u202ed\u200be\u009bf\tg';
+  const shown = 'a\\x0db\\x1b[2Kc\\u202ed\\u200be\\x9bf\tg';
+  const leftover = (w: string) =>
+    `unexpected argument "${w}" after "item show". Known commands: item show, item.`;
+  assert.deepEqual(await call(['item', 'show', '--id', word]),
+    { code: 0, stdout: `id ${shown}\nsecond line\n`, stderr: '' });
+  assert.deepEqual(await call(['item', 'show', word, '--id', '1']),
+    { code: 2, stdout: '', stderr: `safe: ${leftover(shown)}\n` });
+  const data = await call(['item', 'show', '--id', word, '--json']);
+  const usage = await call(['item', 'show', word, '--id', '1', '--json']);
+  for (const r of [data, usage]) assert.doesNotMatch(r.stdout, /[\r\x1b\u202e\u200b\x9b\t]/);
+  assert.deepEqual(JSON.parse(data.stdout),
+    { ok: true, data: { id: word, amounts: [`${BIG}`, { nested: '1' }] } });
+  assert.deepEqual(JSON.parse(usage.stdout),
+    { ok: false, error: { code: 'usage', message: leftover(word) } });
+});
+
+test('each end of each unsafe range is escaped in text and lossless in JSON', async () => {
+  // [code point, its text escape]; null marks a neighbour outside the ranges, which stays.
+  const cases: [number, string | null][] = [
+    [0x00, '\\x00'], [0x08, '\\x08'], [0x0b, '\\x0b'], [0x1f, '\\x1f'], [0x7f, '\\x7f'],
+    [0x80, '\\x80'], [0x9f, '\\x9f'], [0x061c, '\\u061c'], [0x200b, '\\u200b'],
+    [0x200f, '\\u200f'], [0x2028, '\\u2028'], [0x2029, '\\u2029'], [0x202a, '\\u202a'],
+    [0x202e, '\\u202e'], [0x2060, '\\u2060'], [0x2064, '\\u2064'], [0x2066, '\\u2066'],
+    [0x2069, '\\u2069'], [0xfeff, '\\ufeff'],
+    ...[0x09, 0x0a, 0x20, 0x7e, 0xa0, 0x061b, 0x061d, 0x200a, 0x2010, 0x2027, 0x202f, 0x205f,
+      0x2065, 0x206a, 0xfefe, 0xff00].map((cp): [number, null] => [cp, null]),
+  ];
+  for (const [cp, escape] of cases) {
+    const s = String.fromCharCode(cp);
+    const label = `U+${cp.toString(16).padStart(4, '0')}`;
+    const text = await call(['item', 'show', '--id', s]);
+    assert.equal(text.stdout, `id ${escape ?? s}\nsecond line\n`, label);
+    const json = await call(['item', 'show', '--id', s, '--json']);
+    if (escape !== null) assert.equal(json.stdout.includes(s), false, label);
+    assert.deepEqual(JSON.parse(json.stdout),
+      { ok: true, data: { id: s, amounts: [`${BIG}`, { nested: '1' }] } }, label);
+  }
+});
+
+test('a bad option table is an internal error, and the command does not run', async () => {
+  for (const name of ['json', 'yes', 'help', 'version']) {
+    const clash: Command = { ...WRITE, options: { [name]: { type: 'string', description: 'x' } } };
+    assert.deepEqual(await call(['item'], true, [clash]), { code: 5, stdout: '',
+      stderr: `safe: internal error: item has the option --${name}, which is a global option\n` });
+    assert.equal(runs.length, 0);
+  }
+  const broken: Command = { ...WRITE,
+    options: { n: { type: 'number' as never, description: 'x' } } };
+  const r = await call(['item'], true, [broken]);
+  assert.deepEqual([r.code, r.stdout, runs.length], [5, '', 0]);
+  assert.match(r.stderr, /^safe: internal error: /);
+  const loose: Command = { ...WRITE,
+    options: { n: { type: 'string', description: 'x', multiple: undefined } } };
+  assert.equal((await call(['item', '--n', 'a'], true, [loose])).code, 0);
+});
+
+test('the Io of the process takes isTTY from stdin, not from stdout', () => {
+  const saved = { stdin: process.stdin.isTTY, stdout: process.stdout.isTTY };
+  try {
+    for (const tty of [true, false]) {
+      Object.assign(process.stdin, { isTTY: tty });
+      Object.assign(process.stdout, { isTTY: !tty });
+      assert.equal(processIo().isTTY, tty);
+    }
+  } finally {
+    Object.assign(process.stdin, { isTTY: saved.stdin });
+    Object.assign(process.stdout, { isTTY: saved.stdout });
+  }
+});
+
+test('safe manifest describes the commands, options and codes', async () => {
+  const r = await call(['manifest'], false, COMMANDS);
+  assert.deepEqual([r.code, r.stderr], [0, '']);
+  assert.equal(r.stdout, `${JSON.stringify(manifest(COMMANDS), null, 2)}\n`);
+  assert.deepEqual(contract(r.stdout), { ...HEAD,
+    commands: [{ name: 'manifest', summary: 'string', writes: false, options: [] }] });
+  const j = await call(['manifest', '--json'], false, COMMANDS);
+  assert.deepEqual(JSON.parse(j.stdout), { ok: true, data: manifest(COMMANDS) });
+  const option = (name: string, type: string, required = false, multiple = false) =>
+    ({ name, type, required, multiple, description: 'string' });
+  assert.deepEqual(contract(JSON.stringify(manifest(REGISTRY))), { ...HEAD, commands: [
+    { name: 'item show', summary: 'string', writes: false, options: [
+      option('id', 'string', true), option('tag', 'string', false, true),
+      option('full', 'boolean'), option('fail', 'string')] },
+    { name: 'item', summary: 'string', writes: true, options: [] },
+  ] });
+});
+
+test('help and the manifest name the same commands and options', () => {
+  for (const commands of [REGISTRY, COMMANDS]) {
+    // manifest() returns unknown by contract; the manifest test pins this shape.
+    const m = manifest(commands) as Shape;
+    const top = help(commands);
+    for (const o of m.globalOptions) assert.ok(top.includes(`--${o.name}`), o.name);
+    for (const c of m.commands) {
+      assert.ok(top.split('\n').some((line) => line.startsWith(`  ${c.name}  `)), c.name);
+      const command = commands.find((x) => x.name === c.name);
+      const text = help(commands, command);
+      for (const o of [...c.options, ...m.globalOptions]) {
+        assert.ok(text.includes(`--${o.name}`), `${c.name} --${o.name}`);
+      }
+    }
+  }
+});
+
+test('node src/cli.ts sets the exit code and prints one JSON line', () => {
+  const run = (args: string[]) =>
+    spawnSync(process.execPath, [CLI, ...args], { encoding: 'utf8', timeout: 30_000 });
+  const ok = run(['manifest', '--json']);
+  assert.equal(ok.stdout, `${JSON.stringify({ ok: true, data: manifest(COMMANDS) })}\n`);
+  assert.equal(ok.status, 0);
+  const bad = run(['nope', '--json']);
+  assert.equal(bad.stdout, '{"ok":false,"error":{"code":"usage",' +
+    '"message":"unknown command: \\"nope\\". Known commands: manifest."}}\n');
+  assert.equal(bad.status, 2);
+});
+
+test('a reader that closes stdout early does not fail the run', async () => {
+  const child = spawn(process.execPath, [CLI, 'manifest'], { stdio: ['ignore', 'pipe', 'pipe'] });
+  child.stdout.destroy();
+  let stderr = '';
+  child.stderr.on('data', (chunk: Buffer) => (stderr += chunk));
+  const [code] = (await once(child, 'close')) as [number | null];
+  assert.deepEqual([code, stderr], [0, '']);
+});
