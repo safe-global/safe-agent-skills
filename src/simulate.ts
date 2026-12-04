@@ -3,7 +3,7 @@ import { decodeErrorResult, decodeFunctionResult, encodeFunctionData, getAddress
 import type { Address, Hex } from 'viem';
 import { chainIdOf } from './chains.ts';
 import type { Command, Result, Values } from './cli.ts';
-import { ACCESSORS, isZksyncSingleton, readSingleton } from './deployments.ts';
+import { ACCESSORS, BATCH_CONTRACTS, isZksyncSingleton, readSingleton } from './deployments.ts';
 import { CliError } from './errors.ts';
 import { CONFIG_URL, cut, endpoint, publicRpc, quote, rpc } from './rpc.ts';
 import type { RpcAnswer, RpcEndpoint } from './rpc.ts';
@@ -13,13 +13,10 @@ type Input = { chain: string; chainId: number; safe: Address; to: Address; value
 type Simulated = { estimate: bigint; success: boolean; returnData: Hex };
 type Revert = { reason: string } | { panic: string } | { raw: Hex };
 
-// MultiSend and MultiSendCallOnly 1.3.0 (canonical, eip155, zkSync), 1.4.1 (canonical, zkSync).
-const MULTISEND = new Set(['0xA238CBeb142c10Ef7Ad8442C6D1f9E89e07e7761',
-  '0x998739BFdAAdde7C933B942a68053933098f9EDa', '0x0dFcccB95225ffB03c6FBB2559B530C2B7C8A912',
-  '0x40A2aCCbd92BCA938b02010E17A5b8929b49130D', '0xA1dabEF33b3B82c7814B6D82A79e50F4AC44102B',
-  '0xf220D3b4DFb23C4ade8C88E526C1353AbAcbC38F', '0x38869bf66a61cF6bDB996A6aE40D5853Fd43B526',
-  '0x309D0B190FeCCa8e1D5D8309a16F7e3CB133E885', '0x9641d764fc13c8B624c04430C7356C1C7C8102e2',
-  '0x0408EF011960d02349d50286D20531229BCef773']);
+// MultiSend 1.1.1, 1.3.0 and 1.4.1 and MultiSendCallOnly 1.3.0 and 1.4.1 revert with no data;
+// 1.5.0 returns the data.
+const NO_REVERT_DATA = new Set([...BATCH_CONTRACTS]
+  .filter(([, c]) => ['1.1.1', '1.3.0', '1.4.1'].includes(c.version)).map(([address]) => address));
 const ABI = parseAbi(['function VERSION() view returns (string)',
   'function simulateAndRevert(address targetContract, bytes calldataPayload)',
   'function simulate(address, uint256, bytes, uint8) returns (uint256, bool, bytes)']);
@@ -31,8 +28,8 @@ export const VERSION_RE = /^(\d{1,6})\.(\d{1,6})\.\d{1,6}$/;
 const HEAD_HEX_CHARS = 128;
 const MIN_PAYLOAD_BYTES = 128n;
 const FROM_1_3_0 = 'simulateAndRevert exists from Safe 1.3.0';
-const BATCH_NOTE = 'a call in the batch reverted; MultiSend 1.3.0 and 1.4.1 do not return its ' +
-  'reason';
+const BATCH_NOTE = 'a call in the batch reverted; MultiSend 1.1.1, 1.3.0 and 1.4.1 do not return ' +
+  'its reason';
 
 const usage = (message: string) => new CliError('usage', message);
 const refused = (message: string) => new CliError('refused', message);
@@ -184,7 +181,7 @@ function revertText(revert: Revert, input: Input): string {
   if ('reason' in revert) return quote(revert.reason);
   if ('panic' in revert) return `panic ${revert.panic}`;
   if (revert.raw !== '0x') return `revert data ${cut(revert.raw)}`;
-  const batch = input.operation === 1 && MULTISEND.has(input.to);
+  const batch = input.operation === 1 && NO_REVERT_DATA.has(input.to.toLowerCase());
   return `the call reverted without a reason${batch ? `; ${BATCH_NOTE}` : ''}`;
 }
 

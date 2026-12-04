@@ -35,14 +35,15 @@ const MULTISENDS = ['0xA238CBeb142c10Ef7Ad8442C6D1f9E89e07e7761',
   '0x40A2aCCbd92BCA938b02010E17A5b8929b49130D', '0xA1dabEF33b3B82c7814B6D82A79e50F4AC44102B',
   '0xf220D3b4DFb23C4ade8C88E526C1353AbAcbC38F', '0x38869bf66a61cF6bDB996A6aE40D5853Fd43B526',
   '0x309D0B190FeCCa8e1D5D8309a16F7e3CB133E885', '0x9641d764fc13c8B624c04430C7356C1C7C8102e2',
-  '0x0408EF011960d02349d50286D20531229BCef773'];
+  '0x0408EF011960d02349d50286D20531229BCef773', '0x8D29bE29923b68abfDD21e541b9374737B49cdAD'];
 const MSCO_1_5_0 = '0xA83c336B20401Af773B6219BA5027174338D1836';
 const UA = `safe-cli/${VERSION} (+https://github.com/safe-global/safe-agent-skills; test)`;
 const SECRET = 'not-a-real-secret';
 const CONFIG_PATH = '/api/v1/chains/11155111/';
 const REASON = 'ERC20: transfer amount exceeds balance';
 const NO_REASON = 'Result: would revert: the call reverted without a reason';
-const BATCH = 'a call in the batch reverted; MultiSend 1.3.0 and 1.4.1 do not return its reason';
+const BATCH = 'a call in the batch reverted; MultiSend 1.1.1, 1.3.0 and 1.4.1 do not return its ' +
+  'reason';
 const FROM_1_3_0 = 'simulateAndRevert exists from Safe 1.3.0';
 const NOT_URL = 'publicRpcUri is not an http(s) URL';
 

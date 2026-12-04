@@ -21,8 +21,20 @@ export const ACCESSORS: Record<Flavour, readonly Address[]> = {
     '0x4191E2e12E8BC5002424CE0c51f9947b02675a44'],
 };
 
-// MultiSendCallOnly in safe-deployments v1.3.0, v1.4.1 and v1.5.0 multi_send_call_only.json, by
-// the Safe version: evm is canonical, then eip155; zksync is the EraVM build (none in v1.5.0).
+// MultiSend (multi_send.json) and MultiSendCallOnly (multi_send_call_only.json) in safe-deployments
+// v1.1.1 (MultiSend only), v1.3.0, v1.4.1 and v1.5.0, by the Safe version: evm is canonical, then
+// eip155; zksync is the EraVM build (none in v1.5.0). MultiSend also runs inner delegatecalls.
+const MULTISEND: Record<Flavour, ReadonlyMap<string, readonly Address[]>> = {
+  evm: new Map<string, readonly Address[]>([
+    ['1.1.1', ['0x8D29bE29923b68abfDD21e541b9374737B49cdAD']],
+    ['1.3.0', ['0xA238CBeb142c10Ef7Ad8442C6D1f9E89e07e7761',
+      '0x998739BFdAAdde7C933B942a68053933098f9EDa']],
+    ['1.4.1', ['0x38869bf66a61cF6bDB996A6aE40D5853Fd43B526']],
+    ['1.5.0', ['0x218543288004CD07832472D464648173c77D7eB7']]]),
+  zksync: new Map<string, readonly Address[]>([
+    ['1.3.0', ['0x0dFcccB95225ffB03c6FBB2559B530C2B7C8A912']],
+    ['1.4.1', ['0x309D0B190FeCCa8e1D5D8309a16F7e3CB133E885']]]),
+};
 export const MULTISEND_CALL_ONLY: Record<Flavour, ReadonlyMap<string, readonly Address[]>> = {
   evm: new Map<string, readonly Address[]>([
     ['1.3.0', ['0x40A2aCCbd92BCA938b02010E17A5b8929b49130D',
@@ -33,6 +45,15 @@ export const MULTISEND_CALL_ONLY: Record<Flavour, ReadonlyMap<string, readonly A
     ['1.3.0', ['0xf220D3b4DFb23C4ade8C88E526C1353AbAcbC38F']],
     ['1.4.1', ['0x0408EF011960d02349d50286D20531229BCef773']]]),
 };
+
+type BatchContract = { name: 'MultiSend' | 'MultiSendCallOnly'; version: string };
+
+/** Each official MultiSend and MultiSendCallOnly of both flavours, by its lower-case address. */
+export const BATCH_CONTRACTS: ReadonlyMap<string, BatchContract> = new Map(
+  ([['MultiSend', MULTISEND], ['MultiSendCallOnly', MULTISEND_CALL_ONLY]] as const).flatMap(
+    ([name, table]) => Object.values(table).flatMap((byVersion) => [...byVersion].flatMap(
+      ([version, addresses]) =>
+        addresses.map((a) => [a.toLowerCase(), { name, version }] as const)))));
 
 /** An EraVM singleton: its Safe cannot delegatecall a contract of the evm flavour. */
 export const isZksyncSingleton = (address: string) =>
