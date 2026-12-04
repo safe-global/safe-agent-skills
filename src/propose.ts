@@ -57,6 +57,9 @@ const isRecord = (value: unknown): value is Stored =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 export const messageOf = (error: unknown) =>
   (error instanceof Error ? error.message : String(error));
+/** The lines of a thrown value for a message: a CliError keeps its lines. */
+export const linesOf = (error: unknown): readonly string[] =>
+  (error instanceof CliError ? error.lines : [messageOf(error)]);
 
 export function given(values: Values, name: string): string | undefined {
   const value = values[name];
@@ -151,7 +154,8 @@ function writeSummary(io: Io, o: Input, summary: string[]): void {
     io.err(`safe: WARNING operation 1 (delegatecall): ${o.to} runs with the Safe's storage and ` +
       'funds. Owners must trust that contract.\n');
   }
-  io.err(`safe: summary\n${summary.map((line) => `  ${line}\n`).join('')}`);
+  io.err('safe: summary\n');
+  for (const line of summary) io.err(`  ${line}\n`);
 }
 
 /** Stops unless the transaction hashes to the safeTxHash that --expect-hash gives. */
@@ -164,7 +168,8 @@ function checkExpectedHash(expected: string | undefined, hash: Hex, nonce: numbe
 
 function dryRun(io: Io, body: Stored, hash: Hex, summary: string[], s: DelegateStatus) {
   const next = `to send, run again without --dry-run and with --expect-hash ${hash}`;
-  io.err(`safe: ${next}\nsafe: dry run only; nothing was signed or sent.\n`);
+  io.err(`safe: ${next}\n`);
+  io.err('safe: dry run only; nothing was signed or sent.\n');
   const data = { mode: 'dry-run', safeTxHash: hash, summary,
     delegate: { status: s.kind, message: s.message },
     request: { method: 'POST', path: MULTISIG, body }, next: { expectHash: hash } };
@@ -172,22 +177,22 @@ function dryRun(io: Io, body: Stored, hash: Hex, summary: string[], s: DelegateS
     `again without --dry-run and with --expect-hash ${hash}.`] };
 }
 
-const checkLines = (chain: string, hash: Hex) => `  safeTxHash: ${hash}\n` +
-  `  Check: scripts/safe-api.sh ${chain} GET ${MULTISIG}/${hash}`;
+const checkLines = (chain: string, hash: Hex) => [`  safeTxHash: ${hash}`,
+  `  Check: scripts/safe-api.sh ${chain} GET ${MULTISIG}/${hash}`];
 
 function unknownOutcome(cause: CliError, chain: string, hash: Hex, nonce: number): CliError {
-  return new CliError(cause.code, 'the outcome is unknown: the service may have stored the ' +
-    `proposal.\n${checkLines(chain, hash)}\n  200: it is proposed. 404: it is not.\n  Run it ` +
-    `again only with --nonce ${nonce} --expect-hash ${hash} in place of any --nonce or ` +
-    '--expect-hash: a stored proposal then gives mode exists. A run without them can take the ' +
-    `next nonce and propose a second transaction.\n${cause.message}`);
+  return new CliError(cause.code, ['the outcome is unknown: the service may have stored the ' +
+    'proposal.', ...checkLines(chain, hash), '  200: it is proposed. 404: it is not.',
+    `  Run it again only with --nonce ${nonce} --expect-hash ${hash} in place of any --nonce ` +
+    'or --expect-hash: a stored proposal then gives mode exists. A run without them can take ' +
+    'the next nonce and propose a second transaction.', ...cause.lines]);
 }
 
 function readBackFailed(cause: unknown, chain: string, hash: Hex): CliError {
   const kept = cause instanceof CliError && READ_BACK_EXITS.has(cause.exit);
-  return new CliError(kept ? cause.code : 'server_error', 'proposed: the service stored the ' +
-    `proposal, but the read-back failed. Do not propose it again.\n${checkLines(chain, hash)}\n` +
-    messageOf(cause));
+  return new CliError(kept ? cause.code : 'server_error', ['proposed: the service stored the ' +
+    'proposal, but the read-back failed. Do not propose it again.', ...checkLines(chain, hash),
+    ...linesOf(cause)]);
 }
 
 /** After a stored proposal every read-back failure exits 5, except a 429 (3). */
@@ -218,7 +223,9 @@ function postError(reply: Reply, rows: DelegateRow[], chain: string, hash: Hex, 
 /** Separate runs do not coordinate, so two proposals can share a nonce. */
 async function warnSameNonce(io: Io, t: Target, nonce: number): Promise<void> {
   const body = await read<unknown>(t.chain, atNonce(t, nonce)).catch((error: unknown) => {
-    io.err(`safe: could not list the proposals with nonce ${nonce}: ${messageOf(error)}\n`);
+    const [first = '', ...rest] = linesOf(error);
+    io.err(`safe: could not list the proposals with nonce ${nonce}: ${first}\n`);
+    for (const line of rest) io.err(`${line}\n`);
   });
   const count = isRecord(body) && 'count' in body ? Number(body.count) : 0;
   if (count <= 1) return;

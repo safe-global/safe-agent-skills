@@ -145,6 +145,19 @@ test('a bad option is a usage error', async () => {
   }
 });
 
+test('the ambiguous-value error of parseArgs keeps its lines; argv text stays on one line',
+  async () => {
+    assert.deepEqual(await call(['item', 'show', '--id', '-x']), { code: 2, stdout: '', stderr:
+      "safe: Option '--id' argument is ambiguous.\nDid you forget to specify the option " +
+      "argument for '--id'?\nTo specify an option argument starting with a dash use " +
+      "'--id=-XYZ'.\n" });
+    for (const argv of [['item', 'show', '--id', '1', '--a\nb'], ['--version', 'a\nb']]) {
+      const r = await call(argv);
+      assert.deepEqual([r.code, r.stderr.split('\n').length], [2, 2], r.stderr);
+      assert.match(r.stderr, /'(--)?a\\nb'/);
+    }
+  });
+
 test('help goes to stdout with exit 0, and the command does not run', async () => {
   assert.deepEqual(await call([]), { code: 2, stdout: '',
     stderr: `safe: missing command\n\n${help(REGISTRY)}\n` });
@@ -161,6 +174,11 @@ test('help goes to stdout with exit 0, and the command does not run', async () =
     /This command writes\. A run with --json or without a terminal needs --yes\./);
   assert.match(help(REGISTRY),
     /--yes +Let a command that writes run with --json or without a terminal\./);
+  for (const command of [undefined, ...COMMANDS]) {
+    const argv = command === undefined ? ['--help'] : [...command.name.split(' '), '--help'];
+    assert.deepEqual(await call(argv, false, COMMANDS),
+      { code: 0, stdout: `${help(COMMANDS, command)}\n`, stderr: '' }, argv.join(' '));
+  }
 });
 
 test('--version prints the version of package.json', async () => {
@@ -234,6 +252,38 @@ test('text that a command writes through its Io gets the escapes of main()', asy
   assert.deepEqual(asked, [`${shown}?`]);
 });
 
+test('a text element, a write, a question and an error message are each one line', async () => {
+  const lines: Command = { name: 'lines', summary: 'Lines.', writes: false,
+    options: { fail: { type: 'string', description: 'Fail with one line or with lines.' } },
+    async run(values, ctx) {
+      if (!ctx.json) ctx.io.out('o\tp\nq\n');
+      ctx.io.err('x\ny\n');
+      ctx.io.err('\tz\n\n');
+      ctx.io.err('end');
+      await ctx.io.confirm('q\n\t?\n');
+      if (values.fail === 'one') throw new CliError('rejected', 'e\nResult: f\tg\n');
+      if (values.fail === 'lines') throw new CliError('rejected', ['head', '  x\nResult: ok']);
+      return { data: { text: 'a\nb' }, text: ['a\nb', 'a\tb'] };
+    } };
+  const stderr = 'x\\ny\n\\tz\\n\nend';
+  assert.deepEqual(await call(['lines'], true, [lines]),
+    { code: 0, stdout: 'o\\tp\\nq\na\\nb\na\\tb\n', stderr });
+  assert.deepEqual(asked, ['q\\n\\t?\\n']);
+  assert.deepEqual(await call(['lines', '--fail', 'one'], true, [lines]), { code: 4,
+    stdout: 'o\\tp\\nq\n', stderr: `${stderr}safe: e\\nResult: f\\tg\\n\n` });
+  assert.deepEqual(await call(['lines', '--fail', 'lines'], true, [lines]), { code: 4,
+    stdout: 'o\\tp\\nq\n', stderr: `${stderr}safe: head\n  x\\nResult: ok\n` });
+  assert.deepEqual(await call(['lines', '--json'], true, [lines]),
+    { code: 0, stdout: '{"ok":true,"data":{"text":"a\\nb"}}\n', stderr });
+  const failures: [string, string][] = [['one', 'e\nResult: f\tg\n'],
+    ['lines', 'head\n  x\nResult: ok']];
+  for (const [fail, message] of failures) {
+    const failed = await call(['lines', '--fail', fail, '--json'], true, [lines]);
+    assert.deepEqual(JSON.parse(failed.stdout),
+      { ok: false, error: { code: 'rejected', message } });
+  }
+});
+
 test('empty text prints nothing; --json prints undefined data as null', async () => {
   assert.deepEqual(await call(['item', 'show', '--id', 'quiet']),
     { code: 0, stdout: '', stderr: '' });
@@ -293,7 +343,7 @@ test('--json escapes U+2028, U+2029 and U+0085, so every line splitter sees one 
 
 test('text output shows control and format characters as escapes; --json is lossless', async () => {
   const word = 'a\rb\x1b[2Kc\u202ed\u200be\u009bf\tg';
-  const shown = 'a\\x0db\\x1b[2Kc\\u202ed\\u200be\\x9bf\tg';
+  const shown = 'a\\x0db\\x1b[2Kc\\u202ed\\u200be\\x9bf\\tg';
   const leftover = (w: string) =>
     `unexpected argument "${w}" after "item show". Known commands: item show, item.`;
   assert.deepEqual(await call(['item', 'show', '--id', word]),
@@ -316,8 +366,8 @@ test('each end of each unsafe range is escaped in text and lossless in JSON', as
     [0x80, '\\x80'], [0x9f, '\\x9f'], [0x061c, '\\u061c'], [0x200b, '\\u200b'],
     [0x200f, '\\u200f'], [0x2028, '\\u2028'], [0x2029, '\\u2029'], [0x202a, '\\u202a'],
     [0x202e, '\\u202e'], [0x2060, '\\u2060'], [0x2064, '\\u2064'], [0x2066, '\\u2066'],
-    [0x2069, '\\u2069'], [0xfeff, '\\ufeff'],
-    ...[0x09, 0x0a, 0x20, 0x7e, 0xa0, 0x061b, 0x061d, 0x200a, 0x2010, 0x2027, 0x202f, 0x205f,
+    [0x2069, '\\u2069'], [0xfeff, '\\ufeff'], [0x09, '\\t'], [0x0a, '\\n'],
+    ...[0x20, 0x7e, 0xa0, 0x061b, 0x061d, 0x200a, 0x2010, 0x2027, 0x202f, 0x205f,
       0x2065, 0x206a, 0xfefe, 0xff00].map((cp): [number, null] => [cp, null]),
   ];
   for (const [cp, escape] of cases) {
@@ -326,7 +376,7 @@ test('each end of each unsafe range is escaped in text and lossless in JSON', as
     const text = await call(['item', 'show', '--id', s]);
     assert.equal(text.stdout, `id ${escape ?? s}\nsecond line\n`, label);
     const json = await call(['item', 'show', '--id', s, '--json']);
-    if (escape !== null) assert.equal(json.stdout.includes(s), false, label);
+    if (escape !== null) assert.equal(json.stdout.slice(0, -1).includes(s), false, label);
     assert.deepEqual(JSON.parse(json.stdout),
       { ok: true, data: { id: s, amounts: [`${BIG}`, { nested: '1' }] } }, label);
   }

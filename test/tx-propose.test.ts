@@ -114,6 +114,22 @@ test('in a terminal neither --yes nor a dry run asks; stdout holds the summary a
       `again without --dry-run and with --expect-hash ${postedHash()}.\n`), dry.stdout);
   });
 
+test('a dry run in a terminal prints its summary line by line on stdout and stderr', async () => {
+  const hash = '0x02d4a4a749771fbef774a82ce6bc3edded068889d73bfffc22124782c8f0d3a3';
+  const { SAFE_TX_SERVICE_URL: service, SAFE_QUEUE_SERVICE_URL: queue } = serviceEnv();
+  const summary = ['Chain: local (31337)', `Safe: ${SAFE}`, `To: ${TO}`,
+    'Value: 0 wei (0 in the native coin)', 'Data: none', 'Operation: 0 (call)',
+    'Nonce: 5 (next free)', 'Note (public): rent', `safeTxHash: ${hash}`,
+    `Transaction Service: ${service}`, `Queue Service: ${queue}`,
+    'Delegate: The delegate is registered for this Safe and chain.'];
+  const next = `run again without --dry-run and with --expect-hash ${hash}`;
+  assert.deepEqual(await inTerminal([...BASE, '--dry-run'], []), { code: 0, asked: 0,
+    stdout: [...summary, `Dry run only; nothing was signed or sent. To send, ${next}.`, '']
+      .join('\n'),
+    stderr: ['safe: summary', ...summary.map((line) => `  ${line}`), `safe: to send, ${next}`,
+      'safe: dry run only; nothing was signed or sent.', ''].join('\n') });
+});
+
 test('a bad option value is a usage error before any request', async () => {
   const at = (option: string, value: string) =>
     SEND.map((arg, i) => (SEND[i - 1] === option ? value : arg));
@@ -283,6 +299,23 @@ test('every outcome of the proposal POST and of the read-back', async (t) => {
   }
 });
 
+test('in text mode an unknown outcome and a failed read-back keep their lines', async () => {
+  // The "Retry after" line holds the time of the run.
+  const stamp = (text: string) => text.replace(/\(\d{4}-\d\d-\d\dT[\d:]+Z\)/g, '(T)');
+  const cases: [Route, Route, string][] = [
+    [{ status: 500, body: {} }, { status: 404 }, '\n  200: it is proposed. 404: it is not.\n'],
+    [{ status: 409 }, { status: 429, headers: { 'retry-after': '120' } }, '\n429 Too Many'],
+  ];
+  for (const [post, byHash, line] of cases) {
+    routes.set(`POST ${MULTISIG}`, post);
+    routes.set('GET *', byHash);
+    const { message } = (await cli(SEND)).out.error;
+    assert.ok(message.includes(line), message);
+    const text = await runCli([...BASE, '--yes'], AS_DELEGATE);
+    assert.ok(stamp(text.stderr).endsWith(`\nsafe: ${stamp(message)}\n`), text.stderr);
+  }
+});
+
 test('after an unknown outcome, the printed rerun gives exists or refuses another tx', async () => {
   routes.set(`POST ${MULTISIG}`, { status: 504, body: {} });
   const first = await cli(SEND);
@@ -329,4 +362,8 @@ test('a sent proposal: its JSON, the signature of the delegate, and the warnings
   assert.ok(m.stderr.includes(`safe: WARNING the service returned safeTxHash ${other}, not ` +
     `${postedHash()}. Check the proposal in Safe{Wallet} before anyone confirms it.\n`), m.stderr);
   assert.match(m.stderr, /\nsafe: could not list the proposals with nonce 5: HTTP 500 after/);
+  routes.set(AT_NONCE_5, { status: 429, headers: { 'retry-after': '120' }, body: {} });
+  assert.match((await cli(SEND)).stderr, new RegExp('\\nsafe: could not list the proposals ' +
+    'with nonce 5: 429 Too Many Requests after 1 attempt\\(s\\): rate limited\\.\\n' +
+    'Retry-After: 120\\n'));
 });
