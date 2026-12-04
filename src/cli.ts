@@ -2,6 +2,7 @@ import { inspect, parseArgs } from 'node:util';
 import type { ParseArgsOptionsConfig } from 'node:util';
 import { isEntry } from '../scripts/lib.ts';
 import { CliError, EXIT } from './errors.ts';
+import { escapeUnsafe } from './escape.ts';
 import { VERSION } from './version.ts';
 
 export type Option = { type: 'string' | 'boolean'; description: string;
@@ -31,20 +32,6 @@ const EXIT_TEXT = {
   5: 'Server or network error. For a write, the outcome is unknown.',
 };
 const WRITE_RULE = 'A run with --json or without a terminal needs --yes.';
-
-// C0 controls but \t and \n, DEL, C1 controls, and the bidi and invisible format characters.
-// A terminal acts on them, and JSON.stringify keeps all but C0 raw.
-const UNSAFE =
-  /[\x00-\x08\x0b-\x1f\x7f-\x9f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/g;
-
-/** Writes each unsafe character as \xHH (text, below U+0100) or \uHHHH (JSON, or above). */
-function escapeUnsafe(text: string, json: boolean): string {
-  return text.replace(UNSAFE, (c) => {
-    const code = c.charCodeAt(0);
-    const [prefix, width] = code < 0x100 && !json ? ['\\x', 2] : ['\\u', 4];
-    return `${prefix}${code.toString(16).padStart(width, '0')}`;
-  });
-}
 
 const stringify = (value: unknown) => escapeUnsafe(
   JSON.stringify(value, (_key, v: unknown) => (typeof v === 'bigint' ? v.toString() : v)), true);
