@@ -1,7 +1,7 @@
 import { after, before, beforeEach, mock } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
-import type { ChildProcess } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
+import type { ChildProcess, ExecFileException } from 'node:child_process';
 import { once } from 'node:events';
 import { cpSync, mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -10,6 +10,7 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { encodeAbiParameters, getAddress, parseAbiParameters, toHex, zeroAddress } from 'viem';
 import type { Address, Hex } from 'viem';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
@@ -24,8 +25,10 @@ export const DIR = mkdtempSync(join(tmpdir(), 'scripts-'));
 const ROOT = join(DIR, 'safe agent é');
 mkdirSync(ROOT);
 cpSync(join(REPO, 'src'), join(ROOT, 'src'), { recursive: true });
+cpSync(join(REPO, 'scripts'), join(ROOT, 'scripts'), { recursive: true });
 cpSync(join(REPO, 'package.json'), join(ROOT, 'package.json'));
 symlinkSync(join(REPO, 'node_modules'), join(ROOT, 'node_modules'));
+const BUNDLE = join(ROOT, 'dist', 'safe.mjs');
 
 export const OWNER_KEY = generatePrivateKey();
 export const OWNER = privateKeyToAccount(OWNER_KEY);
@@ -42,6 +45,7 @@ export const AS_OWNER = { TEST_OWNER_KEY: OWNER_KEY };
 const API = 'https://api.safe.global';
 const CONFIG = 'https://safe-config.safe.global';
 const OPEN_STDIN_MAX_MS = 20_000;
+const BUILD_TIMEOUT_MS = 60_000;
 const SINGLETON = '0x29fcB43b46531BcA003ddC8FCB67FFE91900C762';
 const ACCESSOR = '0x3d4BA2E0884aa488718476ca2FB8Efc291A46199';
 const RPC_PATH_RE = /^\/(rpc|viem)\/(\d+)$/;
@@ -285,9 +289,38 @@ export async function run(file: string, args: string[], env: Record<string, stri
   return result;
 }
 
-/** Runs node src/cli.ts of the copy; its stdin is a pipe with input, not a terminal. */
-export const runCli = (args: string[], env: Record<string, string> = {}, input = '',
-  stdin: 'pipe' | 'open' = 'pipe') => run(join(ROOT, 'src', 'cli.ts'), args, env, stdin, input);
+const execFileAsync = promisify(execFile);
+let built: Promise<void> | undefined;
+
+/** Builds dist/safe.mjs of the copy with the scripts/build.ts of the copy: a bundle starts in
+ * about a fifth of the time of the source. A failed build fails each runCli of the process. */
+async function build(): Promise<void> {
+  const where = `the bundle build of the copy ${ROOT}`;
+  try {
+    await execFileAsync(process.execPath, [join(ROOT, 'scripts', 'build.ts')],
+      { timeout: BUILD_TIMEOUT_MS, killSignal: 'SIGKILL', encoding: 'utf8' });
+  } catch (error) {
+    const { killed, code, signal, stderr } = error as ExecFileException & { stderr?: string };
+    const limit = `BUILD_TIMEOUT_MS = ${BUILD_TIMEOUT_MS} ms`;
+    throw new Error(killed === true ? `${where} passed ${limit}` : `${where} failed within ` +
+      `${limit} (${String(code ?? signal)}): ${(stderr ?? '').trim()}`, { cause: error });
+  }
+}
+
+/** The one build of the bundle of the process: the first call starts it. A test that times a
+ * runCli awaits it first, so that its bound holds the CLI only. */
+export function bundleReady(): Promise<void> {
+  built ??= build();
+  return built;
+}
+
+/** Runs the bundle of the copy, which the first call of the process builds; its stdin is a
+ * pipe with input, not a terminal. */
+export const runCli = async (args: string[], env: Record<string, string> = {}, input = '',
+  stdin: 'pipe' | 'open' = 'pipe') => {
+  await bundleReady();
+  return run(BUNDLE, args, env, stdin, input);
+};
 
 /** The POSTs to the services: a JSON-RPC call is not one. */
 export const posts = () => seen.filter((s) => s.method === 'POST' && !RPC_PATH_RE.test(s.url));

@@ -50,7 +50,7 @@ function bodyOf(method: string) {
   return JSON.parse(request.body);
 }
 
-/** Runs node src/cli.ts with --json and parses its one stdout line. */
+/** Runs the CLI with --json and parses its one stdout line. */
 async function cli(args: string[], env: Record<string, string> = AS_DELEGATE) {
   const r = await runCli([...args, '--json'], env);
   assert.match(r.stdout, /^[^\n]+\n$/, r.stderr);

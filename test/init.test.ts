@@ -10,8 +10,9 @@ import { toHex } from 'viem';
 import { COMMANDS, main } from '../src/cli.ts';
 import type { Io } from '../src/cli.ts';
 import { CONFIG_HOME } from './home.ts';
-import { AS_DELEGATE, DIR, OWNER, SAFE, TO, clearSeen, routes, runCli, seen, stubFetch }
-  from './stub.ts';
+import {
+  AS_DELEGATE, DIR, OWNER, SAFE, TO, bundleReady, clearSeen, routes, runCli, seen, stubFetch,
+} from './stub.ts';
 import type { Seen } from './stub.ts';
 
 const KEY = 'k3y-of-the-config-not-real';
@@ -247,6 +248,7 @@ test('a FIFO at the config path is refused at once, not waited on', async () => 
   const { dir, path } = home();
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   execFileSync('mkfifo', ['-m', '600', path]);
+  await bundleReady();
   const started = performance.now();
   // A late writer ends the wait of a CLI that waits; before a reader opens, it gets ENXIO.
   const late = setInterval(() => {
@@ -256,8 +258,7 @@ test('a FIFO at the config path is refused at once, not waited on', async () => 
       assert.match(String(error), /ENXIO/);
     }
   }, FIFO_WAIT_MS);
-  const r = await runCli(STATUS, hosted(dir));
-  clearInterval(late);
+  const r = await runCli(STATUS, hosted(dir)).finally(() => { clearInterval(late); });
   assert.ok(performance.now() - started < FIFO_WAIT_MS, 'the CLI waited for a writer');
   assert.deepEqual([r.code, errorOf(r)],
     [2, { code: 'usage', message: `${path}: not a regular file. ${FIX}` }]);
