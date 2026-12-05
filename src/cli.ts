@@ -263,7 +263,8 @@ export async function main(argv: string[], commands: Command[], io: Io): Promise
     return 0;
   } catch (error) {
     const e = asCliError(error);
-    if (json) io.out(`${stringify({ ok: false, error: { code: e.code, message: e.message } })}\n`);
+    const failed = { ok: false, error: { code: e.code, message: e.message }, data: e.data };
+    if (json) io.out(`${stringify(failed)}\n`);
     else io.err(`safe: ${e.lines.map(escapeLine).join('\n')}\n`);
     return e.exit;
   }

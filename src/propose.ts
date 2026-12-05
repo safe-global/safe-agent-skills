@@ -7,24 +7,28 @@ import {
   safeTxHash, serviceLines, summaryLines, wantedNonce,
 } from '../scripts/propose.ts';
 import type { DelegateRow, DelegateStatus, NonceKind, SafeTx } from '../scripts/propose.ts';
+import { proposeChains } from './chains-propose.ts';
 import type { Command, Context, Io, Option, Result, Values } from './cli.ts';
 import { CliError, EXIT } from './errors.ts';
 import type { ErrorCode } from './errors.ts';
 import { batchNote, risks, safeChanges } from './guard.ts';
-import type { Trusted } from './guard.ts';
+import type { Trusted, Tx } from './guard.ts';
 import { call, failure } from './http.ts';
 import type { Reply } from './http.ts';
 import { APP, identity } from './identity.ts';
+import { configChains } from './rpc.ts';
 
-const MULTISIG = '/queue/api/v1/multisig-transactions';
+export const MULTISIG = '/queue/api/v1/multisig-transactions';
 const DELEGATE_ROWS_MAX = 100;
 const UINT256_MAX = 2n ** 256n - 1n;
 const WEI_RE = /^\d+$/;
 const DATA_RE = /^0x([0-9a-fA-F]{2})*$/;
-const HASH_RE = /^0x[0-9a-fA-F]{64}$/;
+export const HASH_RE = /^0x[0-9a-fA-F]{64}$/;
 const QUESTION = 'Propose this transaction? [y/N] ';
 const OWNER_KEY = 'this key is an owner of the Safe. safe tx propose signs only as a delegate; ' +
   'owners use Safe{Wallet}.';
+export const NEEDS_FLAG = ' and --allow-safe-changes, which a change of the Safe needs';
+const CONFIG_DEADLINE_MS = 20_000;
 /** A failed read-back keeps a rate limit (3) or a server error (5); anything else exits 5. */
 export const READ_BACK_EXITS = new Set<number>([EXIT.rate_limited, EXIT.server_error]);
 // The message of loadKey(): the error of privateKeyToAccount() shows a key out of range.
@@ -32,7 +36,9 @@ export const BAD_KEY = 'set SAFE_DELEGATE_PRIVATE_KEY or pass --key-file <path> 
   'sign-delegate.ts new-key)';
 
 const OPTIONS = {
-  chain: { type: 'string', required: true, description: 'The chain slug, for example sep.' },
+  chain: { type: 'string', description: 'The chain slug, for example sep. Or use --chains.' },
+  chains: { type: 'string', description: 'The chain slugs separated by commas, or all: ' +
+    'propose on each chain where the Safe is deployed, each with its own nonce.' },
   safe: { type: 'string', required: true, description: 'The address of the Safe.' },
   to: { type: 'string', required: true, description: 'The address that the Safe calls.' },
   value: { type: 'string', description: 'The value in whole wei (default 0).' },
@@ -48,6 +54,8 @@ const OPTIONS = {
     'the Safe: its owners, threshold, modules, guard or singleton. --yes does not cover it.' },
   'dry-run': { type: 'boolean', description: 'Show the proposal; sign and send nothing.' },
   'expect-hash': { type: 'string', description: 'Send only when this is the safeTxHash.' },
+  'expect-plan': { type: 'string',
+    description: 'With --chains: send only when this is the plan digest of the dry run.' },
 } satisfies Record<string, Option>;
 
 type Input = { chain: string; safe: Address; to: Address; value: bigint; data: Hex; note: string;
@@ -58,6 +66,13 @@ type SafeInfo = { nonce: string; threshold: number; owners: string[]; version: s
 type Target = { chain: string; chainId: number; safe: Address };
 type Shown = { summary: string[]; changes: string[]; risks: string[] };
 type Report = Shown & { rows: DelegateRow[]; nonce: number; threshold: number };
+/** One chain to propose on; nonce: --nonce, else the next free nonce. */
+type Draft = { chain: string; safe: Address; tx: Tx; note: string; nonce?: string };
+/** Everything that one chain proposes, before the signature. */
+export type Plan = Report & { t: Target; tx: SafeTx; hash: Hex; status: DelegateStatus;
+  body: Stored };
+/** rerun: the options of a safe rerun after an unknown outcome. */
+type Sending = Report & { rerun: string; link: string | null };
 type Stored = Record<string, unknown>;
 
 const isRecord = (value: unknown): value is Stored =>
@@ -191,7 +206,7 @@ function proposalBody(t: Target, tx: SafeTx, note: string) {
 }
 
 /** The batch of the transaction, a warning for each change of the Safe and risk, the summary. */
-function writeSummary(io: Io, tx: SafeTx, shown: Shown): void {
+export function writeSummary(io: Io, tx: SafeTx, shown: Shown): void {
   const batch = shown.changes.length === 0 ? batchNote(tx) : null;
   const notes = [...shown.changes, ...shown.risks].map((warning) => `WARNING ${warning}`);
   for (const note of [...(batch === null ? [] : [batch]), ...notes, 'summary']) {
@@ -209,7 +224,7 @@ function checkExpectedHash(expected: string | undefined, hash: Hex, nonce: numbe
 }
 
 /** --yes never covers a change of the Safe. */
-function checkSafeChanges(changes: string[], allowed: boolean): void {
+export function checkSafeChanges(changes: string[], allowed: boolean): void {
   if (changes.length === 0 || allowed) return;
   throw new CliError('refused', `this transaction can change the Safe: ${changes.join('; ')}. ` +
     'Nothing was signed or sent. If the owners want this change, run again with ' +
@@ -217,8 +232,7 @@ function checkSafeChanges(changes: string[], allowed: boolean): void {
 }
 
 function dryRun(io: Io, body: Stored, hash: Hex, s: DelegateStatus, shown: Shown) {
-  const flag = shown.changes.length > 0
-    ? ' and --allow-safe-changes, which a change of the Safe needs' : '';
+  const flag = shown.changes.length > 0 ? NEEDS_FLAG : '';
   const next = `run again without --dry-run and with --expect-hash ${hash}${flag}`;
   io.err(`safe: to send, ${next}\n`);
   io.err('safe: dry run only; nothing was signed or sent.\n');
@@ -233,43 +247,52 @@ function dryRun(io: Io, body: Stored, hash: Hex, s: DelegateStatus, shown: Shown
 const checkLines = (chain: string, hash: Hex) => [`  safeTxHash: ${hash}`,
   `  Check: scripts/safe-api.sh ${chain} GET ${MULTISIG}/${hash}`];
 
-function unknownOutcome(cause: CliError, chain: string, hash: Hex, nonce: number): CliError {
+function unknownOutcome(cause: CliError, chain: string, hash: Hex, rerun: string): CliError {
   return new CliError(cause.code, ['the outcome is unknown: the service may have stored the ' +
     'proposal.', ...checkLines(chain, hash), '  200: it is proposed. 404: it is not.',
-    `  Run it again only with --nonce ${nonce} --expect-hash ${hash} in place of any --nonce ` +
-    'or --expect-hash: a stored proposal then gives mode exists. A run without them can take ' +
-    'the next nonce and propose a second transaction.', ...cause.lines]);
+    `  Run it again only with ${rerun}: a stored proposal then gives mode exists. A run ` +
+    'without them can take the next nonce and propose a second transaction.', ...cause.lines]);
 }
 
-function readBackFailed(cause: unknown, chain: string, hash: Hex): CliError {
+/** A read-back that failed after the service stored the proposal; mode: by this run or before. */
+export class ReadBackError extends CliError {
+  readonly stored: { mode: 'sent' | 'exists'; why: string };
+
+  constructor(code: ErrorCode, lines: string[], stored: ReadBackError['stored']) {
+    super(code, lines);
+    this.stored = stored;
+  }
+}
+
+function readBackFailed(cause: unknown, chain: string, hash: Hex, mode: 'sent' | 'exists') {
   const kept = cause instanceof CliError && READ_BACK_EXITS.has(cause.exit);
-  return new CliError(kept ? cause.code : 'server_error', ['proposed: the service stored the ' +
-    'proposal, but the read-back failed. Do not propose it again.', ...checkLines(chain, hash),
-    ...linesOf(cause)]);
+  return new ReadBackError(kept ? cause.code : 'server_error', ['proposed: the service stored ' +
+    'the proposal, but the read-back failed. Do not propose it again.', ...checkLines(chain, hash),
+    ...linesOf(cause)], { mode, why: linesOf(cause).join(' ') });
 }
 
 /** After a stored proposal every read-back failure exits 5, except a 429 (3). */
-async function readBack(chain: string, hash: Hex): Promise<Stored> {
+async function readBack(chain: string, hash: Hex, mode: 'sent' | 'exists'): Promise<Stored> {
   const reply = await call(chain, 'GET', `${MULTISIG}/${hash}`)
-    .catch((error: unknown) => { throw readBackFailed(error, chain, hash); });
+    .catch((error: unknown) => { throw readBackFailed(error, chain, hash, mode); });
   const error = failure(reply);
   if (error === null && isRecord(reply.body)) return reply.body;
-  throw readBackFailed(error ?? 'the reply is not a JSON object', chain, hash);
+  throw readBackFailed(error ?? 'the reply is not a JSON object', chain, hash, mode);
 }
 
 /** The POST; when no response arrived, the outcome is unknown. */
-function post(chain: string, hash: Hex, nonce: number, body: unknown): Promise<Reply> {
+function post(chain: string, hash: Hex, rerun: string, body: unknown): Promise<Reply> {
   return call(chain, 'POST', MULTISIG, body).catch((error: unknown) => {
     if (!(error instanceof CliError) || error.code === 'usage') throw error;
-    throw unknownOutcome(error, chain, hash, nonce);
+    throw unknownOutcome(error, chain, hash, rerun);
   });
 }
 
 /** The error of a POST reply that is not a 2xx; a 5xx leaves the outcome unknown. */
-function postError(reply: Reply, rows: DelegateRow[], chain: string, hash: Hex, nonce: number) {
+function postError(reply: Reply, rows: DelegateRow[], chain: string, hash: Hex, rerun: string) {
   const error = failure(reply);
   if (error === null || error.exit === EXIT.rate_limited) return error;
-  if (error.code !== 'rejected') return unknownOutcome(error, chain, hash, nonce);
+  if (error.code !== 'rejected') return unknownOutcome(error, chain, hash, rerun);
   return new CliError('rejected', `${error.message} ${explainRefusal(reply.body, rows).message}`);
 }
 
@@ -287,14 +310,16 @@ async function warnSameNonce(io: Io, t: Target, nonce: number): Promise<void> {
 }
 
 /** The result of a stored proposal: sent now, or already stored by an earlier run. */
-function report(mode: 'sent' | 'exists', t: Stored, r: Report): Result {
+function report(mode: 'sent' | 'exists', t: Stored, r: Sending) {
   const { safeTxHash: h, nonce, proposer, proposedVia, proposedBy, originName, notes } = t;
   const confirmations = Array.isArray(t.confirmations) ? t.confirmations.length : 0;
   const data = { mode, safeTxHash: h, nonce, proposer, proposedVia, proposedBy, originName,
-    notes, confirmations, confirmationsRequired: r.threshold, summary: r.summary, risks: r.risks };
+    notes, confirmations, confirmationsRequired: r.threshold, summary: r.summary, risks: r.risks,
+    link: r.link };
   const done = mode === 'sent' ? 'Proposed' : 'Already proposed; nothing new was stored';
   return { data, text: [...r.summary, `${done}: safeTxHash ${String(h)}, ${confirmations} of ` +
-    `${r.threshold} confirmations. Owners confirm and execute it in Safe{Wallet}.`] };
+    `${r.threshold} confirmations. Owners confirm and execute it in Safe{Wallet}.`,
+  ...(r.link === null ? [] : [`Safe{Wallet}: ${r.link}`])] };
 }
 
 /** The checks after a stored proposal: the safeTxHash of the service and the same nonce. */
@@ -306,28 +331,45 @@ async function checkStored(io: Io, t: Target, returned: unknown, hash: Hex, nonc
   await warnSameNonce(io, t, nonce);
 }
 
-async function send(io: Io, t: Target, hash: Hex, body: unknown, r: Report): Promise<Result> {
-  const reply = await post(t.chain, hash, r.nonce, body);
+export async function send(io: Io, t: Target, hash: Hex, body: unknown, r: Sending) {
+  const reply = await post(t.chain, hash, r.rerun, body);
   if (reply.status === 409) {
     // The service answers 409 only after every other check passed: the proposal is pending.
-    const stored = await readBack(t.chain, hash);
+    const stored = await readBack(t.chain, hash, 'exists');
     io.err('safe: already proposed; nothing new was stored.\n');
     await checkStored(io, t, stored.safeTxHash, hash, r.nonce);
     return report('exists', stored, r);
   }
-  const error = postError(reply, r.rows, t.chain, hash, r.nonce);
+  const error = postError(reply, r.rows, t.chain, hash, r.rerun);
   if (error !== null) throw error;
   const sent = isRecord(reply.body) && reply.body.safeTxHash ? reply.body
-    : await readBack(t.chain, hash);
+    : await readBack(t.chain, hash, 'sent');
   io.err('safe: proposed. Owners confirm and execute it in Safe{Wallet}.\n');
   await checkStored(io, t, sent.safeTxHash, hash, r.nonce);
   return report('sent', sent, r);
 }
 
-async function propose(values: Values, ctx: Context): Promise<Result> {
-  const o = input(values);
-  const key = guard('usage', () => loadKey(given(values, 'key-file')));
-  const delegate = guard('usage', () => privateKeyToAccount(key), BAD_KEY);
+/** The Safe{Wallet} page of a proposal; null without the shortName of the chain. */
+export const linkOf = (shortName: string | null, safe: Address, hash: Hex) =>
+  (shortName === null ? null : 'https://app.safe.global/transactions/tx?safe=' +
+    `${shortName}:${safe}&id=multisig_${safe}_${hash}`);
+
+/** The shortName of the chain in the chain list of the Safe Config Service, else null. */
+async function shortNameOf(io: Io, chainId: number): Promise<string | null> {
+  try {
+    const entry = (await configChains(AbortSignal.timeout(CONFIG_DEADLINE_MS))).get(chainId);
+    if (entry?.shortName) return entry.shortName;
+    io.err(`safe: no Safe{Wallet} link: the Safe Config Service has no shortName for chain ${
+      chainId}\n`);
+  } catch (error) {
+    if (!(error instanceof CliError)) throw error;
+    io.err(`safe: no Safe{Wallet} link: ${error.message}\n`);
+  }
+  return null;
+}
+
+/** The plan of one chain: Safe, chain ID, nonce, safeTxHash, registrations, summary, body. */
+export async function planChain(o: Draft, delegate: { address: Address }): Promise<Plan> {
   const info = await read<SafeInfo>(o.chain, `/api/v1/safes/${o.safe}/`);
   if (info.owners.some((owner) => getAddress(owner) === delegate.address)) {
     throw new CliError('refused', OWNER_KEY);
@@ -335,8 +377,7 @@ async function propose(values: Values, ctx: Context): Promise<Result> {
   const t: Target = { chain: o.chain, chainId: await chainIdOf(o.chain), safe: o.safe };
   const trusted = trustedOf(info);
   const picked = await pickNonce(t, Number(info.nonce), o.nonce);
-  const tx: SafeTx = { to: o.to, value: o.value, data: o.data, operation: o.delegatecall ? 1 : 0,
-    nonce: BigInt(picked.nonce) };
+  const tx: SafeTx = { ...o.tx, nonce: BigInt(picked.nonce) };
   const hash = guard('refused', () => safeTxHash(tx, o.safe, t.chainId, info.version));
   const rows = await registrations(t, delegate.address, info.owners);
   const status = delegateStatus(rows);
@@ -344,18 +385,48 @@ async function propose(values: Values, ctx: Context): Promise<Result> {
     nonceKind: picked.kind, note: o.note, hash, delegate: status.message,
     services: serviceLines(process.env.SAFE_TX_SERVICE_URL, process.env.SAFE_QUEUE_SERVICE_URL) });
   const body = proposalBody(t, tx, o.note);
-  const shown: Shown = { summary, changes: safeChanges(tx, o.safe, trusted), risks: risks(tx) };
-  writeSummary(ctx.io, tx, shown);
-  checkExpectedHash(o.expectHash, hash, picked.nonce);
-  if (o.dryRun) return dryRun(ctx.io, body, hash, status, shown);
-  checkSafeChanges(shown.changes, o.allowSafeChanges);
+  const warned = risks(tx);
+  return { t, tx, hash, body, status, rows, nonce: picked.nonce, threshold: info.threshold,
+    summary: [...summary, ...warned.map((risk) => `Risk: ${risk}`)],
+    changes: safeChanges(tx, o.safe, trusted), risks: warned };
+}
+
+/** --chain or --chains, each with the options that it takes. */
+function checkMode(values: Values): void {
+  const many = values.chains !== undefined;
+  if (many === (values.chain !== undefined)) {
+    throw new CliError('usage', 'give either --chain <slug> or --chains <slugs|all>');
+  }
+  const wrong = (many ? ['nonce', 'expect-hash'] : ['expect-plan'])
+    .find((name) => values[name] !== undefined);
+  if (wrong === undefined) return;
+  throw new CliError('usage', many ? `--chains takes no --${wrong}: each chain has its own ` +
+    'nonce and safeTxHash' : `--${wrong} needs --chains`);
+}
+
+async function propose(values: Values, ctx: Context): Promise<Result> {
+  checkMode(values);
+  const o = input(values);
+  const key = guard('usage', () => loadKey(given(values, 'key-file')));
+  const delegate = guard('usage', () => privateKeyToAccount(key), BAD_KEY);
+  const tx: Tx = { to: o.to, value: o.value, data: o.data, operation: o.delegatecall ? 1 : 0 };
+  if (values.chains !== undefined) return proposeChains(values, ctx, { ...o, tx, delegate });
+  const plan = await planChain({ ...o, tx }, delegate);
+  const { t, hash, body, status } = plan;
+  writeSummary(ctx.io, plan.tx, plan);
+  checkExpectedHash(o.expectHash, hash, plan.nonce);
+  if (o.dryRun) return dryRun(ctx.io, body, hash, status, plan);
+  checkSafeChanges(plan.changes, o.allowSafeChanges);
   if (status.kind === 'not-registered') throw new CliError('rejected', status.message);
   if (!ctx.yes && !(await ctx.io.confirm(QUESTION))) {
     throw new CliError('refused', 'not confirmed; nothing was signed or sent');
   }
+  const link = linkOf(await shortNameOf(ctx.io, t.chainId), o.safe, hash);
+  const rerun = `--nonce ${plan.nonce} --expect-hash ${hash} in place of any --nonce or ` +
+    '--expect-hash';
   const signature = await delegate.sign({ hash });
   return send(ctx.io, t, hash, { ...body, signatures: [signature] },
-    { ...shown, rows, nonce: picked.nonce, threshold: info.threshold });
+    { ...plan, rerun, link });
 }
 
 export const TX_PROPOSE: Command = {

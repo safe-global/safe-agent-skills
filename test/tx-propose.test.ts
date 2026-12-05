@@ -12,7 +12,7 @@ import type { Io } from '../src/cli.ts';
 import { VERSION } from '../src/version.ts';
 import {
   AS_DELEGATE, CHAIN_ID, DELEGATE, DELEGATE_KEY, DELEGATES, DIR, MULTISIG, OWNER, OWNER_KEY,
-  PENDING, SAFE, TO, clearSeen, posts, routes, runCli, seen, serviceEnv, stored,
+  PENDING, SAFE, TO, clearSeen, posts, routes, runCli, seen, serviceEnv, stored, stubFetch,
 } from './stub.ts';
 import type { Route, Seen } from './stub.ts';
 
@@ -20,7 +20,9 @@ const BASE = ['tx', 'propose', '--chain', 'local', '--safe', SAFE, '--to', TO, '
 const SEND = [...BASE, '--yes', '--json'];
 const DRY_RUN = [...BASE, '--dry-run', '--json'];
 const SENT_KEYS = ['mode', 'safeTxHash', 'nonce', 'proposer', 'proposedVia', 'proposedBy',
-  'originName', 'notes', 'confirmations', 'confirmationsRequired', 'summary', 'risks'];
+  'originName', 'notes', 'confirmations', 'confirmationsRequired', 'summary', 'risks', 'link'];
+const linkTo = (hash: string) =>
+  `https://app.safe.global/transactions/tx?safe=local:${SAFE}&id=multisig_${SAFE}_${hash}`;
 const AT_NONCE_5 = `GET ${PENDING}?chainId=${CHAIN_ID}&nonce=5&executed=false`;
 const ROW = { safe: SAFE, delegate: DELEGATE, delegator: OWNER.address,
   chainId: String(CHAIN_ID), label: 'test' };
@@ -59,11 +61,13 @@ async function inTerminal(args: string[], answer: string[], isTTY = true) {
   const env = { ...serviceEnv(), ...AS_DELEGATE };
   Object.assign(process.env, env);
   const statusLines = mock.method(process.stderr, 'write', () => true);
+  const fetched = stubFetch();
   try {
     const code = await main(args, COMMANDS, terminal);
     return { code, ...io, asked: io.stderr.split(QUESTION).length - 1 };
   } finally {
     statusLines.mock.restore();
+    fetched.mock.restore();
     for (const name of Object.keys(env)) delete process.env[name];
   }
 }
@@ -115,9 +119,11 @@ test('in a terminal neither --yes nor a dry run asks; stdout holds the summary a
     const dry = await inTerminal([...BASE, '--dry-run'], ['n\n']);
     assert.deepEqual([sent.code, sent.asked, dry.code, dry.asked, posts().length], [0, 0, 0, 0, 1]);
     const lines = sent.stdout.trimEnd().split('\n');
-    assert.deepEqual([lines[0], lines.at(-2)], ['Chain: local (31337)',
-      'Delegate: The delegate is registered for this Safe and chain.']);
-    assert.match(lines.at(-1) ?? '', /^Proposed: safeTxHash 0x[0-9a-f]{64}, 0 of 2 confirmations/);
+    assert.deepEqual([lines[0], lines.at(-3), lines.at(-1)], ['Chain: local (31337)',
+      'Delegate: The delegate is registered for this Safe and chain.',
+      `Safe{Wallet}: ${linkTo(postedHash())}`]);
+    assert.ok(lines.includes('Note (public): rent'), sent.stdout);
+    assert.match(lines.at(-2) ?? '', /^Proposed: safeTxHash 0x[0-9a-f]{64}, 0 of 2 confirmations/);
     assert.ok(dry.stdout.endsWith('\nDry run only; nothing was signed or sent. To send, run ' +
       `again without --dry-run and with --expect-hash ${postedHash()}.\n`), dry.stdout);
   });
@@ -356,7 +362,8 @@ test('a sent proposal: its JSON, the signature of the delegate, and the warnings
   const { data } = r.out;
   assert.deepEqual(Object.keys(data), SENT_KEYS);
   assert.deepEqual([data.mode, data.safeTxHash, data.proposedBy, data.confirmations,
-    data.confirmationsRequired], ['sent', postedHash(), DELEGATE, 0, 2]);
+    data.confirmationsRequired, data.link], ['sent', postedHash(), DELEGATE, 0, 2,
+    linkTo(postedHash())]);
   const { signatures, originName } = JSON.parse(firstPost().body);
   assert.equal(await recoverAddress({ hash: postedHash(), signature: signatures[0] }), DELEGATE);
   assert.equal(originName, `safe-cli/${VERSION}`);
@@ -429,7 +436,8 @@ test('a tx build batch is proposed as is; an unlimited approval warns and never 
     const risk = `call 2 approves ${getAddress(TO)} for an unlimited amount of ${token}`;
     for (const args of [SEND, [...SEND, '--allow-safe-changes'], DRY_RUN]) {
       const r = await run(maxUint256, args);
-      assert.deepEqual([r.code, r.out.data.risks], [0, [risk]], r.stderr);
+      assert.deepEqual([r.code, r.out.data.risks, r.out.data.summary.at(-1)],
+        [0, [risk], `Risk: ${risk}`], r.stderr);
       assert.ok(r.stderr.includes(`${batch}safe: WARNING ${risk}\nsafe: summary\n`), r.stderr);
     }
   });

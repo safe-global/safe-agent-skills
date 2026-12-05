@@ -5,13 +5,18 @@ import { chainIdOf } from './chains.ts';
 import type { Command, Result, Values } from './cli.ts';
 import { ACCESSORS, BATCH_CONTRACTS, isZksyncSingleton, readSingleton } from './deployments.ts';
 import { CliError } from './errors.ts';
+import type { Tx } from './guard.ts';
 import { CONFIG_URL, cut, endpoint, publicRpc, quote, rpc } from './rpc.ts';
 import type { RpcAnswer, RpcEndpoint } from './rpc.ts';
 
-type Input = { chain: string; chainId: number; safe: Address; to: Address; value: bigint;
-  data: Hex; operation: 0 | 1; ep: RpcEndpoint | null };
+/** A transaction of the Safe; chain names its chain in messages. */
+type Call = Tx & { chain: string; safe: Address };
+type Input = Call & { chainId: number; ep: RpcEndpoint | null };
 type Simulated = { estimate: bigint; success: boolean; returnData: Hex };
 type Revert = { reason: string } | { panic: string } | { raw: Hex };
+/** revertText: the revert on one line, null when the call succeeds. */
+export type Simulation = { version: string; accessor: Address; targetHasCode: boolean;
+  success: boolean; estimate: bigint; revert: Revert | null; revertText: string | null };
 
 // MultiSend 1.1.1, 1.3.0 and 1.4.1 and MultiSendCallOnly 1.3.0 and 1.4.1 revert with no data;
 // 1.5.0 returns the data.
@@ -84,7 +89,9 @@ export async function codeAt(ep: RpcEndpoint, address: Address): Promise<Hex> {
   return resultOf(ep, 'eth_getCode', await rpc(ep, 'eth_getCode', [address, 'latest']));
 }
 
-async function connect(input: Input, configUrl: string): Promise<RpcEndpoint> {
+/** The endpoint, or the public RPC of the chain, after a check of its chain ID. */
+export async function connect(input: Pick<Input, 'chain' | 'chainId' | 'ep'>,
+  configUrl: string): Promise<RpcEndpoint> {
   const ep = input.ep ?? await publicRpc(input.chainId, configUrl);
   const id = BigInt(resultOf(ep, 'eth_chainId', await rpc(ep, 'eth_chainId', []), QUANTITY_RE));
   if (id !== BigInt(input.chainId)) {
@@ -104,7 +111,7 @@ export function versionOf(answer: RpcAnswer): string | null {
   }
 }
 
-async function safeVersion(ep: RpcEndpoint, input: Input): Promise<string> {
+async function safeVersion(ep: RpcEndpoint, input: Call): Promise<string> {
   const code = await codeAt(ep, input.safe);
   if (code === '0x') throw refused(`no contract at ${input.safe} on ${input.chain}`);
   const version = versionOf(await rpc(ep, 'eth_call',
@@ -122,7 +129,7 @@ async function safeVersion(ep: RpcEndpoint, input: Input): Promise<string> {
 }
 
 /** The first SimulateTxAccessor with code of the flavour of the Safe's singleton. */
-async function findAccessor(ep: RpcEndpoint, input: Input): Promise<Address> {
+async function findAccessor(ep: RpcEndpoint, input: Call): Promise<Address> {
   const flavour = isZksyncSingleton(await readSingleton(ep, input.safe)) ? 'zksync' : 'evm';
   for (const accessor of ACCESSORS[flavour]) {
     if (await codeAt(ep, accessor) !== '0x') return accessor;
@@ -153,7 +160,7 @@ function decodeSimulation(raw: Hex): Simulated {
   }
 }
 
-async function run(ep: RpcEndpoint, input: Input, accessor: Address): Promise<Simulated> {
+async function run(ep: RpcEndpoint, input: Call, accessor: Address): Promise<Simulated> {
   const payload = encodeFunctionData({ abi: ABI, functionName: 'simulate',
     args: [input.to, input.value, input.data, input.operation] });
   const data = encodeFunctionData({ abi: ABI, functionName: 'simulateAndRevert',
@@ -177,7 +184,7 @@ function revertOf(data: Hex): Revert {
   return { raw: data };
 }
 
-function revertText(revert: Revert, input: Input): string {
+function revertText(revert: Revert, input: Call): string {
   if ('reason' in revert) return quote(revert.reason);
   if ('panic' in revert) return `panic ${revert.panic}`;
   if (revert.raw !== '0x') return `revert data ${cut(revert.raw)}`;
@@ -185,16 +192,26 @@ function revertText(revert: Revert, input: Input): string {
   return `the call reverted without a reason${batch ? `; ${BATCH_NOTE}` : ''}`;
 }
 
+/** Simulates tx from the Safe on the chain of ep, which the caller checked. */
+export async function simulateTx(ep: RpcEndpoint, safe: Address, tx: Tx,
+  chain: string): Promise<Simulation> {
+  const call: Call = { ...tx, chain, safe };
+  const version = await safeVersion(ep, call);
+  const accessor = await findAccessor(ep, call);
+  const targetHasCode = await codeAt(ep, tx.to) !== '0x';
+  const { estimate, success, returnData } = await run(ep, call, accessor);
+  const revert = success ? null : revertOf(returnData);
+  return { version, accessor, targetHasCode, success, estimate, revert,
+    revertText: revert === null ? null : revertText(revert, call) };
+}
+
 /** Runs the command; configUrl is a parameter for tests only. */
 export async function simulate(values: Values, configUrl = CONFIG_URL): Promise<Result> {
   const input = readInput(values);
   const ep = await connect(input, configUrl);
-  const version = await safeVersion(ep, input);
-  const accessor = await findAccessor(ep, input);
-  const targetHasCode = await codeAt(ep, input.to) !== '0x';
-  const { estimate, success, returnData } = await run(ep, input, accessor);
-  const revert = success ? null : revertOf(returnData);
-  const outcome = revert === null ? 'would succeed' : `would revert: ${revertText(revert, input)}`;
+  const { version, accessor, targetHasCode, success, estimate, revert, revertText: why } =
+    await simulateTx(ep, input.safe, input, input.chain);
+  const outcome = why === null ? 'would succeed' : `would revert: ${why}`;
   const warning = !targetHasCode && (input.data !== '0x' || input.operation === 1) ?
     [`WARNING the target ${input.to} has no code on ${input.chain}: the call does nothing.`] : [];
   return {

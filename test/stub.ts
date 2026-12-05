@@ -1,4 +1,4 @@
-import { after, before, beforeEach } from 'node:test';
+import { after, before, beforeEach, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -12,6 +12,7 @@ import { getAddress, zeroAddress } from 'viem';
 import type { Address, Hex } from 'viem';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { safeTxHash } from '../scripts/propose.ts';
+import { CHAINS } from '../src/chains.ts';
 
 // The scripts and the CLI run from a copy whose path has a space and a non-ASCII letter.
 const REPO = fileURLToPath(new URL('..', import.meta.url));
@@ -34,6 +35,8 @@ export const DELEGATES = '/queue/api/v1/delegates';
 export const TO = `0x${'7'.repeat(40)}`;
 export const AS_DELEGATE = { SAFE_DELEGATE_PRIVATE_KEY: DELEGATE_KEY };
 export const AS_OWNER = { TEST_OWNER_KEY: OWNER_KEY };
+const API = 'https://api.safe.global';
+const CONFIG = 'https://safe-config.safe.global';
 
 /** cut: send the status line and headers, then drop the connection before the body. */
 export type Reply = { status: number; body?: unknown; headers?: Record<string, string>;
@@ -60,7 +63,14 @@ function defaults(): Map<string, Route> {
   const row = { safe: SAFE, delegate: DELEGATE, delegator: OWNER.address,
     chainId: String(CHAIN_ID), label: 'test' };
   const none = { status: 200, body: { count: 0, results: [] } };
+  // The chain list of the Safe Config Service: each slug is its shortName, its RPC is the stub.
+  const config = Object.entries({ ...CHAINS, local: CHAIN_ID }).map(([slug, id]) =>
+    ({ chainId: String(id), shortName: slug,
+      publicRpcUri: { authentication: 'NO_AUTHENTICATION', value: `${base}/rpc/${id}` } }));
   return new Map<string, Route>(Object.entries({
+    'GET /config/api/v1/chains/': { status: 200, body: { next: null, results: config } },
+    ...Object.fromEntries(config.map((c) =>
+      [`GET /config/api/v1/chains/${c.chainId}/`, { status: 200, body: c }])),
     'GET /api/v1/about/ethereum-rpc/': { status: 200, body: { chain_id: CHAIN_ID } },
     [`GET /api/v1/safes/${SAFE}/`]: { status: 200,
       body: { nonce: '5', threshold: 2, owners: [OWNER.address], version: '1.4.1', modules: [],
@@ -74,11 +84,11 @@ function defaults(): Map<string, Route> {
   }));
 }
 
+let base = '';
 /** Keys are "METHOD url", "METHOD path" (the url without its query) or "METHOD *". */
 export const routes: Map<string, Route> = defaults();
 /** Every request the stub received in this test, in order. */
 export const seen: Seen[] = [];
-let base = '';
 
 function replyTo(request: Seen): Reply {
   const { method, url } = request;
@@ -133,8 +143,27 @@ beforeEach(() => {
 export const serviceEnv = () =>
   ({ SAFE_TX_SERVICE_URL: base, SAFE_QUEUE_SERVICE_URL: `${base}/queue` });
 
+/** A preload of the child: the hosted API and the Safe Config Service go to the stub, and a
+ * request to any other host fails. */
+const preload = () => `data:text/javascript,${encodeURIComponent(`const f = globalThis.fetch;
+globalThis.fetch = async (url, init) => { const to = String(url).replace(${JSON.stringify(API)},
+${JSON.stringify(base)}).replace(${JSON.stringify(CONFIG)}, ${JSON.stringify(`${base}/config`)});
+if (!to.startsWith(${JSON.stringify(`${base}/`)})) throw new TypeError('a real request: ' + url);
+return f(to, init); };`)}`;
+
+/** The fetch of this process, sent to the stub as the preload of run() does; restore it. */
+export function stubFetch() {
+  const f = globalThis.fetch;
+  return mock.method(globalThis, 'fetch', async (url: string, init?: RequestInit) => {
+    const to = String(url).replace(API, base).replace(CONFIG, `${base}/config`);
+    if (!to.startsWith(`${base}/`)) throw new TypeError(`a real request: ${url}`);
+    return f(to, init);
+  });
+}
+
 export async function run(script: string, args: string[], env: Record<string, string> = {}) {
-  const child = spawn(process.execPath, [join(ROOT, 'scripts', script), ...args], {
+  const child = spawn(process.execPath, ['--import', preload(),
+    join(ROOT, 'scripts', script), ...args], {
     env: { PATH: process.env.PATH ?? '', HOME: DIR, ...serviceEnv(), ...env },
   });
   child.stdin.end();
