@@ -8,15 +8,20 @@ import type { Tx } from './guard.ts';
 import { lookup } from './lookup.ts';
 import type { ChainState } from './lookup.ts';
 import {
-  HASH_RE, MULTISIG, NEEDS_FLAG, ReadBackError, checkSafeChanges, given, linesOf, linkOf,
-  planChain, read, send, writeSummary,
+  checkOwnerPlan, checkQueueBelow, checkSameState, ownerItems, thresholdNote,
+} from './owner-propose.ts';
+import type { OwnerRow } from './owner-propose.ts';
+import type { OwnerChange } from './owner.ts';
+import {
+  HASH_RE, MULTISIG, NEEDS_FLAG, ReadBackError, checkSafeChanges, given, infoOn, linesOf,
+  linkOf, planChain, read, send, trustedOf, writeSummary,
 } from './propose.ts';
 import type { Plan } from './propose.ts';
 import { CONFIG_URL } from './rpc.ts';
 import { connect, simulateTx } from './simulate.ts';
 
 const PROPOSE_DEADLINE_MS = 10 * 60_000;
-const QUEUE_ROWS_MAX = 100;
+export const QUEUE_ROWS_MAX = 100;
 const QUESTION = 'Propose on each chain of the plan? [y/N] ';
 const NOTHING = 'Nothing was signed or sent.';
 const SELF_HOSTED = '--chains needs the hosted Safe API: a self-hosted Transaction Service ' +
@@ -28,16 +33,22 @@ const REFUND_FIELDS = ['gasToken', 'refundReceiver'];
 
 type Simulation = { status: 'success'; estimate: bigint } | { status: 'revert'; revert: string } |
   { status: 'not run'; why: string };
-type Outcome = 'sent' | 'exists' | 'pending' | 'failed' | 'unknown' | 'not sent';
-type Row = { chain: string; chainId: number; nonce: number; safeTxHash: Hex;
+type Outcome = 'sent' | 'exists' | 'pending' | 'failed' | 'unknown' | 'not sent' | 'unchanged';
+/** nonce and safeTxHash: null when unchanged; owner: the owner change on the chain. */
+type Row = { chain: string; chainId: number; nonce: number | null; safeTxHash: Hex | null;
   simulation: Simulation | null; delegate: string | null; safeChanges: string[]; risks: string[];
-  outcome: Outcome; error?: string; link: string | null };
+  outcome: Outcome; error?: string; link: string | null; owner?: OwnerRow };
 /** plan: null when the queue already holds the transaction; failure: why the row is not ok. */
 type Entry = { row: Row; plan: Plan | null; failure: CliError | null };
 type Sendable = Entry & { plan: Plan };
 type Queued = Record<string, unknown>;
-/** One transaction for one chain where the Safe is deployed. */
-export type Item = { chain: string; chainId: number; shortName: string | null; tx: Tx };
+/** The pending proposals from the Safe nonce up; more: the queue holds more than these. */
+export type Queue = { results: Queued[]; more: boolean };
+/** One chain where the Safe is deployed: its transaction, null when the Safe already has the
+ * owner change; owner: the owner change on the chain. */
+export type Item = { chain: string; chainId: number; shortName: string | null; tx: Tx | null;
+  owner?: OwnerRow };
+type Proposed = Item & { tx: Tx };
 /** deadlineMs: PROPOSE_DEADLINE_MS, a parameter for tests only. */
 export type Options = { safe: Address; note: string; delegate: PrivateKeyAccount;
   dryRun: boolean; allowSafeChanges: boolean; expectPlan?: string; absent: string[];
@@ -56,23 +67,27 @@ function sameTx(q: Queued, tx: Tx): boolean {
     pairs.every(([a, b]) => a === b);
 }
 
-/** The first pending proposal of this transaction, from the Safe nonce up: an earlier run that
- * stopped half way left it there. */
-async function pendingCopy(io: Io, item: Item, safe: Address): Promise<Queued | null> {
-  const page = await read<{ results?: Queued[]; next?: unknown } | null>(item.chain,
-    `${MULTISIG}/queue?safes=${safe}:${item.chainId}&nonceOrder=asc&limit=${QUEUE_ROWS_MAX}`);
+/** The first QUEUE_ROWS_MAX pending proposals of the Safe, from its nonce up. */
+export async function queueOf(io: Io, at: { chain: string; chainId: number },
+  safe: Address): Promise<Queue> {
+  const page = await read<{ results?: Queued[]; next?: unknown } | null>(at.chain,
+    `${MULTISIG}/queue?safes=${safe}:${at.chainId}&nonceOrder=asc&limit=${QUEUE_ROWS_MAX}`);
   if (!Array.isArray(page?.results)) {
-    throw new CliError('server_error', `the queue of ${item.chain} has no results list`);
+    throw new CliError('server_error', `the queue of ${at.chain} has no results list`);
   }
   if (page.next) {
-    io.err(`safe: WARNING ${item.chain}: the queue holds more than QUEUE_ROWS_MAX = ` +
+    io.err(`safe: WARNING ${at.chain}: the queue holds more than QUEUE_ROWS_MAX = ` +
       `${QUEUE_ROWS_MAX} proposals; a copy of this transaction after them is not seen.\n`);
   }
-  return page.results.find((q) => sameTx(q, item.tx)) ?? null;
+  return { results: page.results, more: Boolean(page.next) };
 }
 
+/** The chain of a row, and the owner change on it. */
+const rowHead = (item: Item) => ({ chain: item.chain, chainId: item.chainId,
+  ...(item.owner === undefined ? {} : { owner: item.owner }) });
+
 /** The simulation on the public RPC of the chain; one that cannot run never refuses. */
-async function simulation(item: Item, safe: Address): Promise<Simulation> {
+async function simulation(item: Proposed, safe: Address): Promise<Simulation> {
   try {
     const ep = await connect({ chain: item.chain, chainId: item.chainId, ep: null }, CONFIG_URL);
     const s = await simulateTx(ep, safe, item.tx, item.chain);
@@ -84,12 +99,20 @@ async function simulation(item: Item, safe: Address): Promise<Simulation> {
   }
 }
 
-async function planItem(io: Io, item: Item, o: Options): Promise<Entry> {
-  const at = { chain: item.chain, chainId: item.chainId };
-  const copy = await pendingCopy(io, item, o.safe);
-  if (copy !== null) {
+/** The pending copy of an earlier run, else the plan. An owner change refuses an RPC state that
+ * differs from the service, and a pending change of the Safe below its nonce. */
+async function planItem(io: Io, item: Proposed, o: Options): Promise<Entry> {
+  const head = rowHead(item);
+  const queue = await queueOf(io, item, o.safe);
+  const copy = queue.results.find((q) => sameTx(q, item.tx));
+  if (copy !== undefined) {
+    if (item.owner !== undefined) {
+      const info = await infoOn(item.chain, o.safe);
+      checkSameState(item.chain, item.owner, info);
+      checkQueueBelow(queue, Number(copy.nonce), o.safe, trustedOf(info));
+    }
     const hash = copy.safeTxHash as Hex;
-    return { plan: null, failure: null, row: { ...at, nonce: Number(copy.nonce),
+    return { plan: null, failure: null, row: { ...head, nonce: Number(copy.nonce),
       safeTxHash: hash, simulation: null, delegate: null, safeChanges: [], risks: [],
       outcome: 'pending', link: linkOf(item.shortName, o.safe, hash) } };
   }
@@ -99,16 +122,30 @@ async function planItem(io: Io, item: Item, o: Options): Promise<Entry> {
     throw new CliError('refused', `the Transaction Service serves chain ${plan.t.chainId}, ` +
       `not ${item.chain} (${item.chainId})`);
   }
-  return { plan, failure: null, row: { ...at, nonce: plan.nonce, safeTxHash: plan.hash,
+  if (item.owner !== undefined) checkOwnerPlan(item.chain, item.owner, queue, plan);
+  return { plan, failure: null, row: { ...head, nonce: plan.nonce, safeTxHash: plan.hash,
     simulation: await simulation(item, o.safe), delegate: plan.status.kind,
     safeChanges: plan.changes, risks: plan.risks, outcome: 'not sent',
     link: linkOf(item.shortName, o.safe, plan.hash) } };
 }
 
+/** A chain that already has the owner change proposes nothing; its RPC state, which says so,
+ * must be the state of the service too. */
+async function unchangedEntry(item: Item, safe: Address): Promise<Entry> {
+  if (item.owner !== undefined) {
+    checkSameState(item.chain, item.owner, await infoOn(item.chain, safe));
+  }
+  return { plan: null, failure: null, row: { ...rowHead(item), nonce: null, safeTxHash: null,
+    simulation: null, delegate: null, safeChanges: [], risks: [], outcome: 'unchanged',
+    link: null } };
+}
+
 /** The entry of one chain; a refusal of its plan names the chain. */
 async function planned(io: Io, item: Item, o: Options): Promise<Entry> {
+  const { tx } = item;
   try {
-    return await planItem(io, item, o);
+    return tx === null ? await unchangedEntry(item, o.safe) :
+      await planItem(io, { ...item, tx }, o);
   } catch (error) {
     if (!(error instanceof CliError)) throw error;
     const [first = '', ...rest] = error.lines;
@@ -129,6 +166,12 @@ function table(cells: string[][]): string[] {
     .trimEnd());
 }
 
+function nonceCell(row: Row): string {
+  if (row.nonce === null) return '- (unchanged: nothing to propose)';
+  return row.outcome === 'pending' ? `${row.nonce} (pending: not proposed again)` :
+    String(row.nonce);
+}
+
 /** The summary of each chain, a warning for each simulation that did not run, then one table. */
 function writePlan(io: Io, entries: Entry[]): void {
   for (const { plan, row } of entries) {
@@ -137,9 +180,8 @@ function writePlan(io: Io, entries: Entry[]): void {
       io.err(`safe: WARNING ${row.chain}: the simulation did not run: ${row.simulation.why}\n`);
     }
   }
-  const lines = table([HEAD, ...entries.map(({ row }) => [row.chain, row.outcome === 'pending' ?
-    `${row.nonce} (pending: not proposed again)` : String(row.nonce), row.safeTxHash,
-  simulationText(row.simulation), row.delegate ?? '-'])]);
+  const lines = table([HEAD, ...entries.map(({ row }) => [row.chain, nonceCell(row),
+    row.safeTxHash ?? '-', simulationText(row.simulation), row.delegate ?? '-'])]);
   for (const line of ['safe: plan', ...lines]) io.err(`${line}\n`);
 }
 
@@ -177,21 +219,33 @@ function checkSends(entries: Entry[], allowed: boolean): void {
 }
 
 function rowLine(r: Row): string {
-  const parts = [`${r.chain}: ${r.outcome}`, `nonce ${r.nonce}`, `safeTxHash ${r.safeTxHash}`,
-    `simulation ${simulationText(r.simulation)}`];
+  const parts = [`${r.chain}: ${r.outcome}`];
+  if (r.safeTxHash !== null) {
+    parts.push(`nonce ${r.nonce}`, `safeTxHash ${r.safeTxHash}`,
+      `simulation ${simulationText(r.simulation)}`);
+  }
+  if (r.owner !== undefined) {
+    parts.push(`block ${r.owner.block}`,
+      `threshold ${r.owner.thresholdBefore} -> ${r.owner.thresholdAfter}`);
+  }
   if (r.error !== undefined) parts.push(r.error);
   if (r.link !== null) parts.push(r.link);
   return parts.join(', ');
 }
 
 const resultLines = (entries: Entry[], o: Options, digest: Hex) => [
-  ...entries.map(({ row }) => rowLine(row)),
+  ...entries.map(({ row }) => rowLine(row)), ...thresholdNote(entries.map((e) => e.row)),
   ...(o.absent.length > 0 ? [`Absent: ${o.absent.join(', ')}`] : []), `Plan digest: ${digest}`];
 
 const resultData = (mode: string, entries: Entry[], o: Options, digest: Hex) =>
   ({ mode, safe: o.safe, rows: entries.map((e) => e.row), absent: o.absent, planDigest: digest });
 
 function dryRun(io: Io, entries: Entry[], o: Options, digest: Hex): Result {
+  if (entries.every((e) => e.plan === null)) {
+    io.err('safe: nothing to propose; nothing was signed or sent.\n');
+    return { data: resultData('dry-run', entries, o, digest),
+      text: [...resultLines(entries, o, digest), 'Nothing to propose.'] };
+  }
   const flag = entries.some(({ row }) => row.safeChanges.length > 0) ? NEEDS_FLAG : '';
   const next = `run again without --dry-run and with --expect-plan ${digest}${flag}`;
   io.err(`safe: to send, ${next}\n`);
@@ -286,9 +340,11 @@ function deployedOn(states: ChainState[], all: boolean) {
   return { deployed, absent };
 }
 
-/** tx propose --chains: one transaction on each chain where the Safe is deployed. */
+/** tx propose --chains: one transaction on each chain where the Safe is deployed; change: an
+ * owner change, built on each chain from its own owners, in place of tx. */
 export async function proposeChains(values: Values, ctx: Context,
-  o: Omit<Options, 'expectPlan' | 'absent'> & { tx: Tx }): Promise<Result> {
+  o: Omit<Options, 'expectPlan' | 'absent'> & { tx: Tx; change: OwnerChange | null }):
+  Promise<Result> {
   if (process.env.SAFE_TX_SERVICE_URL) throw new CliError('usage', SELF_HOSTED);
   const expectPlan = given(values, 'expect-plan');
   if (expectPlan !== undefined && !HASH_RE.test(expectPlan)) {
@@ -298,8 +354,10 @@ export async function proposeChains(values: Values, ctx: Context,
   const all = slugs === 'all';
   const { deployed, absent } = deployedOn(await lookup(o.safe, all ? Object.keys(CHAINS) :
     [...new Set(slugs.split(',').map((slug) => slug.trim()))]), all);
-  const items = deployed.map(({ chain, chainId, shortName }) =>
-    ({ chain, chainId, shortName, tx: o.tx }));
+  const items = o.change === null ? deployed.map(({ chain, chainId, shortName }) =>
+    ({ chain, chainId, shortName, tx: o.tx })) :
+    await ownerItems(ctx.io, deployed, { safe: o.safe, change: o.change,
+      proposer: o.delegate.address });
   return proposeOnChains(items, { safe: o.safe, note: o.note, delegate: o.delegate,
     dryRun: o.dryRun, allowSafeChanges: o.allowSafeChanges, expectPlan, absent }, ctx);
 }

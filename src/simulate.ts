@@ -85,8 +85,9 @@ export function resultOf(ep: RpcEndpoint, method: string, answer: RpcAnswer, re 
   return result;
 }
 
-export async function codeAt(ep: RpcEndpoint, address: Address): Promise<Hex> {
-  return resultOf(ep, 'eth_getCode', await rpc(ep, 'eth_getCode', [address, 'latest']));
+export async function codeAt(ep: RpcEndpoint, address: Address,
+  deadline?: AbortSignal): Promise<Hex> {
+  return resultOf(ep, 'eth_getCode', await rpc(ep, 'eth_getCode', [address, 'latest'], deadline));
 }
 
 /** The endpoint, or the public RPC of the chain, after a check of its chain ID. */

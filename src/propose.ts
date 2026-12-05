@@ -16,6 +16,7 @@ import type { Trusted, Tx } from './guard.ts';
 import { call, failure } from './http.ts';
 import type { Reply } from './http.ts';
 import { APP, identity } from './identity.ts';
+import { ownerOptions, ownerPlan } from './owner-propose.ts';
 import { configChains } from './rpc.ts';
 
 export const MULTISIG = '/queue/api/v1/multisig-transactions';
@@ -40,9 +41,16 @@ const OPTIONS = {
   chains: { type: 'string', description: 'The chain slugs separated by commas, or all: ' +
     'propose on each chain where the Safe is deployed, each with its own nonce.' },
   safe: { type: 'string', required: true, description: 'The address of the Safe.' },
-  to: { type: 'string', required: true, description: 'The address that the Safe calls.' },
+  to: { type: 'string', description: 'The address that the Safe calls. Or give an owner change.' },
   value: { type: 'string', description: 'The value in whole wei (default 0).' },
   data: { type: 'string', description: 'The calldata, 0x-prefixed hex (default 0x).' },
+  'swap-owner': { type: 'string', description: 'In place of --to: replace an owner, ' +
+    '<old owner>:<new owner>. Each chain gets the change built from its own owners.' },
+  'add-owner': { type: 'string', description: 'In place of --to: add an owner.' },
+  'remove-owner': { type: 'string', description: 'In place of --to: remove an owner.' },
+  threshold: { type: 'string', description: 'In place of --to: the new threshold, alone or ' +
+    'with --add-owner or --remove-owner (default: keep it, lowered to the owner count after a ' +
+    'removal).' },
   note: { type: 'string', required: true,
     description: 'The public one-line note: anyone who knows the Safe address can read it.' },
   nonce: { type: 'string', description: 'The nonce; a pending nonce proposes a replacement.' },
@@ -67,10 +75,10 @@ type Target = { chain: string; chainId: number; safe: Address };
 type Shown = { summary: string[]; changes: string[]; risks: string[] };
 type Report = Shown & { rows: DelegateRow[]; nonce: number; threshold: number };
 /** One chain to propose on; nonce: --nonce, else the next free nonce. */
-type Draft = { chain: string; safe: Address; tx: Tx; note: string; nonce?: string };
-/** Everything that one chain proposes, before the signature. */
+export type Draft = { chain: string; safe: Address; tx: Tx; note: string; nonce?: string };
+/** Everything that one chain proposes, before the signature; info: the Safe in the service. */
 export type Plan = Report & { t: Target; tx: SafeTx; hash: Hex; status: DelegateStatus;
-  body: Stored };
+  body: Stored; trusted: Trusted[]; info: SafeInfo };
 /** rerun: the options of a safe rerun after an unknown outcome. */
 type Sending = Report & { rerun: string; link: string | null };
 type Stored = Record<string, unknown>;
@@ -114,7 +122,8 @@ function input(values: Values): Input {
   checkFormats(value, data, expectHash);
   return { chain: String(values.chain), value: BigInt(value), data: data as Hex, expectHash,
     safe: guard('usage', () => addressArg('safe', String(values.safe))),
-    to: guard('usage', () => addressArg('to', String(values.to))),
+    // An owner change has no --to: the Safe calls itself.
+    to: guard('usage', () => addressArg('to', String(values.to ?? values.safe))),
     note: guard('usage', () => buildNote(String(values.note))), nonce: given(values, 'nonce'),
     delegatecall: values.delegatecall === true, dryRun: values['dry-run'] === true,
     allowSafeChanges: values['allow-safe-changes'] === true };
@@ -152,7 +161,7 @@ function hasModuleGuard(version: string | null): boolean {
 }
 
 /** The modules, guards and fallback handler of the Safe: a call to one can change the Safe. */
-function trustedOf(info: SafeInfo): Trusted[] {
+export function trustedOf(info: SafeInfo): Trusted[] {
   const required: (keyof SafeInfo)[] = ['modules', 'guard', 'fallbackHandler',
     ...(hasModuleGuard(info.version) ? ['moduleGuard' as const] : [])];
   const absent = required.find((field) => info[field] === undefined);
@@ -167,6 +176,10 @@ function trustedOf(info: SafeInfo): Trusted[] {
     return address === null ? [] : [{ role, address }];
   });
 }
+
+/** The Safe in the Transaction Service. */
+export const infoOn = (chain: string, safe: Address) =>
+  read<SafeInfo>(chain, `/api/v1/safes/${safe}/`);
 
 /** The pending proposals of the Safe with this nonce. */
 const atNonce = (t: Target, nonce: number) =>
@@ -370,7 +383,7 @@ async function shortNameOf(io: Io, chainId: number): Promise<string | null> {
 
 /** The plan of one chain: Safe, chain ID, nonce, safeTxHash, registrations, summary, body. */
 export async function planChain(o: Draft, delegate: { address: Address }): Promise<Plan> {
-  const info = await read<SafeInfo>(o.chain, `/api/v1/safes/${o.safe}/`);
+  const info = await infoOn(o.chain, o.safe);
   if (info.owners.some((owner) => getAddress(owner) === delegate.address)) {
     throw new CliError('refused', OWNER_KEY);
   }
@@ -388,7 +401,7 @@ export async function planChain(o: Draft, delegate: { address: Address }): Promi
   const warned = risks(tx);
   return { t, tx, hash, body, status, rows, nonce: picked.nonce, threshold: info.threshold,
     summary: [...summary, ...warned.map((risk) => `Risk: ${risk}`)],
-    changes: safeChanges(tx, o.safe, trusted), risks: warned };
+    changes: safeChanges(tx, o.safe, trusted), risks: warned, trusted, info };
 }
 
 /** --chain or --chains, each with the options that it takes. */
@@ -406,12 +419,16 @@ function checkMode(values: Values): void {
 
 async function propose(values: Values, ctx: Context): Promise<Result> {
   checkMode(values);
+  const change = ownerOptions(values);
   const o = input(values);
   const key = guard('usage', () => loadKey(given(values, 'key-file')));
   const delegate = guard('usage', () => privateKeyToAccount(key), BAD_KEY);
   const tx: Tx = { to: o.to, value: o.value, data: o.data, operation: o.delegatecall ? 1 : 0 };
-  if (values.chains !== undefined) return proposeChains(values, ctx, { ...o, tx, delegate });
-  const plan = await planChain({ ...o, tx }, delegate);
+  if (values.chains !== undefined) {
+    return proposeChains(values, ctx, { ...o, tx, change, delegate });
+  }
+  const plan = change === null ? await planChain({ ...o, tx }, delegate)
+    : await ownerPlan(ctx.io, o, change, delegate);
   const { t, hash, body, status } = plan;
   writeSummary(ctx.io, plan.tx, plan);
   checkExpectedHash(o.expectHash, hash, plan.nonce);

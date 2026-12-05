@@ -33,7 +33,7 @@ type Run = { lookup: AbortSignal; lookupMs: number; chainMs: number; api: boolea
 /** host: the RPC that gave the state; codeAt: the RPC that saw code at the Safe, then failed. */
 type Tried = { state: State; host: string | null; codeAt: string | null };
 /** config: the RPC of the Safe Config Service, or why there is none; viem: of viem/chains. */
-type Rpcs = { config: RpcEndpoint | string; viem: RpcEndpoint | null };
+export type Rpcs = { config: RpcEndpoint | string; viem: RpcEndpoint | null };
 type Deadline = { signal: AbortSignal; ms: number };
 
 export const MAX_PARALLEL_CHAINS = 8;
@@ -43,7 +43,7 @@ const MODULE_PAGE_SIZE = 10n;
 const SENTINEL: Address = '0x0000000000000000000000000000000000000001';
 // GUARD_STORAGE_SLOT of safe-smart-account: keccak256("guard_manager.guard.address").
 const GUARD_SLOT = '0x4a204f620c8c5ccdca3fd54d003badd85ba500436a431f0cbda4f558c93c34c8';
-const NOT_LISTED = 'the chain is not in the chain list of the Safe Config Service';
+export const NOT_LISTED = 'the chain is not in the chain list of the Safe Config Service';
 const WHOLE_RE = /^[0-9]{1,78}$/;
 const BUILD_RE = /\+.*$/s;
 const ABI = parseAbi(['function VERSION() view returns (string)',
@@ -254,7 +254,7 @@ async function inspectChain(safe: Address, where: Where, rpcs: Rpcs,
 }
 
 /** The RPCs of a chain; no second RPC when viem gives the URL of the chain list. */
-function rpcsOf(config: RpcEndpoint | string, viem: RpcEndpoint | null): Rpcs {
+export function rpcsOf(config: RpcEndpoint | string, viem: RpcEndpoint | null): Rpcs {
   return { config, viem: typeof config === 'object' && config.url === viem?.url ? null : viem };
 }
 
