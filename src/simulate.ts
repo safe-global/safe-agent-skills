@@ -92,9 +92,10 @@ export async function codeAt(ep: RpcEndpoint, address: Address,
 
 /** The endpoint, or the public RPC of the chain, after a check of its chain ID. */
 export async function connect(input: Pick<Input, 'chain' | 'chainId' | 'ep'>,
-  configUrl: string): Promise<RpcEndpoint> {
+  configUrl: string, signal?: AbortSignal): Promise<RpcEndpoint> {
   const ep = input.ep ?? await publicRpc(input.chainId, configUrl);
-  const id = BigInt(resultOf(ep, 'eth_chainId', await rpc(ep, 'eth_chainId', []), QUANTITY_RE));
+  const id = BigInt(resultOf(ep, 'eth_chainId', await rpc(ep, 'eth_chainId', [], signal),
+    QUANTITY_RE));
   if (id !== BigInt(input.chainId)) {
     throw refused(`the RPC ${ep.host} serves chain ${id}, not ${input.chain} (${input.chainId}). ` +
       'Nothing was simulated.');
@@ -112,11 +113,11 @@ export function versionOf(answer: RpcAnswer): string | null {
   }
 }
 
-async function safeVersion(ep: RpcEndpoint, input: Call): Promise<string> {
-  const code = await codeAt(ep, input.safe);
+async function safeVersion(ep: RpcEndpoint, input: Call, signal?: AbortSignal): Promise<string> {
+  const code = await codeAt(ep, input.safe, signal);
   if (code === '0x') throw refused(`no contract at ${input.safe} on ${input.chain}`);
   const version = versionOf(await rpc(ep, 'eth_call',
-    [{ to: input.safe, data: VERSION_CALL }, 'latest']));
+    [{ to: input.safe, data: VERSION_CALL }, 'latest'], signal));
   if (version === null) {
     throw refused(`${input.safe} on ${input.chain} has no readable VERSION(): ${FROM_1_3_0}`);
   }
@@ -130,10 +131,12 @@ async function safeVersion(ep: RpcEndpoint, input: Call): Promise<string> {
 }
 
 /** The first SimulateTxAccessor with code of the flavour of the Safe's singleton. */
-async function findAccessor(ep: RpcEndpoint, input: Call): Promise<Address> {
-  const flavour = isZksyncSingleton(await readSingleton(ep, input.safe)) ? 'zksync' : 'evm';
+async function findAccessor(ep: RpcEndpoint, input: Call,
+  signal?: AbortSignal): Promise<Address> {
+  const flavour = isZksyncSingleton(await readSingleton(ep, input.safe, { signal })) ?
+    'zksync' : 'evm';
   for (const accessor of ACCESSORS[flavour]) {
-    if (await codeAt(ep, accessor) !== '0x') return accessor;
+    if (await codeAt(ep, accessor, signal) !== '0x') return accessor;
   }
   throw refused(`no SimulateTxAccessor for a Safe of the ${flavour} flavour on ${input.chain}: ` +
     `no code at ${ACCESSORS[flavour].join(', ')}`);
@@ -161,12 +164,13 @@ function decodeSimulation(raw: Hex): Simulated {
   }
 }
 
-async function run(ep: RpcEndpoint, input: Call, accessor: Address): Promise<Simulated> {
+async function run(ep: RpcEndpoint, input: Call, accessor: Address,
+  signal?: AbortSignal): Promise<Simulated> {
   const payload = encodeFunctionData({ abi: ABI, functionName: 'simulate',
     args: [input.to, input.value, input.data, input.operation] });
   const data = encodeFunctionData({ abi: ABI, functionName: 'simulateAndRevert',
     args: [accessor, payload] });
-  const answer = await rpc(ep, 'eth_call', [{ to: input.safe, data }, 'latest']);
+  const answer = await rpc(ep, 'eth_call', [{ to: input.safe, data }, 'latest'], signal);
   if (!('error' in answer)) throw unexpected('the call did not revert');
   if (!isHex(answer.error.data)) throw unexpected('no hex revert data in error.data');
   return decodeSimulation(answer.error.data);
@@ -195,12 +199,12 @@ function revertText(revert: Revert, input: Call): string {
 
 /** Simulates tx from the Safe on the chain of ep, which the caller checked. */
 export async function simulateTx(ep: RpcEndpoint, safe: Address, tx: Tx,
-  chain: string): Promise<Simulation> {
+  chain: string, signal?: AbortSignal): Promise<Simulation> {
   const call: Call = { ...tx, chain, safe };
-  const version = await safeVersion(ep, call);
-  const accessor = await findAccessor(ep, call);
-  const targetHasCode = await codeAt(ep, tx.to) !== '0x';
-  const { estimate, success, returnData } = await run(ep, call, accessor);
+  const version = await safeVersion(ep, call, signal);
+  const accessor = await findAccessor(ep, call, signal);
+  const targetHasCode = await codeAt(ep, tx.to, signal) !== '0x';
+  const { estimate, success, returnData } = await run(ep, call, accessor, signal);
   const revert = success ? null : revertOf(returnData);
   return { version, accessor, targetHasCode, success, estimate, revert,
     revertText: revert === null ? null : revertText(revert, call) };

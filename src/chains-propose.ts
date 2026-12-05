@@ -11,25 +11,33 @@ import type { Tx } from './guard.ts';
 import { lookup } from './lookup.ts';
 import type { ChainState, Rpcs } from './lookup.ts';
 import {
-  checkOwnerPlan, checkQueueBelow, checkSameState, ownerItems, rpcsOn, thresholdNote,
+  checkOwnerPlan, checkQueueBelow, checkSameState, ownerItems, rpcsFrom, rpcsOn, thresholdNote,
 } from './owner-propose.ts';
-import type { OwnerRow } from './owner-propose.ts';
+import type { ChainListRead, OwnerRow } from './owner-propose.ts';
 import type { OwnerChange } from './owner.ts';
 import {
   HASH_RE, MULTISIG, NEEDS_FLAG, ReadBackError, checkSafeChanges, given, infoOn, linesOf,
   linkOf, planChain, read, send, trustedOf, writeSummary,
 } from './propose.ts';
 import type { Plan } from './propose.ts';
-import { CONFIG_URL } from './rpc.ts';
+import { CONFIG_URL, isObject } from './rpc.ts';
 import type { RpcEndpoint } from './rpc.ts';
 import { connect, simulateTx } from './simulate.ts';
 
 const PROPOSE_DEADLINE_MS = 10 * 60_000;
 export const QUEUE_ROWS_MAX = 100;
+const HISTORY_ROWS_MAX = 20;
+// The read of the executed transactions of one chain gives a warning only: it must not hold the
+// run for the retries of the service.
+const HISTORY_DEADLINE_MS = 20_000;
+// The simulation of one chain, split between its RPCs as the other reads.
+const SIMULATION_DEADLINE_MS = 20_000;
 // The deadline to read the chain list of the Safe Config Service, for the RPCs of the chains.
 export const CHAIN_LIST_DEADLINE_MS = 20_000;
 const QUESTION = 'Propose on each chain of the plan? [y/N] ';
 const NOTHING = 'Nothing was signed or sent.';
+const DEPENDS = ' If this transaction depends on them, put the calls in one batch with ' +
+  '--from-file, or propose it after they execute.';
 const SELF_HOSTED = '--chains needs the hosted Safe API: a self-hosted Transaction Service ' +
   'serves one chain. Unset SAFE_TX_SERVICE_URL, or use --chain.';
 const HEAD = ['chain', 'nonce', 'safeTxHash', 'simulation', 'delegate'];
@@ -37,14 +45,23 @@ const HEAD = ['chain', 'nonce', 'safeTxHash', 'simulation', 'delegate'];
 const GAS_FIELDS = ['safeTxGas', 'baseGas', 'gasPrice'];
 const REFUND_FIELDS = ['gasToken', 'refundReceiver'];
 
-type Simulation = { status: 'success'; estimate: bigint } | { status: 'revert'; revert: string } |
+/** The pending proposals below the nonce of the plan, which run before it while the simulation
+ * ran on the current state; pendingUnread: why they could not be read. */
+type Pending = { pendingBelow: number[] } | { pendingBelow: null; pendingUnread: string };
+/** pending: of a revert, which its refusal names. */
+type Simulation = { status: 'success'; estimate: bigint } |
+  { status: 'revert'; revert: string; pending?: Pending } |
   { status: 'not run'; why: string };
 type Outcome = 'sent' | 'exists' | 'pending' | 'failed' | 'unknown' | 'not sent' | 'unchanged';
+/** A transaction of the Safe that the owners executed: its nonce, block time and hash. */
+export type Executed = { nonce: number; executionDate: string; transactionHash: string };
 /** nonce and safeTxHash: null when unchanged; owner: the owner change on the chain; calls and
- * multiSend: of the batch file of the chain. */
+ * multiSend: of the batch file of the chain; executedBefore: an executed copy of its
+ * transaction. */
 type Row = { chain: string; chainId: number; nonce: number | null; safeTxHash: Hex | null;
   simulation: Simulation | null; delegate: string | null; safeChanges: string[]; risks: string[];
-  outcome: Outcome; error?: string; link: string | null; owner?: OwnerRow } & Partial<BatchRow>;
+  outcome: Outcome; error?: string; link: string | null; owner?: OwnerRow;
+  executedBefore?: Executed } & Partial<BatchRow>;
 /** plan: null when the queue already holds the transaction; failure: why the row is not ok. */
 type Entry = { row: Row; plan: Plan | null; failure: CliError | null };
 type Sendable = Entry & { plan: Plan };
@@ -56,10 +73,13 @@ export type Queue = { results: Queued[]; more: boolean };
 export type Item = { chain: string; chainId: number; shortName: string | null; tx: Tx | null;
   owner?: OwnerRow; batch?: BatchRow };
 type Proposed = Item & { tx: Tx };
-/** deadlineMs: PROPOSE_DEADLINE_MS, a parameter for tests only. */
+/** deadlineMs: PROPOSE_DEADLINE_MS, historyDeadlineMs: HISTORY_DEADLINE_MS and
+ * simulationDeadlineMs: SIMULATION_DEADLINE_MS, parameters for tests only. */
 export type Options = { safe: Address; note: string; delegate: PrivateKeyAccount;
   dryRun: boolean; allowSafeChanges: boolean; expectPlan?: string; absent: string[];
-  deadlineMs?: number };
+  deadlineMs?: number; historyDeadlineMs?: number; simulationDeadlineMs?: number };
+/** The name and the value of the deadline of a read on the RPCs of one chain. */
+type Deadline = { name: string; ms: number };
 /** The transaction of each chain: from the batch files, else from the owner change, else tx. */
 type Sources = Pick<Options, 'safe' | 'delegate'> & { tx: Tx; change: OwnerChange | null;
   batches: Batch[] | null };
@@ -67,13 +87,18 @@ type Sources = Pick<Options, 'safe' | 'delegate'> & { tx: Tx; change: OwnerChang
 /** The service gives null for the zero address and for no data. */
 const addressOf = (value: unknown) => String(value ?? zeroAddress).toLowerCase();
 
+/** The same call: to, value, data and operation. */
+function sameCall(q: Queued, tx: Tx): boolean {
+  return addressOf(q.to) === tx.to.toLowerCase() && String(q.value) === tx.value.toString() &&
+    Number(q.operation) === tx.operation &&
+    String(q.data ?? '0x').toLowerCase() === tx.data.toLowerCase();
+}
+
 function sameTx(q: Queued, tx: Tx): boolean {
-  const pairs: [unknown, unknown][] = [[addressOf(q.to), tx.to.toLowerCase()],
-    [String(q.value), tx.value.toString()], [Number(q.operation), tx.operation],
-    [String(q.data ?? '0x').toLowerCase(), tx.data.toLowerCase()],
+  const pairs: [unknown, unknown][] = [
     ...GAS_FIELDS.map((k): [unknown, unknown] => [String(q[k] ?? 0), '0']),
     ...REFUND_FIELDS.map((k): [unknown, unknown] => [addressOf(q[k]), zeroAddress])];
-  return typeof q.safeTxHash === 'string' && HASH_RE.test(q.safeTxHash) &&
+  return typeof q.safeTxHash === 'string' && HASH_RE.test(q.safeTxHash) && sameCall(q, tx) &&
     pairs.every(([a, b]) => a === b);
 }
 
@@ -92,13 +117,50 @@ export async function queueOf(io: Io, at: { chain: string; chainId: number },
   return { results: page.results, more: Boolean(page.next) };
 }
 
+/** The last HISTORY_ROWS_MAX executed transactions of the Safe, newest first, read within
+ * deadlineMs; else why not. */
+async function executedOf(chain: string, safe: Address,
+  deadlineMs: number): Promise<Queued[] | string> {
+  const signal = AbortSignal.timeout(deadlineMs);
+  try {
+    const page = await read<{ results?: unknown } | null>(chain, `/api/v1/safes/${safe}/` +
+      `multisig-transactions/?executed=true&ordering=-nonce&limit=${HISTORY_ROWS_MAX}`, signal);
+    return Array.isArray(page?.results) ? page.results.filter(isObject) : 'no results list';
+  } catch (error) {
+    if (signal.aborted) return `HISTORY_DEADLINE_MS = ${deadlineMs} ms passed`;
+    if (!(error instanceof CliError)) throw error;
+    return error.lines.join(' ');
+  }
+}
+
+/** A rerun after the owners executed the transaction pays it again: the executed copy of tx,
+ * after a WARNING. Identical transactions can be legitimate, so neither the copy nor a failed
+ * read refuses; a failed read is one warning line. */
+async function executedCopy(io: Io, at: Pick<Proposed, 'chain' | 'tx'>, safe: Address,
+  deadlineMs = HISTORY_DEADLINE_MS): Promise<{ executedBefore?: Executed }> {
+  const rows = await executedOf(at.chain, safe, deadlineMs);
+  if (typeof rows === 'string') {
+    io.err(`safe: WARNING ${at.chain}: the executed transactions of the Safe could not be read, ` +
+      `so an executed copy of this transaction is not seen: ${rows}\n`);
+    return {};
+  }
+  const copy = rows.find((q) => sameCall(q, at.tx));
+  if (copy === undefined) return {};
+  const executedBefore = { nonce: Number(copy.nonce), executionDate: String(copy.executionDate),
+    transactionHash: String(copy.transactionHash) };
+  io.err(`safe: WARNING ${at.chain}: an identical transaction was executed at nonce ${
+    executedBefore.nonce} (${executedBefore.executionDate}, ${executedBefore.transactionHash}); ` +
+    'check that it must run again\n');
+  return { executedBefore };
+}
+
 /** The chain of a row, the owner change on it and its batch file. */
 const rowHead = (item: Item) => ({ chain: item.chain, chainId: item.chainId,
   ...(item.owner === undefined ? {} : { owner: item.owner }), ...item.batch });
 
 /** work on the RPCs of a chain in the order of the owner reads: the public RPC of the Safe Config
  * Service, then the default RPC of viem. The first result, else the error of each RPC. */
-export async function viaRpcs<T>(rpcs: Rpcs,
+async function viaRpcs<T>(rpcs: Rpcs,
   work: (ep: RpcEndpoint) => Promise<T>): Promise<{ result: T } | { errors: string[] }> {
   const errors: string[] = [];
   for (const ep of [rpcs.config, ...(rpcs.viem === null ? [] : [rpcs.viem])]) {
@@ -116,16 +178,56 @@ export async function viaRpcs<T>(rpcs: Rpcs,
   return { errors };
 }
 
-/** The simulation on the first RPC of the chain that passes the chain ID check and answers; one
- * that cannot run never refuses. */
-async function simulation(item: Proposed, safe: Address, rpcs: Rpcs): Promise<Simulation> {
+/** viaRpcs() within one deadline: as in lookup(), the first RPC gets half of it when there is a
+ * second. work gets the signal of its RPC; a timeout names the host and the limit, then the next
+ * RPC is tried. */
+export function viaRpcsWithin<T>(rpcs: Rpcs, d: Deadline,
+  work: (ep: RpcEndpoint, signal: AbortSignal) => Promise<T>) {
+  const all = { signal: AbortSignal.timeout(d.ms), limit: `${d.name} = ${d.ms} ms` };
+  const first = rpcs.viem === null ? all :
+    { signal: AbortSignal.timeout(Math.floor(d.ms / 2)), limit: `half of ${all.limit}` };
+  return viaRpcs(rpcs, async (ep) => {
+    const { signal, limit } = ep === rpcs.config ? first : all;
+    try {
+      return await work(ep, signal);
+    } catch (error) {
+      if (!signal.aborted) throw error;
+      throw new CliError('network_error', `${ep.host}: ${limit} passed`);
+    }
+  });
+}
+
+/** The simulation on the first RPC of the chain that passes the chain ID check and answers,
+ * within deadlineMs; one that cannot run or passes its deadline never refuses. */
+async function simulation(item: Pick<Proposed, 'chain' | 'chainId' | 'tx'>, safe: Address,
+  rpcs: Rpcs, deadlineMs = SIMULATION_DEADLINE_MS): Promise<Simulation> {
   const at = { chain: item.chain, chainId: item.chainId };
-  const got = await viaRpcs(rpcs, async (ep) =>
-    simulateTx(await connect({ ...at, ep }, CONFIG_URL), safe, item.tx, item.chain));
+  const got = await viaRpcsWithin(rpcs, { name: 'SIMULATION_DEADLINE_MS', ms: deadlineMs },
+    async (ep, signal) => simulateTx(await connect({ ...at, ep }, CONFIG_URL, signal), safe,
+      item.tx, item.chain, signal));
   if ('errors' in got) return { status: 'not run', why: got.errors.join('; ') };
   const { revertText, estimate } = got.result;
   return revertText === null ? { status: 'success', estimate } :
     { status: 'revert', revert: revertText };
+}
+
+/** A revert with the nonces of the pending proposals below nonce, once each. */
+function revertAfter(s: Simulation, queue: Queue, nonce: number): Simulation {
+  if (s.status !== 'revert') return s;
+  const below = new Set(queue.results.map((q) => Number(q.nonce)).filter((n) => n < nonce));
+  return { ...s, pending: { pendingBelow: [...below] } };
+}
+
+/** --chain: a revert with the pending proposals below the nonce of the plan. A failed read of
+ * the queue leaves them unread: the revert still refuses. */
+async function pendingOn(io: Io, plan: Plan, s: Simulation): Promise<Simulation> {
+  if (s.status !== 'revert') return s;
+  try {
+    return revertAfter(s, await queueOf(io, plan.t, plan.t.safe), plan.nonce);
+  } catch (error) {
+    if (!(error instanceof CliError)) throw error;
+    return { ...s, pending: { pendingBelow: null, pendingUnread: error.lines.join(' ') } };
+  }
 }
 
 /** The pending copy of an earlier run, else the plan. An owner change refuses an RPC state that
@@ -152,10 +254,13 @@ async function planItem(io: Io, item: Proposed, o: Options, rpcs: Rpcs): Promise
       `not ${item.chain} (${item.chainId})`);
   }
   if (item.owner !== undefined) checkOwnerPlan(item.chain, item.owner, queue, plan);
+  const executed = item.owner === undefined ?
+    await executedCopy(io, item, o.safe, o.historyDeadlineMs) : {};
   return { plan, failure: null, row: { ...head, nonce: plan.nonce, safeTxHash: plan.hash,
-    simulation: await simulation(item, o.safe, rpcs), delegate: plan.status.kind,
-    safeChanges: plan.changes, risks: plan.risks, outcome: 'not sent',
-    link: linkOf(item.shortName, o.safe, plan.hash) } };
+    simulation: revertAfter(await simulation(item, o.safe, rpcs, o.simulationDeadlineMs), queue,
+      plan.nonce),
+    delegate: plan.status.kind, safeChanges: plan.changes, risks: plan.risks,
+    outcome: 'not sent', link: linkOf(item.shortName, o.safe, plan.hash), ...executed } };
 }
 
 /** A chain that already has the owner change proposes nothing; its RPC state, which says so,
@@ -195,6 +300,9 @@ function table(cells: string[][]): string[] {
     .trimEnd());
 }
 
+const simulationWarning = (s: Simulation | null) =>
+  (s?.status === 'not run' ? `the simulation did not run: ${s.why}` : null);
+
 function nonceCell(row: Row): string {
   if (row.nonce === null) return '- (unchanged: nothing to propose)';
   return row.outcome === 'pending' ? `${row.nonce} (pending: not proposed again)` :
@@ -205,9 +313,8 @@ function nonceCell(row: Row): string {
 function writePlan(io: Io, entries: Entry[]): void {
   for (const { plan, row } of entries) {
     if (plan !== null) writeSummary(io, plan.tx, plan);
-    if (row.simulation?.status === 'not run') {
-      io.err(`safe: WARNING ${row.chain}: the simulation did not run: ${row.simulation.why}\n`);
-    }
+    const warning = simulationWarning(row.simulation);
+    if (warning !== null) io.err(`safe: WARNING ${row.chain}: ${warning}\n`);
   }
   const lines = table([HEAD, ...entries.map(({ row }) => [row.chain, nonceCell(row),
     row.safeTxHash ?? '-', simulationText(row.simulation), row.delegate ?? '-'])]);
@@ -221,12 +328,45 @@ function digestOf(entries: Entry[]): Hex {
   return keccak256(stringToBytes(JSON.stringify(pairs)));
 }
 
-function checkReverts(entries: Entry[]): void {
-  const reverts = entries.flatMap(({ row }) => (row.simulation?.status === 'revert' ?
-    [`${row.chain}: ${row.simulation.revert}`] : []));
+/** What the refusal of a revert on chain says of its pending proposals, or null for none. */
+function pendingNote(chain: string, p: Pending): string | null {
+  if (p.pendingBelow === null) {
+    return `the pending proposals of ${chain} could not be read (${p.pendingUnread})`;
+  }
+  return p.pendingBelow.length === 0 ? null : 'pending proposals below the nonce of the plan ' +
+    `run first: ${chain} at nonce(s) ${p.pendingBelow.join(', ')}`;
+}
+
+/** A revert refuses before any signature. The refusal names the pending proposals below the
+ * nonce of the plan, which the simulation did not run; its data holds each revert with them. */
+function checkReverts(rows: Pick<Row, 'chain' | 'simulation'>[]): void {
+  const reverts = rows.flatMap(({ chain, simulation: s }) => (s?.status === 'revert' ?
+    [{ chain, revert: s.revert, ...(s.pending ?? { pendingBelow: [] }) }] : []));
   if (reverts.length === 0) return;
-  throw new CliError('refused', `the transaction reverts in the simulation: ${
-    reverts.join('; ')}. ${NOTHING}`);
+  const notes = reverts.flatMap((r) => pendingNote(r.chain, r) ?? []);
+  const before = notes.length === 0 ? '' :
+    ` The simulation ran on the current state; ${notes.join('; ')}.${DEPENDS}`;
+  throw new CliError('refused', `the transaction reverts in the simulation: ${reverts.map((r) =>
+    `${r.chain}: ${r.revert}`).join('; ')}.${before} ${NOTHING}`, { data: { reverts } });
+}
+
+/** --chain: the executed copy, then the summary of the plan with its simulation on the RPCs of
+ * the chain list of the run, as --chains shows them; a revert refuses before any signature and
+ * names the pending proposals below the nonce of the plan. owner: an owner change, which reads
+ * no executed transactions: its unchanged rule covers a rerun. */
+export async function checkOne(io: Io, plan: Plan, owner: boolean,
+  list: ChainListRead): Promise<Plan> {
+  const { chain, chainId, safe } = plan.t;
+  const at = { chain, chainId, tx: plan.tx };
+  const executed = owner ? {} : await executedCopy(io, at, safe);
+  const s = await pendingOn(io, plan, await simulation(at, safe, rpcsFrom(await list())(chainId)));
+  const checked = { ...plan, ...executed,
+    summary: [...plan.summary, `Simulation: ${simulationText(s)}`] };
+  writeSummary(io, checked.tx, checked);
+  const warning = simulationWarning(s);
+  if (warning !== null) io.err(`safe: WARNING ${chain}: ${warning}\n`);
+  checkReverts([{ chain, simulation: s }]);
+  return checked;
 }
 
 function checkExpectedPlan(expected: string | undefined, digest: Hex): void {
@@ -334,7 +474,7 @@ export async function proposeOnChains(items: Item[], o: Options, ctx: Context): 
   for (const item of items) entries.push(await planned(ctx.io, item, o, rpcsFor(item.chainId)));
   writePlan(ctx.io, entries);
   const digest = digestOf(entries);
-  checkReverts(entries);
+  checkReverts(entries.map((e) => e.row));
   checkExpectedPlan(o.expectPlan, digest);
   if (o.dryRun) return dryRun(ctx.io, entries, o, digest);
   checkSends(entries, o.allowSafeChanges);

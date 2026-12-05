@@ -3,7 +3,8 @@ import type { Address, Hex } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 import { batchPlan, readBatches } from './batch-propose.ts';
 import type { Batch } from './build.ts';
-import { proposeChains } from './chains-propose.ts';
+import { CHAIN_LIST_DEADLINE_MS, checkOne, proposeChains } from './chains-propose.ts';
+import type { Executed } from './chains-propose.ts';
 import type { Command, Context, Io, Option, Result, Values } from './cli.ts';
 import { CliError, EXIT } from './errors.ts';
 import type { ErrorCode } from './errors.ts';
@@ -13,14 +14,14 @@ import { call, failure } from './http.ts';
 import type { Reply } from './http.ts';
 import { APP, identity } from './identity.ts';
 import { addressArg, loadKey } from './lib.ts';
-import { ownerOptions, ownerPlan } from './owner-propose.ts';
+import { chainListOnce, ownerOptions, ownerPlan } from './owner-propose.ts';
+import type { ChainList, ChainListRead } from './owner-propose.ts';
 import type { OwnerChange } from './owner.ts';
 import {
   buildNote, delegateStatus, explainRefusal, nextNonce, rowsByOwners, rowsForChain, rowsForSafe,
   safeTxHash, serviceLines, summaryLines, wantedNonce,
 } from './proposal.ts';
 import type { DelegateRow, DelegateStatus, NonceKind, SafeTx } from './proposal.ts';
-import { configChains } from './rpc.ts';
 
 export const MULTISIG = '/queue/api/v1/multisig-transactions';
 const DELEGATE_ROWS_MAX = 100;
@@ -32,7 +33,6 @@ const QUESTION = 'Propose this transaction? [y/N] ';
 const OWNER_KEY = 'this key is an owner of the Safe. safe tx propose signs only as a delegate; ' +
   'owners use Safe{Wallet}.';
 export const NEEDS_FLAG = ' and --allow-safe-changes, which a change of the Safe needs';
-const CONFIG_DEADLINE_MS = 20_000;
 /** A failed read-back keeps a rate limit (3) or a server error (5); anything else exits 5. */
 export const READ_BACK_EXITS = new Set<number>([EXIT.rate_limited, EXIT.server_error]);
 // The message of loadKey(): the error of privateKeyToAccount() shows a key out of range.
@@ -79,7 +79,9 @@ type Input = { chain: string; safe: Address; to: Address; value: bigint; data: H
 type SafeInfo = { nonce: string; threshold: number; owners: string[]; version: string | null;
   modules?: unknown; guard?: unknown; fallbackHandler?: unknown; moduleGuard?: unknown };
 type Target = { chain: string; chainId: number; safe: Address };
-type Shown = { summary: string[]; changes: string[]; risks: string[] };
+/** executedBefore: an executed copy of the transaction. */
+type Shown = { summary: string[]; changes: string[]; risks: string[];
+  executedBefore?: Executed };
 type Report = Shown & { rows: DelegateRow[]; nonce: number; threshold: number };
 /** One chain to propose on; nonce: --nonce, else the next free nonce. */
 export type Draft = { chain: string; safe: Address; tx: Tx; note: string; nonce?: string };
@@ -136,8 +138,9 @@ function input(values: Values): Input {
     allowSafeChanges: values['allow-safe-changes'] === true };
 }
 
-export async function read<T>(chain: string, path: string): Promise<T> {
-  const reply = await call(chain, 'GET', path);
+/** A GET of the service; signal: as for call(). */
+export async function read<T>(chain: string, path: string, signal?: AbortSignal): Promise<T> {
+  const reply = await call(chain, 'GET', path, undefined, signal);
   const error = failure(reply);
   if (error !== null) throw error;
   return reply.body as T;
@@ -258,6 +261,7 @@ function dryRun(io: Io, body: Stored, hash: Hex, s: DelegateStatus, shown: Shown
   io.err('safe: dry run only; nothing was signed or sent.\n');
   const data = { mode: 'dry-run', safeTxHash: hash, summary: shown.summary,
     safeChanges: shown.changes, risks: shown.risks,
+    ...(shown.executedBefore && { executedBefore: shown.executedBefore }),
     delegate: { status: s.kind, message: s.message },
     request: { method: 'POST', path: MULTISIG, body }, next: { expectHash: hash } };
   return { data, text: [...shown.summary,
@@ -337,7 +341,7 @@ function report(mode: 'sent' | 'exists', t: Stored, r: Sending) {
   const confirmations = Array.isArray(t.confirmations) ? t.confirmations.length : 0;
   const data = { mode, safeTxHash: h, nonce, proposer, proposedVia, proposedBy, originName,
     notes, confirmations, confirmationsRequired: r.threshold, summary: r.summary, risks: r.risks,
-    link: r.link };
+    ...(r.executedBefore && { executedBefore: r.executedBefore }), link: r.link };
   const done = mode === 'sent' ? 'Proposed' : 'Already proposed; nothing new was stored';
   return { data, text: [...r.summary, `${done}: safeTxHash ${String(h)}, ${confirmations} of ` +
     `${r.threshold} confirmations. Owners confirm and execute it in Safe{Wallet}.`,
@@ -377,17 +381,13 @@ export const linkOf = (shortName: string | null, safe: Address, hash: Hex) =>
   (shortName === null ? null : 'https://app.safe.global/transactions/tx?safe=' +
     `${shortName}:${safe}&id=multisig_${safe}_${hash}`);
 
-/** The shortName of the chain in the chain list of the Safe Config Service, else null. */
-async function shortNameOf(io: Io, chainId: number): Promise<string | null> {
-  try {
-    const entry = (await configChains(AbortSignal.timeout(CONFIG_DEADLINE_MS))).get(chainId);
-    if (entry?.shortName) return entry.shortName;
-    io.err(`safe: no Safe{Wallet} link: the Safe Config Service has no shortName for chain ${
-      chainId}\n`);
-  } catch (error) {
-    if (!(error instanceof CliError)) throw error;
-    io.err(`safe: no Safe{Wallet} link: ${error.message}\n`);
-  }
+/** The shortName of the chain in the chain list of the run, else null. */
+function shortNameOf(io: Io, chainId: number, list: ChainList): string | null {
+  const shortName = typeof list === 'string' ? null : list.get(chainId)?.shortName ?? null;
+  if (shortName !== null) return shortName;
+  const why = typeof list === 'string' ? list :
+    `the Safe Config Service has no shortName for chain ${chainId}`;
+  io.err(`safe: no Safe{Wallet} link: ${why}\n`);
   return null;
 }
 
@@ -428,10 +428,11 @@ function checkMode(values: Values): void {
 }
 
 /** The plan of --chain: of the batch file, of the owner change, or of --to. */
-function onePlan(io: Io, d: Draft, s: { change: OwnerChange | null; batches: Batch[] | null },
-  delegate: { address: Address }): Promise<Plan> {
-  if (s.batches !== null) return batchPlan(io, d, s.batches, delegate);
-  return s.change === null ? planChain(d, delegate) : ownerPlan(io, d, s.change, delegate);
+function onePlan(io: Io, d: Draft, s: { change: OwnerChange | null; batches: Batch[] | null;
+  list: ChainListRead }, delegate: { address: Address }): Promise<Plan> {
+  if (s.batches !== null) return batchPlan(io, d, s.batches, delegate, s.list);
+  return s.change === null ? planChain(d, delegate) :
+    ownerPlan(io, d, s.change, delegate, s.list);
 }
 
 async function propose(values: Values, ctx: Context): Promise<Result> {
@@ -445,9 +446,10 @@ async function propose(values: Values, ctx: Context): Promise<Result> {
   if (values.chains !== undefined) {
     return proposeChains(values, ctx, { ...o, tx, change, batches, delegate });
   }
-  const plan = await onePlan(ctx.io, { ...o, tx }, { change, batches }, delegate);
+  const list = chainListOnce(CHAIN_LIST_DEADLINE_MS);
+  const plan = await checkOne(ctx.io, await onePlan(ctx.io, { ...o, tx },
+    { change, batches, list }, delegate), change !== null, list);
   const { t, hash, body, status } = plan;
-  writeSummary(ctx.io, plan.tx, plan);
   checkExpectedHash(o.expectHash, hash, plan.nonce);
   if (o.dryRun) return dryRun(ctx.io, body, hash, status, plan);
   checkSafeChanges(plan.changes, o.allowSafeChanges);
@@ -455,7 +457,7 @@ async function propose(values: Values, ctx: Context): Promise<Result> {
   if (!ctx.yes && !(await ctx.io.confirm(QUESTION))) {
     throw new CliError('refused', 'not confirmed; nothing was signed or sent');
   }
-  const link = linkOf(await shortNameOf(ctx.io, t.chainId), o.safe, hash);
+  const link = linkOf(shortNameOf(ctx.io, t.chainId, await list()), o.safe, hash);
   const rerun = `--nonce ${plan.nonce} --expect-hash ${hash} in place of any --nonce or ` +
     '--expect-hash';
   const signature = await delegate.sign({ hash });

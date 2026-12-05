@@ -10,7 +10,7 @@ type RpcError = { code: number; message: string; data: unknown };
 export type RpcAnswer = { result: unknown } | { error: RpcError };
 /** rpc: the public RPC of a chain or why there is none; shortName: its chain prefix, as `eth` in
  * `eth:0x…`. */
-type ConfigChain = { rpc: RpcEndpoint | string; shortName: string | null };
+export type ConfigChain = { rpc: RpcEndpoint | string; shortName: string | null };
 
 export const CONFIG_URL = 'https://safe-config.safe.global';
 const TIMEOUT_MS = 60_000;

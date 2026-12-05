@@ -119,9 +119,9 @@ test('in a terminal neither --yes nor a dry run asks; stdout holds the summary a
     const dry = await inTerminal([...BASE, '--dry-run'], ['n\n']);
     assert.deepEqual([sent.code, sent.asked, dry.code, dry.asked, posts().length], [0, 0, 0, 0, 1]);
     const lines = sent.stdout.trimEnd().split('\n');
-    assert.deepEqual([lines[0], lines.at(-3), lines.at(-1)], ['Chain: local (31337)',
+    assert.deepEqual([lines[0], lines.at(-4), lines.at(-3), lines.at(-1)], ['Chain: local (31337)',
       'Delegate: The delegate is registered for this Safe and chain.',
-      `Safe{Wallet}: ${linkTo(postedHash())}`]);
+      'Simulation: success, 3365 gas', `Safe{Wallet}: ${linkTo(postedHash())}`]);
     assert.ok(lines.includes('Note (public): rent'), sent.stdout);
     assert.match(lines.at(-2) ?? '', /^Proposed: safeTxHash 0x[0-9a-f]{64}, 0 of 2 confirmations/);
     assert.ok(dry.stdout.endsWith('\nDry run only; nothing was signed or sent. To send, run ' +
@@ -135,7 +135,8 @@ test('a dry run in a terminal prints its summary line by line on stdout and stde
     'Value: 0 wei (0 in the native coin)', 'Data: none', 'Operation: 0 (call)',
     'Nonce: 5 (next free)', 'Note (public): rent', `safeTxHash: ${hash}`,
     `Transaction Service: ${service}`, `Queue Service: ${queue}`,
-    'Delegate: The delegate is registered for this Safe and chain.'];
+    'Delegate: The delegate is registered for this Safe and chain.',
+    'Simulation: success, 3365 gas'];
   const next = `run again without --dry-run and with --expect-hash ${hash}`;
   assert.deepEqual(await inTerminal([...BASE, '--dry-run'], []), { code: 0, asked: 0,
     stdout: [...summary, `Dry run only; nothing was signed or sent. To send, ${next}.`, '']
@@ -451,8 +452,8 @@ test('a tx build batch is proposed as is; an unlimited approval warns and never 
     const risk = `call 2 approves ${getAddress(TO)} for an unlimited amount of ${token}`;
     for (const args of [SEND, [...SEND, '--allow-safe-changes'], DRY_RUN]) {
       const r = await run(maxUint256, args);
-      assert.deepEqual([r.code, r.out.data.risks, r.out.data.summary.at(-1)],
-        [0, [risk], `Risk: ${risk}`], r.stderr);
+      assert.deepEqual([r.code, r.out.data.risks, r.out.data.summary.slice(-2)],
+        [0, [risk], [`Risk: ${risk}`, 'Simulation: success, 3365 gas']], r.stderr);
       assert.ok(r.stderr.includes(`${batch}safe: WARNING ${risk}\nsafe: summary\n`), r.stderr);
     }
   });
@@ -502,4 +503,28 @@ test('--nonce: a free nonce is given; a pending one is REPLACED, also by a rejec
     [SAFE, '0', null, 0, 5]);
   assert.ok(r.out.data.summary.includes('Nonce: 5 (REPLACES pending nonce 5)'));
   assert.ok(r.stderr.includes('\n  Nonce: 5 (REPLACES pending nonce 5)\n'), r.stderr);
+});
+
+const listReads = () => seen.filter((s) => s.url.startsWith('/config/api/v1/chains/?')).length;
+
+test('--chain reads the chain list once, also with --from-file; a list that fails or hangs ' +
+  'leaves the simulation not run and refuses nothing', { timeout: 60_000 }, async () => {
+  const file = join(DIR, 'two-calls.json');
+  writeFileSync(file, JSON.stringify({ chainId: String(CHAIN_ID), transactions: [
+    { to: TO, value: '0', data: '0x' }, { to: TO, value: '1', data: '0x' }] }));
+  const batch = await cli(['tx', 'propose', '--chain', 'local', '--safe', SAFE, '--from-file',
+    file, '--note', 'rent', '--dry-run', '--json']);
+  assert.deepEqual([batch.code, batch.out.data.request.body.operation,
+    batch.out.data.summary.at(-1), listReads()], [0, 1, 'Simulation: success, 3365 gas', 1],
+  batch.stderr);
+  for (const list of [{ status: 500, body: {} }, { status: 200, hang: true }]) {
+    routes.set('GET /config/api/v1/chains/', list);
+    clearSeen();
+    const r = await cli(SEND);
+    assert.deepEqual([r.code, r.out.data.mode, r.out.data.link, listReads()],
+      [0, 'sent', null, 1], r.stderr);
+    assert.match(r.out.data.summary.at(-1),
+      /^Simulation: not run: no public RPC: no chain list from the Safe Config Service/);
+    assert.match(r.stderr, /\nsafe: WARNING local: the simulation did not run: /);
+  }
 });
