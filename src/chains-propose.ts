@@ -1,14 +1,17 @@
 import { keccak256, stringToBytes, zeroAddress } from 'viem';
 import type { Address, Hex } from 'viem';
 import type { PrivateKeyAccount } from 'viem/accounts';
+import { batchItems } from './batch-propose.ts';
+import type { BatchRow } from './batch-propose.ts';
+import type { Batch } from './build.ts';
 import { CHAINS } from './chains.ts';
 import type { Context, Io, Result, Values } from './cli.ts';
 import { CliError, EXIT } from './errors.ts';
 import type { Tx } from './guard.ts';
 import { lookup } from './lookup.ts';
-import type { ChainState } from './lookup.ts';
+import type { ChainState, Rpcs } from './lookup.ts';
 import {
-  checkOwnerPlan, checkQueueBelow, checkSameState, ownerItems, thresholdNote,
+  checkOwnerPlan, checkQueueBelow, checkSameState, ownerItems, rpcsOn, thresholdNote,
 } from './owner-propose.ts';
 import type { OwnerRow } from './owner-propose.ts';
 import type { OwnerChange } from './owner.ts';
@@ -18,10 +21,13 @@ import {
 } from './propose.ts';
 import type { Plan } from './propose.ts';
 import { CONFIG_URL } from './rpc.ts';
+import type { RpcEndpoint } from './rpc.ts';
 import { connect, simulateTx } from './simulate.ts';
 
 const PROPOSE_DEADLINE_MS = 10 * 60_000;
 export const QUEUE_ROWS_MAX = 100;
+// The deadline to read the chain list of the Safe Config Service, for the RPCs of the chains.
+export const CHAIN_LIST_DEADLINE_MS = 20_000;
 const QUESTION = 'Propose on each chain of the plan? [y/N] ';
 const NOTHING = 'Nothing was signed or sent.';
 const SELF_HOSTED = '--chains needs the hosted Safe API: a self-hosted Transaction Service ' +
@@ -34,10 +40,11 @@ const REFUND_FIELDS = ['gasToken', 'refundReceiver'];
 type Simulation = { status: 'success'; estimate: bigint } | { status: 'revert'; revert: string } |
   { status: 'not run'; why: string };
 type Outcome = 'sent' | 'exists' | 'pending' | 'failed' | 'unknown' | 'not sent' | 'unchanged';
-/** nonce and safeTxHash: null when unchanged; owner: the owner change on the chain. */
+/** nonce and safeTxHash: null when unchanged; owner: the owner change on the chain; calls and
+ * multiSend: of the batch file of the chain. */
 type Row = { chain: string; chainId: number; nonce: number | null; safeTxHash: Hex | null;
   simulation: Simulation | null; delegate: string | null; safeChanges: string[]; risks: string[];
-  outcome: Outcome; error?: string; link: string | null; owner?: OwnerRow };
+  outcome: Outcome; error?: string; link: string | null; owner?: OwnerRow } & Partial<BatchRow>;
 /** plan: null when the queue already holds the transaction; failure: why the row is not ok. */
 type Entry = { row: Row; plan: Plan | null; failure: CliError | null };
 type Sendable = Entry & { plan: Plan };
@@ -45,14 +52,17 @@ type Queued = Record<string, unknown>;
 /** The pending proposals from the Safe nonce up; more: the queue holds more than these. */
 export type Queue = { results: Queued[]; more: boolean };
 /** One chain where the Safe is deployed: its transaction, null when the Safe already has the
- * owner change; owner: the owner change on the chain. */
+ * owner change; owner: the owner change on the chain; batch: the batch file of the chain. */
 export type Item = { chain: string; chainId: number; shortName: string | null; tx: Tx | null;
-  owner?: OwnerRow };
+  owner?: OwnerRow; batch?: BatchRow };
 type Proposed = Item & { tx: Tx };
 /** deadlineMs: PROPOSE_DEADLINE_MS, a parameter for tests only. */
 export type Options = { safe: Address; note: string; delegate: PrivateKeyAccount;
   dryRun: boolean; allowSafeChanges: boolean; expectPlan?: string; absent: string[];
   deadlineMs?: number };
+/** The transaction of each chain: from the batch files, else from the owner change, else tx. */
+type Sources = Pick<Options, 'safe' | 'delegate'> & { tx: Tx; change: OwnerChange | null;
+  batches: Batch[] | null };
 
 /** The service gives null for the zero address and for no data. */
 const addressOf = (value: unknown) => String(value ?? zeroAddress).toLowerCase();
@@ -82,26 +92,45 @@ export async function queueOf(io: Io, at: { chain: string; chainId: number },
   return { results: page.results, more: Boolean(page.next) };
 }
 
-/** The chain of a row, and the owner change on it. */
+/** The chain of a row, the owner change on it and its batch file. */
 const rowHead = (item: Item) => ({ chain: item.chain, chainId: item.chainId,
-  ...(item.owner === undefined ? {} : { owner: item.owner }) });
+  ...(item.owner === undefined ? {} : { owner: item.owner }), ...item.batch });
 
-/** The simulation on the public RPC of the chain; one that cannot run never refuses. */
-async function simulation(item: Proposed, safe: Address): Promise<Simulation> {
-  try {
-    const ep = await connect({ chain: item.chain, chainId: item.chainId, ep: null }, CONFIG_URL);
-    const s = await simulateTx(ep, safe, item.tx, item.chain);
-    if (s.revertText === null) return { status: 'success', estimate: s.estimate };
-    return { status: 'revert', revert: s.revertText };
-  } catch (error) {
-    if (!(error instanceof CliError)) throw error;
-    return { status: 'not run', why: linesOf(error).join(' ') };
+/** work on the RPCs of a chain in the order of the owner reads: the public RPC of the Safe Config
+ * Service, then the default RPC of viem. The first result, else the error of each RPC. */
+export async function viaRpcs<T>(rpcs: Rpcs,
+  work: (ep: RpcEndpoint) => Promise<T>): Promise<{ result: T } | { errors: string[] }> {
+  const errors: string[] = [];
+  for (const ep of [rpcs.config, ...(rpcs.viem === null ? [] : [rpcs.viem])]) {
+    if (typeof ep === 'string') {
+      errors.push(`no public RPC: ${ep}`);
+      continue;
+    }
+    try {
+      return { result: await work(ep) };
+    } catch (error) {
+      if (!(error instanceof CliError)) throw error;
+      errors.push(error.lines.join(' '));
+    }
   }
+  return { errors };
+}
+
+/** The simulation on the first RPC of the chain that passes the chain ID check and answers; one
+ * that cannot run never refuses. */
+async function simulation(item: Proposed, safe: Address, rpcs: Rpcs): Promise<Simulation> {
+  const at = { chain: item.chain, chainId: item.chainId };
+  const got = await viaRpcs(rpcs, async (ep) =>
+    simulateTx(await connect({ ...at, ep }, CONFIG_URL), safe, item.tx, item.chain));
+  if ('errors' in got) return { status: 'not run', why: got.errors.join('; ') };
+  const { revertText, estimate } = got.result;
+  return revertText === null ? { status: 'success', estimate } :
+    { status: 'revert', revert: revertText };
 }
 
 /** The pending copy of an earlier run, else the plan. An owner change refuses an RPC state that
  * differs from the service, and a pending change of the Safe below its nonce. */
-async function planItem(io: Io, item: Proposed, o: Options): Promise<Entry> {
+async function planItem(io: Io, item: Proposed, o: Options, rpcs: Rpcs): Promise<Entry> {
   const head = rowHead(item);
   const queue = await queueOf(io, item, o.safe);
   const copy = queue.results.find((q) => sameTx(q, item.tx));
@@ -124,7 +153,7 @@ async function planItem(io: Io, item: Proposed, o: Options): Promise<Entry> {
   }
   if (item.owner !== undefined) checkOwnerPlan(item.chain, item.owner, queue, plan);
   return { plan, failure: null, row: { ...head, nonce: plan.nonce, safeTxHash: plan.hash,
-    simulation: await simulation(item, o.safe), delegate: plan.status.kind,
+    simulation: await simulation(item, o.safe, rpcs), delegate: plan.status.kind,
     safeChanges: plan.changes, risks: plan.risks, outcome: 'not sent',
     link: linkOf(item.shortName, o.safe, plan.hash) } };
 }
@@ -141,11 +170,11 @@ async function unchangedEntry(item: Item, safe: Address): Promise<Entry> {
 }
 
 /** The entry of one chain; a refusal of its plan names the chain. */
-async function planned(io: Io, item: Item, o: Options): Promise<Entry> {
+async function planned(io: Io, item: Item, o: Options, rpcs: Rpcs): Promise<Entry> {
   const { tx } = item;
   try {
     return tx === null ? await unchangedEntry(item, o.safe) :
-      await planItem(io, { ...item, tx }, o);
+      await planItem(io, { ...item, tx }, o, rpcs);
   } catch (error) {
     if (!(error instanceof CliError)) throw error;
     const [first = '', ...rest] = error.lines;
@@ -246,7 +275,8 @@ function dryRun(io: Io, entries: Entry[], o: Options, digest: Hex): Result {
     return { data: resultData('dry-run', entries, o, digest),
       text: [...resultLines(entries, o, digest), 'Nothing to propose.'] };
   }
-  const flag = entries.some(({ row }) => row.safeChanges.length > 0) ? NEEDS_FLAG : '';
+  const changes = entries.some(({ row }) => row.safeChanges.length > 0);
+  const flag = changes && !o.allowSafeChanges ? NEEDS_FLAG : '';
   const next = `run again without --dry-run and with --expect-plan ${digest}${flag}`;
   io.err(`safe: to send, ${next}\n`);
   io.err('safe: dry run only; nothing was signed or sent.\n');
@@ -299,8 +329,9 @@ async function sendAll(io: Io, entries: Sendable[], o: Options): Promise<void> {
 /** Plans each chain, refuses before any signature, then sends chain by chain. Exit 0 when every
  * chain is sent, exists or pending; else the exit code of the first chain that is not. */
 export async function proposeOnChains(items: Item[], o: Options, ctx: Context): Promise<Result> {
+  const rpcsFor = await rpcsOn(CHAIN_LIST_DEADLINE_MS);
   const entries: Entry[] = [];
-  for (const item of items) entries.push(await planned(ctx.io, item, o));
+  for (const item of items) entries.push(await planned(ctx.io, item, o, rpcsFor(item.chainId)));
   writePlan(ctx.io, entries);
   const digest = digestOf(entries);
   checkReverts(entries);
@@ -340,11 +371,22 @@ function deployedOn(states: ChainState[], all: boolean) {
   return { deployed, absent };
 }
 
+/** The transaction of each chain: from its batch file, from the owner change, or tx. */
+async function itemsOf(io: Io, deployed: ChainState[], o: Sources): Promise<Item[]> {
+  if (o.batches !== null) return batchItems(io, deployed, o.safe, o.batches);
+  if (o.change !== null) {
+    return ownerItems(io, deployed, { safe: o.safe, change: o.change,
+      proposer: o.delegate.address });
+  }
+  return deployed.map(({ chain, chainId, shortName }) =>
+    ({ chain, chainId, shortName, tx: o.tx }));
+}
+
 /** tx propose --chains: one transaction on each chain where the Safe is deployed; change: an
- * owner change, built on each chain from its own owners, in place of tx. */
+ * owner change, built on each chain from its own owners, in place of tx; batches: the batch
+ * files, one for each chain, in place of tx. */
 export async function proposeChains(values: Values, ctx: Context,
-  o: Omit<Options, 'expectPlan' | 'absent'> & { tx: Tx; change: OwnerChange | null }):
-  Promise<Result> {
+  o: Omit<Options, 'expectPlan' | 'absent'> & Sources): Promise<Result> {
   if (process.env.SAFE_TX_SERVICE_URL) throw new CliError('usage', SELF_HOSTED);
   const expectPlan = given(values, 'expect-plan');
   if (expectPlan !== undefined && !HASH_RE.test(expectPlan)) {
@@ -354,10 +396,7 @@ export async function proposeChains(values: Values, ctx: Context,
   const all = slugs === 'all';
   const { deployed, absent } = deployedOn(await lookup(o.safe, all ? Object.keys(CHAINS) :
     [...new Set(slugs.split(',').map((slug) => slug.trim()))]), all);
-  const items = o.change === null ? deployed.map(({ chain, chainId, shortName }) =>
-    ({ chain, chainId, shortName, tx: o.tx })) :
-    await ownerItems(ctx.io, deployed, { safe: o.safe, change: o.change,
-      proposer: o.delegate.address });
+  const items = await itemsOf(ctx.io, deployed, o);
   return proposeOnChains(items, { safe: o.safe, note: o.note, delegate: o.delegate,
     dryRun: o.dryRun, allowSafeChanges: o.allowSafeChanges, expectPlan, absent }, ctx);
 }

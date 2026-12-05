@@ -7,6 +7,8 @@ import {
   safeTxHash, serviceLines, summaryLines, wantedNonce,
 } from '../scripts/propose.ts';
 import type { DelegateRow, DelegateStatus, NonceKind, SafeTx } from '../scripts/propose.ts';
+import { batchPlan, readBatches } from './batch-propose.ts';
+import type { Batch } from './build.ts';
 import { proposeChains } from './chains-propose.ts';
 import type { Command, Context, Io, Option, Result, Values } from './cli.ts';
 import { CliError, EXIT } from './errors.ts';
@@ -17,6 +19,7 @@ import { call, failure } from './http.ts';
 import type { Reply } from './http.ts';
 import { APP, identity } from './identity.ts';
 import { ownerOptions, ownerPlan } from './owner-propose.ts';
+import type { OwnerChange } from './owner.ts';
 import { configChains } from './rpc.ts';
 
 export const MULTISIG = '/queue/api/v1/multisig-transactions';
@@ -41,7 +44,8 @@ const OPTIONS = {
   chains: { type: 'string', description: 'The chain slugs separated by commas, or all: ' +
     'propose on each chain where the Safe is deployed, each with its own nonce.' },
   safe: { type: 'string', required: true, description: 'The address of the Safe.' },
-  to: { type: 'string', description: 'The address that the Safe calls. Or give an owner change.' },
+  to: { type: 'string', description: 'The address that the Safe calls. Or give an owner change, ' +
+    'or --from-file.' },
   value: { type: 'string', description: 'The value in whole wei (default 0).' },
   data: { type: 'string', description: 'The calldata, 0x-prefixed hex (default 0x).' },
   'swap-owner': { type: 'string', description: 'In place of --to: replace an owner, ' +
@@ -51,6 +55,9 @@ const OPTIONS = {
   threshold: { type: 'string', description: 'In place of --to: the new threshold, alone or ' +
     'with --add-owner or --remove-owner (default: keep it, lowered to the owner count after a ' +
     'removal).' },
+  'from-file': { type: 'string', multiple: true, description: 'In place of --to: a Transaction ' +
+    'Builder JSON file; - reads stdin. Several calls become a MultiSendCallOnly batch. With ' +
+    '--chains, give one file for each chain: its chainId names the chain.' },
   note: { type: 'string', required: true,
     description: 'The public one-line note: anyone who knows the Safe address can read it.' },
   nonce: { type: 'string', description: 'The nonce; a pending nonce proposes a replacement.' },
@@ -417,18 +424,25 @@ function checkMode(values: Values): void {
     'nonce and safeTxHash' : `--${wrong} needs --chains`);
 }
 
+/** The plan of --chain: of the batch file, of the owner change, or of --to. */
+function onePlan(io: Io, d: Draft, s: { change: OwnerChange | null; batches: Batch[] | null },
+  delegate: { address: Address }): Promise<Plan> {
+  if (s.batches !== null) return batchPlan(io, d, s.batches, delegate);
+  return s.change === null ? planChain(d, delegate) : ownerPlan(io, d, s.change, delegate);
+}
+
 async function propose(values: Values, ctx: Context): Promise<Result> {
   checkMode(values);
-  const change = ownerOptions(values);
+  const batches = await readBatches(values);
+  const change = batches === null ? ownerOptions(values) : null;
   const o = input(values);
   const key = guard('usage', () => loadKey(given(values, 'key-file')));
   const delegate = guard('usage', () => privateKeyToAccount(key), BAD_KEY);
   const tx: Tx = { to: o.to, value: o.value, data: o.data, operation: o.delegatecall ? 1 : 0 };
   if (values.chains !== undefined) {
-    return proposeChains(values, ctx, { ...o, tx, change, delegate });
+    return proposeChains(values, ctx, { ...o, tx, change, batches, delegate });
   }
-  const plan = change === null ? await planChain({ ...o, tx }, delegate)
-    : await ownerPlan(ctx.io, o, change, delegate);
+  const plan = await onePlan(ctx.io, { ...o, tx }, { change, batches }, delegate);
   const { t, hash, body, status } = plan;
   writeSummary(ctx.io, plan.tx, plan);
   checkExpectedHash(o.expectHash, hash, plan.nonce);

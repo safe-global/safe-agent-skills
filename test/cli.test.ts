@@ -436,10 +436,10 @@ test('safe manifest describes the commands, options and codes', async () => {
   const option = (name: string, type: string, required = false, multiple = false) =>
     ({ name, type, required, multiple, description: 'string' });
   const propose = ['chain', 'chains', 'safe', 'to', 'value', 'data', 'swap-owner', 'add-owner',
-    'remove-owner', 'threshold', 'note', 'nonce', 'key-file', 'delegatecall',
+    'remove-owner', 'threshold', 'from-file', 'note', 'nonce', 'key-file', 'delegatecall',
     'allow-safe-changes', 'dry-run', 'expect-hash', 'expect-plan'].map((name) =>
     option(name, ['delegatecall', 'allow-safe-changes', 'dry-run'].includes(name) ? 'boolean'
-      : 'string', ['safe', 'note'].includes(name)));
+      : 'string', ['safe', 'note'].includes(name), name === 'from-file'));
   const proposer = (name: string, writes: boolean, names: string[]) => ({ name: `proposer ${name}`,
     summary: 'string', writes, preview: null, options: names.map((o) => option(o,
       o === 'all-chains' ? 'boolean' : 'string',

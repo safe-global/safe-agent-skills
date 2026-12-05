@@ -320,7 +320,7 @@ export function toSafeTx(calls: Call[], multiSend: Address | null): SafeTx {
   return { to: multiSend, value: 0n, data: multiSendData(calls), operation: 1 };
 }
 
-async function readSource(path: string): Promise<string> {
+export async function readSource(path: string): Promise<string> {
   const source: AsyncIterable<Uint8Array> = path === '-' ? process.stdin : createReadStream(path);
   const chunks: Uint8Array[] = [];
   let bytes = 0;
@@ -345,11 +345,16 @@ function warnSafe(created: unknown, safe: Address, io: Io): void {
     `not --safe ${safe}\n`);
 }
 
-type Msco = { address: Address; version: string; flavour: Flavour };
-type Built = { chain: string; chainId: number; safe: Address; calls: Call[]; msco: Msco | null };
+export type Msco = { address: Address; version: string; flavour: Flavour };
+/** A batch file for one Safe on one chain: its calls, the MultiSendCallOnly of several calls,
+ * and the Safe transaction. */
+export type Built = { chain: string; chainId: number; safe: Address; calls: Call[];
+  msco: Msco | null; safeTx: SafeTx };
+/** find: the MultiSendCallOnly of the Safe on the chain, asked only for several calls. */
+type On = { chain: string; chainId: number; safe: Address; find: () => Promise<Msco> };
 
 /** The MultiSendCallOnly of the Safe's VERSION() and singleton flavour: the first with code. */
-async function findMultiSend(ep: RpcEndpoint, chain: string, chainId: number,
+export async function findMultiSend(ep: RpcEndpoint, chain: string, chainId: number,
   safe: Address): Promise<Msco> {
   const id = BigInt(resultOf(ep, 'eth_chainId', await rpc(ep, 'eth_chainId', []), QUANTITY_RE));
   if (id !== BigInt(chainId)) {
@@ -381,6 +386,25 @@ function callText(call: Call): string {
   return `${call.method}(${args.join(', ')})`;
 }
 
+/**
+ * The calls of a batch file for a Safe on a chain, and its Safe transaction: several calls go
+ * through the MultiSendCallOnly that on.find() gives.
+ *
+ * Throws:
+ *   CliError 'refused' when the file is for another chain; what on.find() throws.
+ */
+export async function buildOn(batch: Batch, on: On, io: Io): Promise<Built> {
+  const { chain, chainId, safe } = on;
+  if (batch.chainId !== String(chainId)) {
+    throw refused(`the file is for chain ${batch.chainId}, not ${chain} (${chainId}). ` +
+      'Nothing was built.');
+  }
+  warnSafe(batch.createdFromSafe, safe, io);
+  const calls = batch.transactions.map(encodeCall);
+  const msco = calls.length === 1 ? null : await on.find();
+  return { chain, chainId, safe, calls, msco, safeTx: toSafeTx(calls, msco?.address ?? null) };
+}
+
 /** Runs the command; configUrl is a parameter for tests only. */
 export async function build(values: Values, io: Io, configUrl = CONFIG_URL): Promise<Result> {
   const chain = option(values, 'chain') ?? '';
@@ -388,19 +412,13 @@ export async function build(values: Values, io: Io, configUrl = CONFIG_URL): Pro
   const safe = address(values, 'safe');
   const ep = rpcOption(values);
   const batch = parseBatch(await readSource(option(values, 'from-file') ?? ''));
-  if (batch.chainId !== String(chainId)) {
-    throw refused(`the file is for chain ${batch.chainId}, not ${chain} (${chainId}). ` +
-      'Nothing was built.');
-  }
-  warnSafe(batch.createdFromSafe, safe, io);
-  const calls = batch.transactions.map(encodeCall);
-  const msco = calls.length === 1 ? null
-    : await findMultiSend(ep ?? await publicRpc(chainId, configUrl), chain, chainId, safe);
-  return summary({ chain, chainId, safe, calls, msco });
+  const find = async () =>
+    findMultiSend(ep ?? await publicRpc(chainId, configUrl), chain, chainId, safe);
+  return summary(await buildOn(batch, { chain, chainId, safe, find }, io));
 }
 
-function summary({ chain, chainId, safe, calls, msco }: Built): Result {
-  const safeTx = toSafeTx(calls, msco?.address ?? null);
+/** The text of tx build: the calls, the MultiSendCallOnly and the Safe transaction. */
+export function summary({ chain, chainId, safe, calls, msco, safeTx }: Built): Result {
   const via = msco === null ? ''
     : ` (MultiSendCallOnly ${msco.version}, ${msco.flavour} flavour)`;
   return {
