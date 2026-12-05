@@ -13,7 +13,7 @@ import type { RpcEndpoint } from './rpc.ts';
 import { QUANTITY_RE, VERSION_RE, isHex, resultOf } from './simulate.ts';
 
 type Where = { chain: string; chainId: number; shortName: string | null };
-type State = { status: 'deployed'; block: bigint | null; version: string; flavour: Flavour;
+export type State = { status: 'deployed'; block: bigint | null; version: string; flavour: Flavour;
   owners: readonly Address[]; threshold: bigint; nonce: bigint; guard: Address | null;
   modules: readonly Address[]; moreModules: boolean } | { status: 'absent' } |
   { status: 'error'; error: string };
@@ -23,15 +23,17 @@ type State = { status: 'deployed'; block: bigint | null; version: string; flavou
  * Service after the RPCs failed (never for absent); rpcHost: the RPC that gave a deployed or
  * absent state, else null; shortName: from the Safe Config Service. */
 export type ChainState = Where & { source: 'rpc' | 'api'; rpcHost: string | null } & State;
-/** Parameters for tests only. */
-type LookupOptions = { chainDeadlineMs?: number; lookupDeadlineMs?: number };
+/** A state and the RPC that gave it, for more reads at its block; null when no RPC gave it. */
+export type ChainRead = { state: ChainState; ep: RpcEndpoint | null };
+/** chainDeadlineMs, lookupDeadlineMs: for tests only. api: false never reads the hosted API. */
+type LookupOptions = { chainDeadlineMs?: number; lookupDeadlineMs?: number; api?: boolean };
 /** sawCode and tag (the block of every read after eth_chainId): set by readChain(). */
-type Reader = { ep: RpcEndpoint; safe: Address; signal: AbortSignal; sawCode: boolean;
+export type Reader = { ep: RpcEndpoint; safe: Address; signal: AbortSignal; sawCode: boolean;
   tag: string };
 /** api: the hosted Transaction Service can replace failed RPCs. */
 type Run = { lookup: AbortSignal; lookupMs: number; chainMs: number; api: boolean };
-/** host: the RPC that gave the state; codeAt: the RPC that saw code at the Safe, then failed. */
-type Tried = { state: State; host: string | null; codeAt: string | null };
+/** ep: the RPC that gave the state; codeAt: the RPC that saw code at the Safe, then failed. */
+type Tried = { state: State; ep: RpcEndpoint | null; codeAt: string | null };
 /** config: the RPC of the Safe Config Service, or why there is none; viem: of viem/chains. */
 export type Rpcs = { config: RpcEndpoint | string; viem: RpcEndpoint | null };
 type Deadline = { signal: AbortSignal; ms: number };
@@ -40,13 +42,14 @@ export const MAX_PARALLEL_CHAINS = 8;
 const CHAIN_DEADLINE_MS = 20_000;
 const LOOKUP_DEADLINE_MS = 90_000;
 const MODULE_PAGE_SIZE = 10n;
-const SENTINEL: Address = '0x0000000000000000000000000000000000000001';
+export const SENTINEL: Address = '0x0000000000000000000000000000000000000001';
 // GUARD_STORAGE_SLOT of safe-smart-account: keccak256("guard_manager.guard.address").
-const GUARD_SLOT = '0x4a204f620c8c5ccdca3fd54d003badd85ba500436a431f0cbda4f558c93c34c8';
+export const GUARD_SLOT = '0x4a204f620c8c5ccdca3fd54d003badd85ba500436a431f0cbda4f558c93c34c8';
 export const NOT_LISTED = 'the chain is not in the chain list of the Safe Config Service';
 const WHOLE_RE = /^[0-9]{1,78}$/;
 const BUILD_RE = /\+.*$/s;
-const ABI = parseAbi(['function VERSION() view returns (string)',
+const REVERTED_RE = /execution reverted/i;
+export const ABI = parseAbi(['function VERSION() view returns (string)',
   'function getOwners() view returns (address[])',
   'function getThreshold() view returns (uint256)', 'function nonce() view returns (uint256)',
   'function getModulesPaginated(address, uint256) view returns (address[], address)',
@@ -62,11 +65,15 @@ const CALLS = {
 };
 type Name = keyof typeof CALLS;
 
-/** The decoded answer of a view function of the Safe; null when it reverts or is no ABI
- * answer. */
-async function view<T>(r: Reader, name: Name, decode: (data: Hex) => T): Promise<T | null> {
-  const answer = await rpc(r.ep, 'eth_call', [{ to: r.safe, data: CALLS[name] }, r.tag],
-    r.signal);
+/** The decoded answer of a view function of the Safe; null when the call reverts (code 3 or
+ * "execution reverted") or is no ABI answer, else an error answer throws. call: the calldata. */
+export async function view<T>(r: Reader, name: Name, decode: (data: Hex) => T,
+  call: Hex = CALLS[name]): Promise<T | null> {
+  const answer = await rpc(r.ep, 'eth_call', [{ to: r.safe, data: call }, r.tag], r.signal);
+  if ('error' in answer && answer.error.code !== 3 && !REVERTED_RE.test(answer.error.message)) {
+    throw new CliError('server_error', `${r.ep.host} ${name}(): JSON-RPC error ${
+      answer.error.code}: ${quote(answer.error.message)}`);
+  }
   const data = 'result' in answer ? answer.result : undefined;
   if (!isHex(data) || data === '0x') return null;
   try {
@@ -76,19 +83,22 @@ async function view<T>(r: Reader, name: Name, decode: (data: Hex) => T): Promise
   }
 }
 
-async function must<T>(r: Reader, name: Name, decode: (data: Hex) => T): Promise<T> {
-  const value = await view(r, name, decode);
+async function must<T>(r: Reader, name: Name, decode: (data: Hex) => T, call?: Hex): Promise<T> {
+  const value = await view(r, name, decode, call);
   if (value !== null) return value;
   throw new CliError('server_error', `${r.ep.host} ${name}(): no readable answer`);
 }
 
-/** Safe 1.1.0 added getModulesPaginated(); before it, getModules() gives every module. */
-function readModules(r: Reader, version: string) {
+/** Safe 1.1.0 added getModulesPaginated(); before it, getModules() gives every module. start:
+ * the module before the page; the sentinel for the first page. */
+export function readModules(r: Reader, version: string, start: Address = SENTINEL) {
   const match = VERSION_RE.exec(version);
   const [major, minor] = [Number(match?.[1] ?? 1), Number(match?.[2] ?? 1)];
   if (major > 1 || (major === 1 && minor >= 1)) {
+    const call = start === SENTINEL ? undefined : encodeFunctionData({ abi: ABI,
+      functionName: 'getModulesPaginated', args: [start, MODULE_PAGE_SIZE] });
     return must(r, 'getModulesPaginated', (data) =>
-      decodeFunctionResult({ abi: ABI, functionName: 'getModulesPaginated', data }));
+      decodeFunctionResult({ abi: ABI, functionName: 'getModulesPaginated', data }), call);
   }
   return must(r, 'getModules', (data) =>
     [decodeFunctionResult({ abi: ABI, functionName: 'getModules', data }), SENTINEL] as const);
@@ -146,7 +156,7 @@ function late(run: Run, deadline: Deadline): string | null {
 }
 
 const failed = (error: string, codeAt: string | null = null): Tried =>
-  ({ state: { status: 'error', error }, host: null, codeAt });
+  ({ state: { status: 'error', error }, ep: null, codeAt });
 
 /** The state from one RPC. A wrong chain ID is a failure of the RPC like any other. */
 async function viaRpc(safe: Address, where: Where, ep: RpcEndpoint | string, run: Run,
@@ -154,7 +164,7 @@ async function viaRpc(safe: Address, where: Where, ep: RpcEndpoint | string, run
   if (typeof ep === 'string') return failed(`no public RPC: ${ep}`);
   const r = { ep, safe, signal: deadline.signal, sawCode: false, tag: 'latest' };
   try {
-    return { state: await readChain(r, where), host: ep.host, codeAt: null };
+    return { state: await readChain(r, where), ep, codeAt: null };
   } catch (error) {
     const codeAt = r.sawCode ? ep.host : null;
     const timeout = late(run, deadline);
@@ -174,7 +184,7 @@ async function viaRpcs(safe: Address, where: Where, rpcs: Rpcs, run: Run): Promi
   if (first.state.status !== 'error' || rpcs.viem === null || run.lookup.aborted) return first;
   let second = await viaRpc(safe, where, rpcs.viem, run, chain);
   if (first.codeAt !== null && second.state.status === 'absent') {
-    second = failed(`the RPCs disagree: ${first.codeAt} saw code, ${second.host} saw none`);
+    second = failed(`the RPCs disagree: ${first.codeAt} saw code, ${second.ep?.host} saw none`);
   }
   if (second.state.status === 'error') {
     second.state.error = `${first.state.error}; ${second.state.error}`;
@@ -225,7 +235,8 @@ async function unindexed(chain: string, deadline: AbortSignal): Promise<string> 
 }
 
 /** The state of the Safe from the hosted Transaction Service; never absent. */
-async function viaApi(safe: Address, chain: string, deadline: AbortSignal): Promise<State> {
+export async function viaApi(safe: Address, chain: string,
+  deadline: AbortSignal): Promise<State> {
   try {
     const reply = await call(chain, 'GET', `/api/v1/safes/${safe}/`, undefined, deadline);
     if (reply.status === 404) return { status: 'error', error: await unindexed(chain, deadline) };
@@ -241,16 +252,18 @@ async function viaApi(safe: Address, chain: string, deadline: AbortSignal): Prom
 /** The state from the RPCs, else from the API. The API gets a deadline of its own: the
  * second RPC can use the whole deadline of the chain. */
 async function inspectChain(safe: Address, where: Where, rpcs: Rpcs,
-  run: Run): Promise<ChainState> {
-  const { state, host } = await viaRpcs(safe, where, rpcs, run);
+  run: Run): Promise<ChainRead> {
+  const { state, ep } = await viaRpcs(safe, where, rpcs, run);
   if (state.status !== 'error' || run.lookup.aborted || !run.api) {
-    return { ...where, source: 'rpc', rpcHost: host, ...state };
+    return { state: { ...where, source: 'rpc', rpcHost: ep?.host ?? null, ...state }, ep };
   }
   const deadline = deadlineOf(run, run.chainMs);
   const api = await viaApi(safe, where.chain, deadline.signal);
-  if (api.status !== 'error') return { ...where, source: 'api', rpcHost: null, ...api };
+  if (api.status !== 'error') {
+    return { state: { ...where, source: 'api', rpcHost: null, ...api }, ep: null };
+  }
   const error = `${state.error}; API: ${late(run, deadline) ?? api.error}`;
-  return { ...where, source: 'api', rpcHost: null, status: 'error', error };
+  return { state: { ...where, source: 'api', rpcHost: null, status: 'error', error }, ep: null };
 }
 
 /** The RPCs of a chain; no second RPC when viem gives the URL of the chain list. */
@@ -259,7 +272,8 @@ export function rpcsOf(config: RpcEndpoint | string, viem: RpcEndpoint | null): 
 }
 
 /** work on each item, MAX_PARALLEL_CHAINS items at a time; the results keep the item order. */
-async function pool<T, R>(items: readonly T[], work: (item: T) => Promise<R>): Promise<R[]> {
+export async function pool<T, R>(items: readonly T[],
+  work: (item: T) => Promise<R>): Promise<R[]> {
   const results: R[] = [];
   const queue = items.entries();
   const worker = async () => {
@@ -291,6 +305,12 @@ export function viemRpcs(): Map<number, RpcEndpoint | null> {
  */
 export async function lookup(address: Address, chains: readonly string[] = Object.keys(CHAINS),
   opts: LookupOptions = {}): Promise<ChainState[]> {
+  return (await lookupAt(address, chains, opts)).map((read) => read.state);
+}
+
+/** As lookup(), with the RPC that gave each state. */
+export async function lookupAt(address: Address, chains: readonly string[] = Object.keys(CHAINS),
+  opts: LookupOptions = {}): Promise<ChainRead[]> {
   if (!isAddress(address)) {
     throw new CliError('usage', `not an address with a valid checksum: ${quote(address)}`);
   }
@@ -299,7 +319,7 @@ export async function lookup(address: Address, chains: readonly string[] = Objec
   const lookupMs = opts.lookupDeadlineMs ?? LOOKUP_DEADLINE_MS;
   const run = { lookup: AbortSignal.timeout(lookupMs), lookupMs,
     chainMs: opts.chainDeadlineMs ?? CHAIN_DEADLINE_MS,
-    api: !process.env.SAFE_TX_SERVICE_URL && Boolean(process.env.SAFE_API_KEY) };
+    api: opts.api !== false && !process.env.SAFE_TX_SERVICE_URL && !!process.env.SAFE_API_KEY };
   const config = await configChains(run.lookup);
   const viem = viemRpcs();
   return pool(slugs, ({ chain, chainId }) => {
