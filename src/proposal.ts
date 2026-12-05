@@ -11,6 +11,9 @@ const INVISIBLE_RE = new RegExp(`${CONTROL_RE.source}|${BLANK_RE.source}`, 'u');
 const SERVICE_UNREADABLE = '(not shown: not an http(s) URL)';
 
 export type SafeTx = { to: Address; value: bigint; data: Hex; operation: 0 | 1; nonce: bigint };
+/** The gas refund fields of a SafeTx; a proposal of this CLI has them all 0. */
+export type Refund = { safeTxGas: bigint; baseGas: bigint; gasPrice: bigint; gasToken: Address;
+  refundReceiver: Address };
 export type DelegateRow = { safe: string | null; delegator: string; chainId: string | null };
 export type Refusal = { kind: 'rejected' | 'not-registered'; message: string };
 export type DelegateStatus = { kind: 'registered' | 'not-registered'; message: string };
@@ -19,10 +22,12 @@ export type Summary = { chain: string; chainId: number; safe: Address; tx: SafeT
   nonceKind: NonceKind; note: string; hash: Hex; services?: string[]; delegate: string };
 
 const VERSION_RE = /^(\d+)\.(\d+)\.\d+(\+[0-9A-Za-z.]+)?$/;
+export const NO_REFUND: Refund = { safeTxGas: 0n, baseGas: 0n, gasPrice: 0n, gasToken: zeroAddress,
+  refundReceiver: zeroAddress };
 
 /** EIP-712 SafeTx; the domain has chainId from Safe 1.3.0, and baseGas was dataGas before 1.0.0. */
 export function safeTxHash(
-  tx: SafeTx, safe: Address, chainId: number, version: string | null,
+  tx: SafeTx, safe: Address, chainId: number, version: string | null, refund = NO_REFUND,
 ): Hex {
   const parts = VERSION_RE.exec(version ?? '');
   if (!parts) throw new Error(`unknown Safe version ${JSON.stringify(version)}: no hash computed`);
@@ -38,8 +43,8 @@ export function safeTxHash(
       { name: 'refundReceiver', type: 'address' }, { name: 'nonce', type: 'uint256' },
     ],
   };
-  const message = { ...tx, safeTxGas: 0n, [gasField]: 0n, gasPrice: 0n,
-    gasToken: zeroAddress, refundReceiver: zeroAddress };
+  const message = { ...tx, safeTxGas: refund.safeTxGas, [gasField]: refund.baseGas,
+    gasPrice: refund.gasPrice, gasToken: refund.gasToken, refundReceiver: refund.refundReceiver };
   const domain = withChainId ? { chainId, verifyingContract: safe } : { verifyingContract: safe };
   return hashTypedData({ domain, types, primaryType: 'SafeTx', message });
 }

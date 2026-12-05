@@ -468,6 +468,9 @@ test('safe manifest describes the commands, options and codes', async () => {
       option('delegatecall', 'boolean'), option('rpc-url', 'string')] },
     { name: 'status', summary: 'string', writes: false, preview: null, options: [
       option('safe', 'string', true), option('chains', 'string')] },
+    { name: 'queue', summary: 'string', writes: false, preview: null, options: [
+      option('safe', 'string', true), option('chain', 'string'), option('chains', 'string'),
+      option('hash', 'string')] },
   ] });
   const j = await call(['manifest', '--json'], false, COMMANDS);
   assert.deepEqual(JSON.parse(j.stdout), { ok: true, data: manifest(COMMANDS) });
@@ -506,7 +509,7 @@ test('node src/cli.ts sets the exit code and prints one JSON line', () => {
   assert.equal(bad.stdout, '{"ok":false,"error":{"code":"usage",' +
     '"message":"unknown command: \\"nope\\". Known commands: manifest, tx propose, proposer ' +
     'new-key, proposer typed-data, proposer add, proposer list, proposer remove, tx build, ' +
-    'tx owner, tx simulate, status."}}\n');
+    'tx owner, tx simulate, status, queue."}}\n');
   assert.equal(bad.status, 2);
 });
 
