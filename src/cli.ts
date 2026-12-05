@@ -12,6 +12,7 @@ import { INIT } from './init.ts';
 import { OWNER } from './owner.ts';
 import { TX_PROPOSE } from './propose.ts';
 import { PROPOSER_COMMANDS } from './proposer.ts';
+import { QUEUE } from './queue.ts';
 import { SIMULATE } from './simulate.ts';
 import { STATUS } from './status.ts';
 import { VERSION } from './version.ts';
@@ -302,7 +303,7 @@ export const COMMANDS: Command[] = [{
     const data = manifest(COMMANDS);
     return { data, text: JSON.stringify(data, null, 2).split('\n') };
   },
-}, INIT, TX_PROPOSE, ...PROPOSER_COMMANDS, BUILD, OWNER, SIMULATE, STATUS, EXPORT_SETUP];
+}, INIT, TX_PROPOSE, ...PROPOSER_COMMANDS, BUILD, OWNER, SIMULATE, STATUS, QUEUE, EXPORT_SETUP];
 
 /** Asks on output and reads one line; hidden: the typed text is not echoed. The end of the
  * input and Ctrl-C give null. */

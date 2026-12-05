@@ -82,8 +82,9 @@ const OPTIONS = {
 type Input = { chain: string; safe: Address; to: Address; value: bigint; data: Hex; note: string;
   nonce?: string; delegatecall: boolean; allowSafeChanges: boolean; dryRun: boolean;
   expectHash?: string };
-type SafeInfo = { nonce: string; threshold: number; owners: string[]; version: string | null;
-  modules?: unknown; guard?: unknown; fallbackHandler?: unknown; moduleGuard?: unknown };
+export type SafeInfo = { nonce: string; threshold: number; owners: string[];
+  version: string | null; modules?: unknown; guard?: unknown; fallbackHandler?: unknown;
+  moduleGuard?: unknown };
 type Target = { chain: string; chainId: number; safe: Address };
 type Shown = { summary: string[]; changes: string[]; risks: string[] };
 type Report = Shown & { rows: DelegateRow[]; nonce: number; threshold: number };
@@ -384,7 +385,7 @@ export const linkOf = (shortName: string | null, safe: Address, hash: Hex) =>
     `${shortName}:${safe}&id=multisig_${safe}_${hash}`);
 
 /** The shortName of the chain in the chain list of the Safe Config Service, else null. */
-async function shortNameOf(io: Io, chainId: number): Promise<string | null> {
+export async function shortNameOf(io: Io, chainId: number): Promise<string | null> {
   try {
     const entry = (await configChains(AbortSignal.timeout(CONFIG_DEADLINE_MS))).get(chainId);
     if (entry?.shortName) return entry.shortName;
