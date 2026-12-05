@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import pkg from '../package.json' with { type: 'json' };
-import { APP, identity } from '../src/identity.ts';
+import { APP, identity, setRunComment } from '../src/identity.ts';
 
 const REPO = 'https://github.com/safe-global/safe-agent-skills';
 const SCRIPT = readFileSync(new URL('../scripts/safe-api.sh', import.meta.url), 'utf8');
@@ -37,4 +37,19 @@ test('the skill identity is the one of safe-api.sh; a test run adds -test to bot
       declared: { channel: 'CLI', appName: name, appUrl: REPO } });
     assert.equal(userAgent, scriptUserAgent(test));
   }
+});
+
+test('an export run adds an export comment to the User-Agent only; the names stay', () => {
+  setRunComment('export');
+  try {
+    for (const [app, name] of [['cli', `safe-cli/${pkg.version}`],
+      ['skill', 'safe-agent-skill/1.0']] as const) {
+      assert.equal(identity(app, false).userAgent, `${name} (+${REPO}; export)`);
+      assert.equal(identity(app, true).userAgent, `${name} (+${REPO}; export; test)`);
+      assert.equal(identity(app, true).originName, `${name}-test`);
+    }
+  } finally {
+    setRunComment(null);
+  }
+  assert.equal(identity('cli', false).userAgent, `safe-cli/${pkg.version} (+${REPO})`);
 });
