@@ -14,7 +14,7 @@ import type { Built, OwnerChange, OwnerState } from './owner.ts';
 import { linesOf, planChain } from './propose.ts';
 import type { Draft, Plan } from './propose.ts';
 import { configChains, rpc } from './rpc.ts';
-import type { RpcEndpoint } from './rpc.ts';
+import type { ConfigChain, RpcEndpoint } from './rpc.ts';
 import { QUANTITY_RE, resultOf } from './simulate.ts';
 
 /** The owners, the threshold and the nonce of the Safe on one chain at one block, before and
@@ -97,16 +97,35 @@ function isDone(state: OwnerState, change: OwnerChange): boolean {
   return kept && !('remove' in change && has(change.remove));
 }
 
-/** The RPCs of each chain in the order of lookup(): the public RPC of the Safe Config Service,
- * then the default RPC of viem. When the chain list cannot be read, only the second is left. */
-export async function rpcsOn(deadlineMs: number): Promise<(chainId: number) => Rpcs> {
-  const config = await configChains(AbortSignal.timeout(deadlineMs)).catch((error: unknown) => {
+/** The chain list of the Safe Config Service by chain ID, or why it could not be read. */
+export type ChainList = Map<number, ConfigChain> | string;
+/** The chain list of a run, read on the first call only. */
+export type ChainListRead = () => Promise<ChainList>;
+
+const chainListOn = (deadlineMs: number): Promise<ChainList> =>
+  configChains(AbortSignal.timeout(deadlineMs)).catch((error: unknown) => {
     if (!(error instanceof CliError)) throw error;
     return error.message;
   });
+
+/** --chain: one read of the chain list for the whole run, within deadlineMs, made on the first
+ * call. A read that fails or passes its deadline gives why, never an error. */
+export function chainListOnce(deadlineMs: number): ChainListRead {
+  let read: Promise<ChainList> | undefined;
+  return () => (read ??= chainListOn(deadlineMs));
+}
+
+/** The RPCs of each chain in the order of lookup(): the public RPC of the chain list, then the
+ * default RPC of viem. When the chain list could not be read, only the second is left. */
+export function rpcsFrom(list: ChainList): (chainId: number) => Rpcs {
   const viem = viemRpcs();
-  return (chainId) => rpcsOf(typeof config === 'string' ? config :
-    config.get(chainId)?.rpc ?? NOT_LISTED, viem.get(chainId) ?? null);
+  return (chainId) => rpcsOf(typeof list === 'string' ? list :
+    list.get(chainId)?.rpc ?? NOT_LISTED, viem.get(chainId) ?? null);
+}
+
+/** rpcsFrom() of a chain list read within deadlineMs. */
+export async function rpcsOn(deadlineMs: number): Promise<(chainId: number) => Rpcs> {
+  return rpcsFrom(await chainListOn(deadlineMs));
 }
 
 /** The owners, the threshold and the nonce at one block of one RPC, after the chain-ID check of
@@ -134,7 +153,7 @@ async function readState(chain: string, safe: Address, rpcs: Rpcs,
   const all = { signal: AbortSignal.timeout(deadlineMs),
     limit: `OWNER_READ_DEADLINE_MS = ${deadlineMs} ms` };
   const first = await readVia(rpcs.config, chain, safe, rpcs.viem === null ? all :
-    { signal: AbortSignal.timeout(deadlineMs / 2), limit: `half of ${all.limit}` });
+    { signal: AbortSignal.timeout(Math.floor(deadlineMs / 2)), limit: `half of ${all.limit}` });
   if (!(first instanceof CliError)) return first;
   const second = rpcs.viem === null ? first : await readVia(rpcs.viem, chain, safe, all);
   if (!(second instanceof CliError)) return second;
@@ -264,11 +283,11 @@ export function checkOwnerPlan(chain: string, owner: OwnerRow, queue: Queue, pla
 }
 
 /** --chain: the plan of the owner change, built from the owners at one block, read as
- * readState() reads them. Refuses what tx owner refuses, a change that makes the proposer key
- * an owner, and what checkOwnerPlan() refuses. */
+ * readState() reads them, on the RPCs of the chain list of the run. Refuses what tx owner
+ * refuses, a change that makes the proposer key an owner, and what checkOwnerPlan() refuses. */
 export async function ownerPlan(io: Io, d: Omit<Draft, 'tx'>, change: OwnerChange,
-  delegate: { address: Address }): Promise<Plan> {
-  const rpcs = (await rpcsOn(OWNER_READ_DEADLINE_MS))(chainIdOf(d.chain));
+  delegate: { address: Address }, list: ChainListRead): Promise<Plan> {
+  const rpcs = rpcsFrom(await list())(chainIdOf(d.chain));
   const state = await readState(d.chain, d.safe, rpcs, OWNER_READ_DEADLINE_MS);
   const built = ownerChange(state, change);
   checkProposer(d.chain, built.change.ownersAfter, delegate.address);

@@ -1,17 +1,19 @@
 import { beforeEach, test } from 'node:test';
 import type { TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { secp256k1 } from '@noble/curves/secp256k1';
-import { concat, encodeAbiParameters, encodeFunctionData, encodePacked, getAddress, keccak256,
-  parseAbi, parseAbiParameters, recoverAddress, size, stringToBytes, toHex, zeroAddress }
+import { concat, encodeFunctionData, encodePacked, getAddress, keccak256, parseAbi,
+  recoverAddress, size, stringToBytes, zeroAddress }
   from 'viem';
 import type { Address, Hex } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
-import { MULTISEND_ABI } from '../src/build.ts';
+import { batchItems } from '../src/batch-propose.ts';
+import { MULTISEND_ABI, parseBatch } from '../src/build.ts';
 import { CHAINS } from '../src/chains.ts';
 import { proposeOnChains } from '../src/chains-propose.ts';
+import type { Item } from '../src/chains-propose.ts';
 import { COMMANDS, main } from '../src/cli.ts';
 import type { Io } from '../src/cli.ts';
 import { BATCH_CONTRACTS } from '../src/deployments.ts';
@@ -22,17 +24,9 @@ import { ownerItems } from '../src/owner-propose.ts';
 import { safeTxHash } from '../src/proposal.ts';
 import {
   AS_DELEGATE, DELEGATE, DELEGATE_KEY, DELEGATES, DIR, MULTISIG, OWNER, SAFE, TO, clearSeen,
-  routes, runCli, seen, serviceEnv, stored, stubFetch,
+  routes, rpcRoute, runCli, seen, serviceEnv, stored, stubFetch,
 } from './stub.ts';
-import type { Reply, Route, Seen } from './stub.ts';
-
-/** A chain where the Safe is deployed; down: its public RPC fails; hang: its public RPC never
- * answers; revert: the simulation reverts; owners and threshold: of the Safe, by default the
- * owner and 1; version: of the Safe, by default 1.4.1; api: what the Transaction Service says in
- * place of the chain state. */
-type Chain = { nonce: number; revert?: boolean; down?: boolean; hang?: boolean;
-  owners?: Address[]; threshold?: number; version?: string;
-  api?: { nonce?: number; threshold?: number; owners?: Address[]; modules?: Address[] } };
+import type { Chain, Reply, Route, Seen } from './stub.ts';
 
 const [SEP, GNO, BASESEP] = [11155111, 100, 84532];
 const HOSTED = { ...AS_DELEGATE, SAFE_TX_SERVICE_URL: '', SAFE_QUEUE_SERVICE_URL: '',
@@ -40,28 +34,13 @@ const HOSTED = { ...AS_DELEGATE, SAFE_TX_SERVICE_URL: '', SAFE_QUEUE_SERVICE_URL
 const ARGS = ['tx', 'propose', '--safe', SAFE, '--to', TO, '--note', 'rent'];
 const BOTH = [...ARGS, '--chains', 'sep,gno'];
 const SEND = ['--yes', '--json'];
-const SINGLETON = '0x29fcB43b46531BcA003ddC8FCB67FFE91900C762';
-const ACCESSOR = '0x3d4BA2E0884aa488718476ca2FB8Efc291A46199';
 const NOTHING = 'Nothing was signed or sent.';
-const VIEWS: Record<string, (c: Chain) => Hex> = {
-  '0xffa1ad74': (c) => encodeAbiParameters(parseAbiParameters('string'), [c.version ?? '1.4.1']),
-  '0xa0e67e2b': (c) => encodeAbiParameters(parseAbiParameters('address[]'),
-    [c.owners ?? [OWNER.address]]),
-  '0xe75235b8': (c) => encodeAbiParameters(parseAbiParameters('uint256'),
-    [BigInt(c.threshold ?? 1)]),
-  '0xaffed0e0': (c) => encodeAbiParameters(parseAbiParameters('uint256'), [BigInt(c.nonce)]),
-  '0xcc2f8452': () => encodeAbiParameters(parseAbiParameters('address[], address'),
-    [[], '0x0000000000000000000000000000000000000001']),
-};
 
 let chains: Record<number, Chain> = {};
 let queues: Record<number, object[]> = {};
+/** The executed transactions of the Safe on each chain, newest first. */
+let executed: Record<number, object[]> = {};
 
-const word = (n: bigint) => n.toString(16).padStart(64, '0');
-const ok = (result: unknown): Reply => ({ status: 200, body: { jsonrpc: '2.0', id: 1, result } });
-/** The revert data of simulateAndRevert: 3365 gas, and success or a revert without data. */
-const simulated = (success: boolean) =>
-  `0x${[1n, 0x80n, 0xd25n, success ? 1n : 0n, 0x60n, 0n].map(word).join('')}`;
 const hashOf = (chainId: number, nonce: number) => safeTxHash({ to: getAddress(TO), value: 0n,
   data: '0x', operation: 0, nonce: BigInt(nonce) }, SAFE, chainId, '1.4.1');
 const link = (shortName: string, hash: string) => 'https://app.safe.global/transactions/tx?' +
@@ -75,37 +54,6 @@ const proposals = () => seen.filter((s) => s.method === 'POST' && s.url === MULT
 const proposed = () => proposals().map((s) => JSON.parse(s.body) as
   { chainId: number; nonce: number; signatures: Hex[]; to: Address; data: Hex | null });
 const sentTo = () => proposed().map((b) => [b.chainId, b.nonce]);
-
-function ethCall(c: Chain | undefined, call: unknown): Reply {
-  const data = typeof call === 'object' && call !== null && 'data' in call ? String(call.data) : '';
-  if (!data.startsWith('0xb4faba09')) return ok(VIEWS[data.slice(0, 10)]?.(c ?? { nonce: 0 }));
-  return { status: 200, body: { jsonrpc: '2.0', id: 1,
-    error: { code: 3, message: 'execution reverted', data: simulated(!c?.revert) } } };
-}
-
-const METHODS: Record<string, (c: Chain | undefined, id: number, params: unknown[]) => Reply> = {
-  eth_chainId: (_c, id) => ok(toHex(id)),
-  eth_blockNumber: (_c, id) => ok(toHex(id)),
-  eth_getCode: (c, _id, [address]) => ok(c !== undefined && [SAFE, ACCESSOR,
-    ...BATCH_CONTRACTS.keys()].some((a) => a.toLowerCase() === String(address).toLowerCase())
-    ? '0x60' : '0x'),
-  eth_getStorageAt: (_c, _id, [, slot]) =>
-    ok(`0x${'0'.repeat(24)}${(slot === '0x0' ? SINGLETON : zeroAddress).slice(2)}`),
-  eth_call: (c, _id, [call]) => ethCall(c, call),
-};
-
-/** The JSON-RPC of /rpc/<chainId> (the public RPC) and /viem/<chainId> (the default RPC of viem,
- * which only a test sends here): the Safe exists on the chains of `chains` only. */
-function rpcRoute(request: Seen): Reply {
-  const [, kind, digits] = /^\/(rpc|viem)\/(\d+)$/.exec(request.url) ?? [];
-  const id = Number(digits);
-  const c = chains[id];
-  if (kind === 'rpc' && c?.down) return { status: 500, body: {} };
-  if (kind === 'rpc' && c?.hang) return { status: 200, hang: true };
-  const { method, params = [] } = JSON.parse(request.body) as
-    { method: string; params?: unknown[] };
-  return METHODS[method]?.(c, id, params) ?? { status: 404, body: {} };
-}
 
 function queueRoute(request: Seen): Reply {
   const query = new URLSearchParams(request.url.split('?')[1]);
@@ -127,14 +75,17 @@ const safeInfo = (id: number): Route => () => {
 function reset(): void {
   chains = { [SEP]: { nonce: 5 }, [GNO]: { nonce: 9 } };
   queues = {};
+  executed = {};
   routes.set(`GET ${DELEGATES}`, { status: 200, body: { results: [{ safe: SAFE,
     delegate: DELEGATE, delegator: OWNER.address, chainId: null, label: 'test' }] } });
   routes.set(`GET ${MULTISIG}/queue`, queueRoute);
-  routes.set('POST *', rpcRoute);
+  routes.set('POST *', rpcRoute(() => chains));
   for (const [slug, id] of Object.entries(CHAINS)) {
     routes.set(`GET /tx-service/${slug}/api/v1/about/ethereum-rpc/`,
       { status: 200, body: { chain_id: id } });
     routes.set(`GET /tx-service/${slug}/api/v1/safes/${SAFE}/`, safeInfo(id));
+    routes.set(`GET /tx-service/${slug}/api/v1/safes/${SAFE}/multisig-transactions/`,
+      () => ({ status: 200, body: { next: null, results: executed[id] ?? [] } }));
   }
 }
 beforeEach(reset);
@@ -642,11 +593,11 @@ test('owner reads past their deadline refuse the run and name the chain', { time
       { chain: 'gno', chainId: GNO, shortName: 'gno' }];
     const viem = viemRpcs().get(GNO);
     const failure = await inProcess(t, () => ownerItems(QUIET, where, { safe: SAFE,
-      change: { threshold: 1 }, proposer: DELEGATE }, 500).catch((error: unknown) => error));
+      change: { threshold: 1 }, proposer: DELEGATE }, 501).catch((error: unknown) => error));
     assert.ok(failure instanceof CliError, String(failure));
     assert.equal(failure.message, 'the owner change cannot be proposed on each chain: gno: the ' +
       `owners could not be read: ${new URL(serviceEnv().SAFE_TX_SERVICE_URL).host}: half of ` +
-      `OWNER_READ_DEADLINE_MS = 500 ms passed; ${viem?.host} eth_chainId -> network error: a ` +
+      `OWNER_READ_DEADLINE_MS = 501 ms passed; ${viem?.host} eth_chainId -> network error: a ` +
       `real request: ${viem?.url}. Nothing was signed or sent. To leave a chain out, name the ` +
       'other chains with --chains.');
   });
@@ -900,4 +851,258 @@ test('--from-file: a rerun finds the pending copy of the batch on one chain and 
     ['pending', 5, hash, link('sep', hash), M141]);
   assert.deepEqual([gno.outcome, gno.nonce, gno.multiSend], ['sent', 9, M141]);
   assert.deepEqual(sentTxs(), [[GNO, 9, M141, '0', data, 1]]);
+});
+
+test('--from-file: a public RPC that hangs in the MultiSendCallOnly search gives way to the ' +
+  'default RPC of viem within the deadline; with both hung the run refuses and names the chain',
+{ timeout: 15_000 }, async (t) => {
+  const where = [{ chain: 'gno', chainId: GNO, shortName: 'gno' }];
+  const batches = [parseBatch(readFileSync(batchFile(GNO, CALLS), 'utf8'))];
+  const search = () => inProcess(t, () => viaViem(GNO, () =>
+    batchItems(QUIET, where, SAFE, batches, 501).catch((error: unknown) => error)));
+  chains[GNO] = { nonce: 9, hang: true };
+  let start = performance.now();
+  const items = await search();
+  assert.ok(performance.now() - start < 2000, 'the search waited past its deadline');
+  assert.ok(Array.isArray(items), String(items));
+  assert.deepEqual(items.map((i: Item) => [i.chain, i.batch?.multiSend]), [['gno', M141]]);
+  assert.ok(seen.some((s) => s.url === `/viem/${GNO}` && s.body.includes('"eth_getCode"')));
+  chains[GNO] = { nonce: 9, hang: true, hangViem: true };
+  start = performance.now();
+  const failure = await search();
+  assert.ok(performance.now() - start < 2000, 'the search waited past its deadline');
+  assert.ok(failure instanceof CliError, String(failure));
+  const limit = 'MULTISEND_DEADLINE_MS = 501 ms passed';
+  assert.deepEqual(failure.lines, ['gno: the MultiSendCallOnly of the Safe could not be found on ' +
+    `gno: ${new URL(serviceEnv().SAFE_TX_SERVICE_URL).host}: half of ${limit}; ` +
+    `${viemRpcs().get(GNO)?.host}: ${limit}`, NOTHING]);
+});
+
+const EXECUTED = { to: getAddress(TO), value: '0', data: null, operation: 0, nonce: '7',
+  executionDate: '2026-12-01T10:00:00Z', transactionHash: `0x${'e7'.repeat(32)}`,
+  isExecuted: true };
+const COPY = { nonce: 7, executionDate: EXECUTED.executionDate,
+  transactionHash: EXECUTED.transactionHash };
+const copyWarning = (chain: string) => `safe: WARNING ${chain}: an identical transaction was ` +
+  `executed at nonce 7 (${COPY.executionDate}, ${COPY.transactionHash}); check that it must run ` +
+  'again\n';
+
+test('an executed copy on one of two chains: a WARNING first, executedBefore in its row, and ' +
+  'both chains proposed after the confirmation', async (t) => {
+  // Each one differs from the transaction in one field: none is a copy.
+  const others = [{ value: '1' }, { operation: 1 }, { to: OWNER.address },
+    { data: '0x12345678' }].map((variant) => ({ ...EXECUTED, nonce: '8', ...variant }));
+  executed[SEP] = others;
+  executed[GNO] = [...others, EXECUTED];
+  const dry = await cli([...BOTH, '--dry-run', '--json']);
+  const [sep, gno] = dry.out.data.rows;
+  assert.deepEqual([dry.code, 'executedBefore' in sep, gno.executedBefore], [0, false, COPY]);
+  assert.ok(seen.some((s) => s.url === `/tx-service/gno/api/v1/safes/${SAFE}/` +
+    'multisig-transactions/?executed=true&ordering=-nonce&limit=20'), 'the history query');
+  assert.deepEqual(dry.stderr.match(/WARNING/g), ['WARNING'], dry.stderr);
+  const warning = dry.stderr.indexOf(copyWarning('gno'));
+  assert.ok(warning >= 0 && warning < dry.stderr.indexOf('safe: summary'), dry.stderr);
+  let err = '';
+  let asked = '';
+  const io: Io = { isTTY: true, out: () => undefined, err: (text) => void (err += text),
+    confirm: async () => {
+      asked = err;
+      return true;
+    } };
+  const code = await inProcess(t, () => main(BOTH, COMMANDS, io));
+  assert.deepEqual([code, asked.includes(copyWarning('gno')), sentTo()],
+    [0, true, [[SEP, 5], [GNO, 9]]]);
+  executed[GNO] = [{ ...EXECUTED, data: '0xabcdef12' }];
+  const upper = await cli([...BOTH, '--data', '0xABCDEF12', '--dry-run', '--json']);
+  assert.deepEqual([upper.code, upper.out.data.rows[1].executedBefore], [0, COPY], upper.stderr);
+});
+
+const UNREAD = 'safe: WARNING sep: the executed transactions of the Safe could not be read, so ' +
+  'an executed copy of this transaction is not seen: ';
+
+test('a failed read of the executed transactions is one warning line; the run goes on',
+  async () => {
+    const cases: [Reply, RegExp][] = [[{ status: 500, body: {} }, /^HTTP 500 after 1 attempt/],
+      [{ status: 200, body: {} }, /^no results list$/]];
+    for (const [reply, why] of cases) {
+      routes.set(`GET /tx-service/sep/api/v1/safes/${SAFE}/multisig-transactions/`, reply);
+      const r = await cli([...BOTH, '--dry-run', '--json']);
+      const warnings = r.stderr.split('\n').filter((line) => line.includes('WARNING'));
+      assert.deepEqual([r.code, warnings.length], [0, 1], r.stderr);
+      assert.ok(warnings[0]?.startsWith(UNREAD), r.stderr);
+      assert.match(warnings[0]?.slice(UNREAD.length) ?? '', why);
+    }
+  });
+
+test('a read of the executed transactions that hangs ends at its deadline in one warning line',
+  { timeout: 15_000 }, async (t) => {
+    routes.set(`GET /tx-service/sep/api/v1/safes/${SAFE}/multisig-transactions/`,
+      { status: 200, hang: true });
+    const tx: Tx = { to: getAddress(TO), value: 0n, data: '0x', operation: 0 };
+    let err = '';
+    const io: Io = { ...QUIET, err: (text) => void (err += text) };
+    const start = performance.now();
+    const result = await inProcess(t, () => proposeOnChains(
+      [{ chain: 'sep', chainId: SEP, shortName: 'sep', tx }],
+      { safe: SAFE, note: 'rent', absent: [], historyDeadlineMs: 500, dryRun: true,
+        delegate: privateKeyToAccount(DELEGATE_KEY), allowSafeChanges: false },
+      { io, json: true, yes: true }));
+    assert.ok(performance.now() - start < 5000, 'the read waited past its deadline');
+    assert.deepEqual(err.split('\n').filter((line) => line.includes('WARNING')),
+      [`${UNREAD}HISTORY_DEADLINE_MS = 500 ms passed`]);
+    const { data } = result;
+    assert.ok(typeof data === 'object' && data !== null && 'mode' in data);
+    assert.equal(data.mode, 'dry-run');
+  });
+
+test('an owner change reads no executed transactions, with --chains or --chain', async () => {
+  for (const mode of [['--chains', 'sep,gno'], ['--chain', 'sep']]) {
+    clearSeen();
+    const r = await cli([...OWNERS, ...mode, '--add-owner', D, '--dry-run', '--json']);
+    assert.equal(r.code, 0, r.stderr);
+    assert.ok(!seen.some((s) => s.url.includes('executed=true')), mode.join(' '));
+  }
+});
+
+test('--chain simulates as --chains does: the estimate or not run in the summary; a revert ' +
+  'refuses before any signature', async () => {
+  const one = [...ARGS, '--chain', 'sep'];
+  const good = await cli([...one, '--dry-run', '--json']);
+  assert.deepEqual([good.code, good.out.data.summary.at(-1)], [0, 'Simulation: success, 3365 gas']);
+  assert.ok(good.stderr.includes('  Simulation: success, 3365 gas\nsafe: to send, '), good.stderr);
+  assert.doesNotMatch(good.stderr, /WARNING/);
+  chains[SEP] = { nonce: 5, revert: true };
+  for (const args of [[...one, ...SEND], [...one, '--dry-run', '--json']]) {
+    clearSeen();
+    const r = await cli(args);
+    assert.deepEqual([r.code, r.out.error], [2, { code: 'refused', message: 'the transaction ' +
+      `reverts in the simulation: sep: the call reverted without a reason. ${NOTHING}` }]);
+    assert.ok(!seen.some((s) => s.body.includes('signatures')));
+    assert.deepEqual(proposals(), []);
+  }
+  chains[SEP] = { nonce: 5, down: true };
+  const down = await cli([...one, '--dry-run', '--json']);
+  assert.equal(down.code, 0, down.stderr);
+  assert.match(down.out.data.summary.at(-1), /^Simulation: not run: /);
+  assert.match(down.stderr, /\nsafe: WARNING sep: the simulation did not run: /);
+});
+
+const lower = (value: unknown) => String(value).toLowerCase();
+const callData = ([call]: unknown[]) =>
+  (typeof call === 'object' && call !== null && 'data' in call ? String(call.data) : '');
+/** Each RPC call of the simulation of a call to TO, in its order. */
+const SIMULATION_CALLS: Record<string, NonNullable<Chain['hangCall']>> = {
+  eth_chainId: (method) => method === 'eth_chainId',
+  'eth_getCode of the Safe': (method, [address]) =>
+    method === 'eth_getCode' && lower(address) === lower(SAFE),
+  'VERSION()': (method, params) => method === 'eth_call' &&
+    callData(params).startsWith('0xffa1ad74'),
+  eth_getStorageAt: (method) => method === 'eth_getStorageAt',
+  'eth_getCode of the accessor': (method, [address]) =>
+    method === 'eth_getCode' && ![SAFE, TO].map(lower).includes(lower(address)),
+  'eth_getCode of the target': (method, [address]) =>
+    method === 'eth_getCode' && lower(address) === lower(TO),
+  simulateAndRevert: (method, params) => method === 'eth_call' &&
+    callData(params).startsWith('0xb4faba09'),
+};
+
+test('a simulation past SIMULATION_DEADLINE_MS is not run, with a warning, on --chains and ' +
+  '--chain, whichever of its RPC calls hangs; the run is sent', { timeout: 60_000 }, async (t) => {
+  const tx: Tx = { to: getAddress(TO), value: 0n, data: '0x', operation: 0 };
+  let err = '';
+  const io: Io = { ...QUIET, err: (text) => void (err += text) };
+  const run = () => inProcess(t, () => viaViem(SEP, () => proposeOnChains(
+    [{ chain: 'sep', chainId: SEP, shortName: 'sep', tx }],
+    { safe: SAFE, note: 'rent', absent: [], simulationDeadlineMs: 501, dryRun: false,
+      delegate: privateKeyToAccount(DELEGATE_KEY), allowSafeChanges: false },
+    { io, json: true, yes: true })));
+  const [stub, viem] = [new URL(serviceEnv().SAFE_TX_SERVICE_URL).host, viemRpcs().get(SEP)];
+  const limit = 'SIMULATION_DEADLINE_MS = 501 ms passed';
+  const cases: [string, Chain][] = [['the public RPC', { nonce: 5, hang: true }],
+    ...Object.entries(SIMULATION_CALLS).map(([name, hangCall]): [string, Chain] =>
+      [name, { nonce: 5, hangCall }])];
+  for (const [name, chain] of cases) {
+    chains[SEP] = chain;
+    err = '';
+    clearSeen();
+    const start = performance.now();
+    await run();
+    assert.ok(performance.now() - start < 3000, `${name}: the simulation waited past its deadline`);
+    assert.deepEqual(sentTo(), [[SEP, 5]], name);
+    const warnings = err.split('\n').filter((line) => line.includes('WARNING'));
+    assert.deepEqual(warnings, chain.hangCall === undefined ? [] : [`safe: WARNING sep: the ` +
+      `simulation did not run: ${stub}: half of ${limit}; ${viem?.host}: ${limit}`], name);
+  }
+  chains[SEP] = { nonce: 5, hang: true };
+  clearSeen();
+  const one = await cli([...ARGS, '--chain', 'sep', ...SEND]);
+  const why = `${stub}: half of SIMULATION_DEADLINE_MS = 20000 ms passed; ${viem?.host} ` +
+    `eth_chainId -> network error: a real request: ${viem?.url}`;
+  assert.deepEqual([one.code, one.out.data.mode, one.out.data.summary.at(-1), sentTo()],
+    [0, 'sent', `Simulation: not run: ${why}`, [[SEP, 5]]], one.stderr);
+  assert.ok(one.stderr.includes(`\nsafe: WARNING sep: the simulation did not run: ${why}\n`),
+    one.stderr);
+});
+
+test('--chain: an executed copy warns first and is in the JSON of the dry run and the send',
+  async () => {
+    executed[SEP] = [EXECUTED];
+    const one = [...ARGS, '--chain', 'sep'];
+    const dry = await cli([...one, '--dry-run', '--json']);
+    const warning = dry.stderr.indexOf(copyWarning('sep'));
+    assert.deepEqual([dry.code, dry.out.data.executedBefore], [0, COPY]);
+    assert.ok(warning >= 0 && warning < dry.stderr.indexOf('safe: summary'), dry.stderr);
+    const sent = await cli([...one, ...SEND]);
+    assert.deepEqual([sent.code, sent.out.data.mode, sent.out.data.executedBefore, sentTo()],
+      [0, 'sent', COPY, [[SEP, 5]]]);
+  });
+
+test('a revert refuses on --chains and --chain, also after pending proposals below the nonce ' +
+  'of the plan, before --expect-hash or --expect-plan, and with a queue that cannot be read: the ' +
+  'refusal names the pending nonces, and its JSON data holds them', async () => {
+  const at = (nonce: string, byte: string) => ({ safeTxHash: `0x${byte.repeat(32)}`, nonce,
+    to: TO, value: '0', data: '0x12345678', operation: 0 });
+  const one = [...ARGS, '--chain', 'sep'];
+  const revert = 'the call reverted without a reason';
+  const pendingNote = (note: string) => ` The simulation ran on the current state; ${note}. If ` +
+    'this transaction depends on them, put the calls in one batch with --from-file, or propose ' +
+    'it after they execute.';
+  const refusal = (below: number[]) => 'the transaction reverts in the simulation: sep: ' +
+    `${revert}.${below.length === 0 ? '' : pendingNote('pending proposals below the nonce of ' +
+      `the plan run first: sep at nonce(s) ${below.join(', ')}`)} ${NOTHING}`;
+  const wrong = `0x${'ab'.repeat(32)}`;
+  chains[SEP] = { nonce: 5, revert: true };
+  const cases: [string[], object[], number[]][] = [
+    [[...BOTH, ...SEND], [at('5', 'cd')], [5]],
+    [[...BOTH, '--expect-plan', wrong, ...SEND], [at('5', 'cd')], [5]],
+    [[...BOTH, '--dry-run', '--json'], [at('5', 'cd')], [5]],
+    [[...one, ...SEND], [at('5', 'cd')], [5]],
+    [[...one, '--expect-hash', wrong, ...SEND], [at('5', 'cd')], [5]],
+    [[...one, '--nonce', '7', ...SEND], [at('5', 'cd'), at('5', 'ce'), at('6', 'cf')], [5, 6]],
+    [[...one, '--nonce', '5', ...SEND], [at('5', 'cd')], []],
+    [[...one, ...SEND], [], []],
+    [[...BOTH, ...SEND], [], []]];
+  for (const [args, queue, below] of cases) {
+    queues[SEP] = queue;
+    clearSeen();
+    const r = await cli(args);
+    const name = args.join(' ');
+    assert.deepEqual([r.code, r.out.error, r.out.data], [2,
+      { code: 'refused', message: refusal(below) },
+      { reverts: [{ chain: 'sep', revert, pendingBelow: below }] }], `${name}\n${r.stderr}`);
+    assert.deepEqual(proposals(), [], name);
+    assert.ok(!seen.some((s) => s.body.includes('signatures')), name);
+    assert.doesNotMatch(r.stderr, /WARNING/, name);
+  }
+  routes.set(`GET ${MULTISIG}/queue`, (request) => (request.url.includes('nonceOrder=asc') ?
+    { status: 500, body: {} } : queueRoute(request)));
+  clearSeen();
+  const unread = await cli([...one, ...SEND]);
+  const why = 'HTTP 500 after 1 attempt(s). Server error.';
+  assert.deepEqual([unread.code, unread.out.error, unread.out.data], [2, { code: 'refused',
+    message: `the transaction reverts in the simulation: sep: ${revert}.${pendingNote(
+      `the pending proposals of sep could not be read (${why})`)} ${NOTHING}` },
+  { reverts: [{ chain: 'sep', revert, pendingBelow: null, pendingUnread: why }] }],
+  unread.stderr);
+  assert.deepEqual(proposals(), []);
 });

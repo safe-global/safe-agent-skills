@@ -1,6 +1,6 @@
 import { getAddress, isAddress, maxUint256, zeroAddress } from 'viem';
 import type { Address, Hex } from 'viem';
-import { QUEUE_ROWS_MAX } from './chains-propose.ts';
+import { CHAIN_LIST_DEADLINE_MS, QUEUE_ROWS_MAX } from './chains-propose.ts';
 import { CHAINS } from './chains.ts';
 import type { Command, Context, Io, Option, Result, Values } from './cli.ts';
 import { MISMATCH, decodeTx, nameText, newFound, newRun, treeLines } from './decode.ts';
@@ -13,6 +13,7 @@ import {
   HASH_RE, MULTISIG, chainIdOf, given, linkOf, messageOf, shortNameOf, trustedOf,
 } from './propose.ts';
 import type { SafeInfo } from './propose.ts';
+import { chainListOnce } from './owner-propose.ts';
 import { dataLine, safeTxHash, valueLine } from './proposal.ts';
 import type { Refund, SafeTx } from './proposal.ts';
 import { isObject, quote } from './rpc.ts';
@@ -235,7 +236,8 @@ async function targetsOf(io: Io, values: Values, safe: Address) {
   const chain = given(values, 'chain');
   if (chain !== undefined) {
     const chainId = await chainIdOf(chain);
-    return { targets: [{ chain, chainId, shortName: await shortNameOf(io, chainId) }],
+    const list = await chainListOnce(CHAIN_LIST_DEADLINE_MS)();
+    return { targets: [{ chain, chainId, shortName: shortNameOf(io, chainId, list) }],
       absent: [] };
   }
   if (process.env.SAFE_TX_SERVICE_URL) throw new CliError('usage', SELF_HOSTED);
