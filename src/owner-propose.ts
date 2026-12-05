@@ -62,7 +62,8 @@ export function ownerOptions(values: Values): OwnerChange | null {
   const owner = Object.keys(OWNER_OPTIONS).filter((name) => values[name] !== undefined);
   const other = TX_OPTIONS.find((name) => values[name] !== undefined);
   if (owner.length === 0 && values.to === undefined) {
-    throw usage('give --to, or one of --swap-owner, --add-owner, --remove-owner and --threshold');
+    throw usage('give --to, --from-file, or one of --swap-owner, --add-owner, --remove-owner ' +
+      'and --threshold');
   }
   if (owner.length === 0) return null;
   if (other !== undefined) {
@@ -98,7 +99,7 @@ function isDone(state: OwnerState, change: OwnerChange): boolean {
 
 /** The RPCs of each chain in the order of lookup(): the public RPC of the Safe Config Service,
  * then the default RPC of viem. When the chain list cannot be read, only the second is left. */
-async function rpcsOn(deadlineMs: number): Promise<(chainId: number) => Rpcs> {
+export async function rpcsOn(deadlineMs: number): Promise<(chainId: number) => Rpcs> {
   const config = await configChains(AbortSignal.timeout(deadlineMs)).catch((error: unknown) => {
     if (!(error instanceof CliError)) throw error;
     return error.message;
