@@ -1,6 +1,7 @@
 import { mock, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync }
+  from 'node:fs';
 import { join } from 'node:path';
 import { PassThrough, Readable } from 'node:stream';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -9,9 +10,9 @@ import { getAddress, hashTypedData, recoverTypedDataAddress, zeroAddress } from 
 import type { Address, Hex } from 'viem';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import type { PrivateKeyAccount } from 'viem/accounts';
-import { delegateTypedData, totpAt } from '../scripts/sign-delegate.ts';
 import { COMMANDS, ask, main } from '../src/cli.ts';
 import type { Io } from '../src/cli.ts';
+import { delegateTypedData, totpAt } from '../src/delegate.ts';
 import {
   AS_DELEGATE, CHAIN_ID, DELEGATE, DELEGATES, DIR, OWNER, OWNER_KEY, SAFE, clearSeen, routes,
   runCli, seen, serviceEnv,
@@ -21,6 +22,8 @@ import type { Route, Seen } from './stub.ts';
 const SCOPE = ['--chain', 'local', '--safe', SAFE];
 const ABOUT = '/api/v1/about/ethereum-rpc/';
 const STRANGER = privateKeyToAccount(generatePrivateKey());
+// A mixed-case address with a wrong EIP-55 checksum.
+const TYPO = '0x969A68ec8eD50C4935Dee71878B510c78D2a8aF6';
 const ROW = { safe: SAFE, delegate: DELEGATE, delegator: OWNER.address,
   chainId: String(CHAIN_ID), label: 'test' };
 const LISTED = { delegate: DELEGATE, delegator: OWNER.address, label: 'test', chainId: CHAIN_ID,
@@ -78,6 +81,33 @@ async function removedBy(signature: Hex, chainId: number) {
   return Promise.all([now, now - 1].map((totp) => recoverTypedDataAddress(
     { ...delegateTypedData(DELEGATE, totp, chainId, SAFE, 'delete'), signature })));
 }
+
+test('new-key: a new 0600 key file, a 0700 directory, the address only; it never replaces',
+  async () => {
+    const parent = join(DIR, 'home', '.safe-agent');
+    const [out, second] = [join(parent, 'delegate.key'), join(parent, 'second.key')];
+    const made = await cli(['proposer', 'new-key', '--out', out], {});
+    const key = readFileSync(out, 'utf8').trim() as Hex;
+    const address = privateKeyToAccount(key).address;
+    assert.deepEqual([made.code, made.out.data], [0, { address }]);
+    assert.deepEqual([statSync(parent).mode & 0o777, statSync(out).mode & 0o777], [0o700, 0o600]);
+    const text = await runCli(['proposer', 'new-key', '--out', second], {});
+    const other = readFileSync(second, 'utf8').trim() as Hex;
+    assert.deepEqual([text.stdout, text.stderr], [`${privateKeyToAccount(other).address}\n`, '']);
+    const again = await cli(['proposer', 'new-key', '--out', out], {});
+    assert.deepEqual([again.code, again.out.error], [2, { code: 'refused', message: `${out} ` +
+      'exists. An existing key file is never replaced: choose another --out path.' }]);
+    assert.equal(readFileSync(out, 'utf8').trim(), key);
+    for (const r of [made, text, again]) {
+      for (const k of [key, other]) assert.ok(!(r.stdout + r.stderr).includes(k.slice(2)));
+    }
+    const shared = join(DIR, 'shared');
+    mkdirSync(shared);
+    chmodSync(shared, 0o755);
+    assert.equal((await cli(['proposer', 'new-key', '--out', join(shared, 'k')], {})).code, 0);
+    assert.equal(statSync(shared).mode & 0o777, 0o755);
+    assert.equal(seen.length, 0);
+  });
 
 test('typed-data: the proposer from the key or --delegate; --all-chains signs chainId 0',
   async () => {
@@ -207,7 +237,9 @@ test('a signature that the service would refuse is refused before the owner chec
     [add(good, '--label', 'ok\nFAKE'), control('000A')],
     [add(good, '--label', 'ok\u202eevil'), control('202E')],
     [add(good, '--label', 'ok\u2028FAKE'), control('2028')],
-    [add(good, '--label', 'ok\u2029FAKE'), control('2029')]];
+    [add(good, '--label', 'ok\u2029FAKE'), control('2029')],
+    [['proposer', 'typed-data', ...SCOPE, '--delegate', TYPO],
+      `--delegate: ${TYPO} is not a valid address (wrong EIP-55 checksum?)`]];
   clearSeen();
   for (const [args, message] of usage) {
     const r = await cli([...args, '--yes']);
@@ -366,16 +398,43 @@ test('the zero address as --safe, which means every Safe, is a usage error', asy
 });
 
 test('remove: the proposer key signs its own removal, for one chain or every chain', async () => {
+  routes.set(`GET ${DELEGATES}`, { status: 200, body: { results: [] } });
   for (const [more, chainId] of [[[], CHAIN_ID], [['--all-chains'], 0]] as const) {
     clearSeen();
     const r = await cli([...REMOVE, ...more, '--yes']);
-    assert.deepEqual([r.code, r.out.data], [0,
-      { mode: 'removed', delegate: DELEGATE, delegator: OWNER.address, chainId }], r.stderr);
+    assert.deepEqual([r.code, r.out.data], [0, { mode: 'removed', delegate: DELEGATE,
+      delegator: OWNER.address, chainId, remaining: [] }], r.stderr);
     const { signature, ...body } = bodyOf('DELETE');
     assert.deepEqual(body, { delegate: DELEGATE, delegator: OWNER.address, chainId, safe: SAFE });
     assert.ok((await removedBy(signature, chainId)).includes(DELEGATE), String(chainId));
-    assert.equal(seen.some((s) => s.url === ABOUT), chainId !== 0);
+    assert.deepEqual(seen.map((s) => `${s.method} ${s.url}`), [`GET ${ABOUT}`,
+      `GET /api/v1/safes/${SAFE}/`, `DELETE ${DELEGATES}`, `GET ${READ_BACK}`]);
   }
+});
+
+test('remove names each registration that remains on this chain, also after a 404', async () => {
+  routes.set(`GET ${DELEGATES}`, { status: 200,
+    body: { results: [{ ...ROW, chainId: null }, { ...ROW, chainId: '1' }] } });
+  const command = `safe proposer remove --chain local --safe ${SAFE} --delegator ${OWNER.address}`;
+  const warning = `WARNING ${DELEGATE} by ${OWNER.address} on every chain, label "test" remains. ` +
+    `Remove it with: ${command} --all-chains`;
+  const r = await cli([...REMOVE, '--yes']);
+  assert.deepEqual([r.code, r.out.data.remaining], [0, [{ ...LISTED, chainId: null }]], r.stderr);
+  assert.ok(r.stderr.endsWith(`safe: ${warning}\n`), r.stderr);
+  const text = await runCli([...REMOVE, '--yes'], AS_DELEGATE);
+  assert.equal(text.stdout, `Removed the registration on local, but 1 other registration(s) of ` +
+    `${DELEGATE} for ${SAFE} remain.\n`);
+  routes.set(`DELETE ${DELEGATES}`, { status: 404, body: { detail: 'Not found.' } });
+  const none = await cli([...REMOVE, '--yes']);
+  assert.deepEqual([none.code, none.out.error.code], [4, 'rejected']);
+  assert.equal(none.out.error.message, `nothing to remove: no registration of ${DELEGATE} by ` +
+    `${OWNER.address} for ${SAFE} on local ({"detail":"Not found."}).\n${warning}`);
+  assert.deepEqual(none.out.data, { remaining: [{ ...LISTED, chainId: null }] });
+  routes.set(`GET ${DELEGATES}`, { status: 200, body: { results: [ROW] } });
+  const all = await cli([...REMOVE, '--all-chains', '--yes']);
+  assert.equal(all.code, 4);
+  assert.ok(all.out.error.message.endsWith(`\nWARNING ${DELEGATE} by ${OWNER.address} on chain ` +
+    `${CHAIN_ID}, label "test" remains. Remove it with: ${command}`), all.out.error.message);
 });
 
 test('a Safe that the Transaction Service does not know on --chain is rejected', async () => {
@@ -400,14 +459,18 @@ test('remove refuses a proposer key that owns the Safe before it signs', async (
 
 test('remove: a 404 is nothing to remove; a 5xx leaves the outcome unknown', async () => {
   routes.set(`DELETE ${DELEGATES}`, { status: 404, body: { detail: 'Not found.' } });
+  routes.set(`GET ${DELEGATES}`, { status: 200, body: { results: [] } });
   const one = await cli([...REMOVE, '--yes']);
   const searched = `${DELEGATE} by ${OWNER.address} for ${SAFE} on`;
   assert.deepEqual([one.code, one.out.error], [4, { code: 'rejected', message: 'nothing to ' +
-    `remove: no registration of ${searched} local ({"detail":"Not found."}). A registration for ` +
-    'every chain goes only with --all-chains.' }]);
+    `remove: no registration of ${searched} local ({"detail":"Not found."}).` }]);
   const all = await cli([...REMOVE, '--all-chains', '--yes']);
   assert.equal(all.out.error.message, `nothing to remove: no registration of ${searched} every ` +
     'chain ({"detail":"Not found."}).');
+  routes.set(`GET ${DELEGATES}`, { status: 500, body: {} });
+  const unread = await cli([...REMOVE, '--yes']);
+  assert.deepEqual([unread.code, unread.out.error.message.split('. Check')[0]],
+    [5, 'the service removed nothing (HTTP 404), but the read-back failed']);
   routes.set(`DELETE ${DELEGATES}`, { status: 500, body: {} });
   const lost = await cli([...REMOVE, '--yes']);
   assert.deepEqual([lost.code, lost.out.error.code], [5, 'server_error']);

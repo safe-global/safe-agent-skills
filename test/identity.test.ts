@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import pkg from '../package.json' with { type: 'json' };
-import { attribution } from '../scripts/propose.ts';
 import { APP, identity } from '../src/identity.ts';
 
 const REPO = 'https://github.com/safe-global/safe-agent-skills';
@@ -28,12 +27,14 @@ test('the CLI identity has the exact strings that Safe parses', () => {
     declared: { channel: 'CLI', appName: `${name}-test`, appUrl: REPO } });
 });
 
-test('the skill identity is the one of propose.ts and safe-api.sh', () => {
+test('the skill identity is the one of safe-api.sh; a test run adds -test to both names', () => {
   assert.equal(identity('skill', false).userAgent, `safe-agent-skill/1.0 (+${REPO})`);
   assert.equal(identity('skill', true).userAgent, `safe-agent-skill/1.0 (+${REPO}; test)`);
   for (const test of [false, true]) {
+    const name = test ? 'safe-agent-skill/1.0-test' : 'safe-agent-skill/1.0';
     const { userAgent, ...origin } = identity('skill', test);
-    assert.deepEqual(origin, attribution(test));
+    assert.deepEqual(origin, { originName: name, originUrl: REPO,
+      declared: { channel: 'CLI', appName: name, appUrl: REPO } });
     assert.equal(userAgent, scriptUserAgent(test));
   }
 });

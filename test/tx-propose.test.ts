@@ -166,7 +166,7 @@ test('a bad option value is a usage error before any request', async () => {
   const outOfRange = [`0x${'0'.repeat(64)}`, `0x${'f'.repeat(64)}`];
   for (const env of [{}, ...outOfRange.map((key) => ({ SAFE_DELEGATE_PRIVATE_KEY: key }))]) {
     assert.deepEqual((await cli(SEND, env)).out.error, { code: 'usage', message: 'set ' +
-      'SAFE_DELEGATE_PRIVATE_KEY or pass --key-file <path> (from sign-delegate.ts new-key)' });
+      'SAFE_DELEGATE_PRIVATE_KEY or pass --key-file <path> (from safe proposer new-key)' });
   }
   assert.equal(seen.length, 0);
   const low = await cli([...SEND, '--nonce', '4']);
@@ -212,6 +212,8 @@ test('the dry run prints the request as safe-cli, signs nothing and sends nothin
     ['dry-run', { expectHash: data.safeTxHash }, 'registered']);
   const { body } = data.request;
   assert.deepEqual([data.request.method, data.request.path, body.operation], ['POST', MULTISIG, 1]);
+  assert.deepEqual([body.chainId, body.safe, body.data], [CHAIN_ID, SAFE, null]);
+  for (const gone of ['contractTransactionHash', 'sender', 'origin']) assert.ok(!(gone in body));
   assert.equal(stored(JSON.stringify(body)).safeTxHash, data.safeTxHash);
   const name = `safe-cli/${VERSION}-test`;
   const url = 'https://github.com/safe-global/safe-agent-skills';
@@ -256,6 +258,8 @@ test('a delegate without a registration for this Safe, chain and owners is rejec
       assert.match(r.out.error.message,
         /^The delegate is not registered for this Safe and chain.*: register again\.$/);
     }
+    const wrong = await cli([...SEND, '--expect-hash', WRONG]);
+    assert.deepEqual([wrong.code, wrong.out.error.code], [2, 'refused'], 'the hash comes first');
     const dry = await cli(DRY_RUN);
     assert.deepEqual([dry.code, dry.out.data.delegate.status], [0, 'not-registered']);
     assert.equal(posts().length, 0);
@@ -304,8 +308,8 @@ test('every outcome of the proposal POST and of the read-back', async (t) => {
       const hash = postedHash();
       const readByHash = seen.some((s) => s.url === `${MULTISIG}/${hash}`);
       assert.equal(readByHash, name.startsWith('409') || name === '201 without a body');
-      const check = `  safeTxHash: ${hash}\n  Check: scripts/safe-api.sh local GET ` +
-        `${MULTISIG}/${hash}`;
+      const check = `  safeTxHash: ${hash}\n  Safe{Wallet}: ${linkTo(hash)}\n  Check: GET ` +
+        `${MULTISIG}/${hash}\n`;
       assert.equal(!ok && error.message.includes(check), message === unknown || message === unread);
       const rerun = `Run it again only with --nonce 5 --expect-hash ${hash} in place of any`;
       assert.equal(!ok && error.message.includes(rerun), message === unknown);
@@ -314,6 +318,17 @@ test('every outcome of the proposal POST and of the read-back', async (t) => {
       if (outcome === 'exists') assert.equal(data.notes, 'the first note', 'the stored note');
     });
   }
+});
+
+test('an unknown outcome on a chain with no shortName prints no Safe{Wallet} line', async () => {
+  routes.set(`POST ${MULTISIG}`, { status: 500, body: {} });
+  routes.set('GET /config/api/v1/chains/', { status: 200, body: { next: null, results: [] } });
+  const r = await cli(SEND);
+  assert.equal(r.code, 5, r.stdout);
+  const hash = postedHash();
+  const { message } = r.out.error;
+  assert.ok(message.includes(`  safeTxHash: ${hash}\n  Check: GET ${MULTISIG}/${hash}\n`), message);
+  assert.ok(!message.includes('Safe{Wallet}:'), message);
 });
 
 test('in text mode an unknown outcome and a failed read-back keep their lines', async () => {
@@ -475,3 +490,16 @@ test('a call to a module, a guard or the fallback handler of the Safe needs the 
     const none = await cli(withTo(SEND, zeroAddress));
     assert.deepEqual([none.code, posts().length], [0, 1], none.stderr);
   });
+
+test('--nonce: a free nonce is given; a pending one is REPLACED, also by a rejection', async () => {
+  const given = await cli([...DRY_RUN, '--nonce', '7']);
+  assert.ok(given.out.data.summary.includes('Nonce: 7'), given.stderr);
+  routes.set(AT_NONCE_5, { status: 200, body: { count: 1, results: [{ nonce: '5' }] } });
+  const r = await cli([...withTo(SEND, SAFE), '--nonce', '5']);
+  assert.equal(r.code, 0, r.stderr);
+  const posted = JSON.parse(firstPost().body);
+  assert.deepEqual([posted.to, posted.value, posted.data, posted.operation, posted.nonce],
+    [SAFE, '0', null, 0, 5]);
+  assert.ok(r.out.data.summary.includes('Nonce: 5 (REPLACES pending nonce 5)'));
+  assert.ok(r.stderr.includes('\n  Nonce: 5 (REPLACES pending nonce 5)\n'), r.stderr);
+});

@@ -1,14 +1,18 @@
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
 import { hashTypedData, recoverAddress, zeroAddress } from 'viem';
 import type { Address, Hex } from 'viem';
-import { privateKeyToAccount } from 'viem/accounts';
-import { addressArg, loadKey } from '../scripts/lib.ts';
+import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
+import type { Command, Context, Option, Result, Values } from './cli.ts';
 import {
   checkDelegateSignature, deadlineOf, delegateTypedData, normaliseV, totpAt,
-} from '../scripts/sign-delegate.ts';
-import type { Command, Context, Option, Result, Values } from './cli.ts';
+} from './delegate.ts';
 import { CliError } from './errors.ts';
+import { APP } from './identity.ts';
+import type { App } from './identity.ts';
 import { call, failure } from './http.ts';
 import type { Method, Reply } from './http.ts';
+import { addressArg, loadKey } from './lib.ts';
 import {
   BAD_KEY, READ_BACK_EXITS, chainIdOf, given, guard, linesOf, read,
 } from './propose.ts';
@@ -19,11 +23,13 @@ const HOUR_S = 3600;
 const LABEL_MAX_CHARS = 50;
 const ROWS_MAX = 100;
 const MAX_OWNERS_READ = 20;
-const DEFAULT_LABEL = 'safe-cli';
+const DEFAULT_LABELS: Record<App, string> = { cli: 'safe-cli', skill: 'safe-agent-skill' };
 const SIGNATURE_RE = /^0x[0-9a-fA-F]{130}$/;
 const CLOCK = 'Check the system clock, and sign again after the hour starts.';
 // A newline or a line separator adds a line to the text output; a bidi mark reorders it.
 const LABEL_UNSAFE_RE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
+const KEY_DIR_MODE = 0o700;
+const KEY_FILE_MODE = 0o600;
 
 const SCOPE = {
   chain: { type: 'string', required: true, description: 'The chain slug, for example sep.' },
@@ -114,7 +120,7 @@ async function typedData(values: Values): Promise<Result> {
 }
 
 function labelOf(values: Values): string {
-  const label = given(values, 'label') ?? DEFAULT_LABEL;
+  const label = given(values, 'label') ?? DEFAULT_LABELS[APP];
   const unsafe = LABEL_UNSAFE_RE.exec(label)?.[0];
   if (unsafe !== undefined) {
     const code = (unsafe.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, '0');
@@ -229,10 +235,11 @@ function registrationError(reply: Reply): CliError | null {
   return new CliError('rejected', `registration refused: ${error.message} ${text}${clock}`);
 }
 
-function readBackFailed(cause: unknown, check: string): CliError {
+function readBackFailed(cause: unknown, check: string,
+  done = 'the service holds the registration'): CliError {
   const kept = cause instanceof CliError && READ_BACK_EXITS.has(cause.exit);
-  return new CliError(kept ? cause.code : 'server_error', ['the service holds the ' +
-    `registration, but the read-back failed. Check with: ${check}`, ...linesOf(cause)]);
+  return new CliError(kept ? cause.code : 'server_error', [`${done}, but the read-back failed. ` +
+    `Check with: ${check}`, ...linesOf(cause)]);
 }
 
 const thisChain = (row: ServiceRow, chainId: number) =>
@@ -314,17 +321,34 @@ async function list(values: Values, ctx: Context): Promise<Result> {
   return { data: { rows }, text: rows.length === 0 ? [none] : rows.map(rowLine) };
 }
 
-/** A 404 means that no registration matched; a 2xx means that it is gone. */
-function removalError(reply: Reply, searched: string, allChains: boolean): CliError | null {
+/** A refusal other than a 404 stops the run; a 404 means that no registration matched. */
+function removalError(reply: Reply): CliError | null {
+  if (reply.status === 404) return null;
   const error = failure(reply);
   if (error?.code !== 'rejected') return error;
   const text = JSON.stringify(reply.body);
-  if (reply.status !== 404) {
-    return new CliError('rejected', `removal refused: ${error.message} ${text}`);
+  return new CliError('rejected', `removal refused: ${error.message} ${text}`);
+}
+
+const removeCommand = (s: Scope, row: Row) => `safe proposer remove --chain ${s.chain} --safe ` +
+  `${s.safe} --delegator ${row.delegator}${row.chainId === null ? ' --all-chains' : ''}`;
+
+/** The registrations of the proposer for this Safe on this chain or every chain, read after the
+ * DELETE. A 404 removed nothing: it is an error that names them. */
+async function leftAfter(ctx: Context, q: Query, reply: Reply, searched: string, check: string) {
+  const removed = reply.status !== 404;
+  const rows = await safeRows(ctx, q).catch((cause: unknown) => {
+    throw readBackFailed(cause, check, removed ? 'the service removed the registration'
+      : 'the service removed nothing (HTTP 404)');
+  });
+  const lines = rows.map((row) =>
+    `WARNING ${rowLine(row)} remains. Remove it with: ${removeCommand(q.s, row)}`);
+  if (!removed) {
+    throw new CliError('rejected', [`nothing to remove: no registration of ${searched} ` +
+      `(${JSON.stringify(reply.body)}).`, ...lines], { data: { remaining: rows } });
   }
-  const hint = allChains ? '' : ' A registration for every chain goes only with --all-chains.';
-  return new CliError('rejected', `nothing to remove: no registration of ${searched} (${text}).` +
-    hint);
+  for (const line of lines) ctx.io.err(`safe: ${line}\n`);
+  return rows;
 }
 
 /** The proposer key signs its own removal; no owner signs, and the key must not own the Safe. */
@@ -333,22 +357,54 @@ async function remove(values: Values, ctx: Context): Promise<Result> {
   const delegator = addressOf(values, 'delegator');
   const key = proposerKey(values);
   const delegate = key.address;
-  const chainId = await signedChainId(s);
-  refuseOwner(await ownersOf(s), delegate, 'Nothing was signed or sent.');
+  const id = await chainIdOf(s.chain);
+  const chainId = s.allChains ? EVERY_CHAIN : id;
+  const owners = await ownersOf(s);
+  refuseOwner(owners, delegate, 'Nothing was signed or sent.');
   await confirm(ctx, [`Proposer: ${delegate}`, `Safe: ${s.safe}`, chainLine(s, chainId),
     `Owner: ${delegator}`], `Remove ${delegate} as a proposer of ${s.safe} on ${where(s)}?`);
   const signature = await key.signTypedData(
     delegateTypedData(delegate, totpAt(Date.now() / 1000), chainId, s.safe, 'delete'));
   const body = { delegate, delegator, signature, chainId, safe: s.safe };
-  const reply = await send(s, 'DELETE', body, 'removed the registration', listCommand(s, delegate));
-  const searched = `${delegate} by ${delegator} for ${s.safe} on ${where(s)}`;
-  const error = removalError(reply, searched, s.allChains);
+  const check = listCommand(s, delegate);
+  const reply = await send(s, 'DELETE', body, 'removed the registration', check);
+  const error = removalError(reply);
   if (error !== null) throw error;
-  return { data: { mode: 'removed', delegate, delegator, chainId },
-    text: [`Removed: ${delegate} may no longer propose to ${s.safe} on ${where(s)}.`] };
+  const q = { s, chainId: id, owners, filter: `&delegate=${delegate}` };
+  const searched = `${delegate} by ${delegator} for ${s.safe} on ${where(s)}`;
+  const rows = await leftAfter(ctx, q, reply, searched, check);
+  const done = rows.length === 0
+    ? `Removed: ${delegate} may no longer propose to ${s.safe} on ${where(s)}.`
+    : `Removed the registration on ${where(s)}, but ${rows.length} other registration(s) of ` +
+      `${delegate} for ${s.safe} remain.`;
+  return { data: { mode: 'removed', delegate, delegator, chainId, remaining: rows }, text: [done] };
+}
+
+/** A new proposer key in a file that only its owner can read; it prints only the address. */
+async function newKey(values: Values): Promise<Result> {
+  const out = String(values.out);
+  const key = generatePrivateKey();
+  try {
+    mkdirSync(dirname(out), { recursive: true, mode: KEY_DIR_MODE });
+    writeFileSync(out, `${key}\n`, { mode: KEY_FILE_MODE, flag: 'wx' });
+  } catch (error) {
+    const { code, syscall, message } = error as NodeJS.ErrnoException;
+    if (code === 'EEXIST' && syscall === 'open') {
+      throw new CliError('refused', `${out} exists. An existing key file is never replaced: ` +
+        'choose another --out path.');
+    }
+    throw new CliError('usage', `cannot create ${out}: ${message}`);
+  }
+  const { address } = privateKeyToAccount(key);
+  return { data: { address }, text: [address] };
 }
 
 export const PROPOSER_COMMANDS: Command[] = [{
+  name: 'proposer new-key', writes: false, run: newKey,
+  summary: 'Create a proposer key in a new file and print its address, never the key.',
+  options: { out: { type: 'string', required: true, description: 'The new key file, mode ' +
+    '0600; a missing directory gets mode 0700. An existing file is never replaced.' } },
+}, {
   name: 'proposer typed-data', writes: false, run: typedData,
   options: { ...SCOPE, ...PROPOSER, ...ALL_CHAINS },
   summary: 'Print the typed data that an owner signs in a wallet to register a proposer.',
@@ -360,7 +416,7 @@ export const PROPOSER_COMMANDS: Command[] = [{
     signature: { type: 'string', required: true,
       description: 'The 65-byte eth_signTypedData_v4 signature of the owner.' },
     label: { type: 'string', description: `A label of at most ${LABEL_MAX_CHARS} characters ` +
-      `(default ${DEFAULT_LABEL}).` } },
+      `(default ${DEFAULT_LABELS.cli}; ${DEFAULT_LABELS.skill} in the skill archives).` } },
 }, {
   name: 'proposer list', writes: false, run: list,
   summary: 'List the proposers of a Safe on this chain and on every chain, also those for ' +

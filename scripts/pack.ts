@@ -1,17 +1,32 @@
-import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync }
+  from 'node:fs';
 import { createHash } from 'node:crypto';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
-const SHIPPED = ['LICENSE', 'README.md', 'package-lock.json', 'package.json', 'scripts/lib.ts',
-  'scripts/propose.ts', 'scripts/safe-api.sh', 'scripts/sign-delegate.ts'];
+const SHIPPED = ['LICENSE', 'README.md', 'scripts/safe-api.sh'];
 const MTIME = Date.UTC(2026, 0, 1) / 1000;
 const OUT = process.argv[2] ?? join(ROOT, 'dist');
 const { version } = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as
   { version: string };
 const RELEASE = `https://github.com/safe-global/safe-agent-skills/releases/download/v${version}`;
+
+/** The CLI bundle with the skill identity, built once for every archive. */
+function skillBundle(): Buffer {
+  const dir = mkdtempSync(join(tmpdir(), 'skill-bundle-'));
+  try {
+    const file = join(dir, 'safe.mjs');
+    execFileSync(process.execPath, [join(ROOT, 'scripts', 'build.ts'), 'skill', file],
+      { stdio: 'inherit' });
+    return readFileSync(file);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
 
 function entry(name: string, body: Buffer, mode: number): Buffer {
   const h = Buffer.alloc(512);
@@ -30,6 +45,7 @@ function entry(name: string, body: Buffer, mode: number): Buffer {
   return Buffer.concat([h, body, Buffer.alloc(-body.length & 511)]);
 }
 
+const bundle = skillBundle();
 const skills: Record<string, string>[] = [];
 mkdirSync(OUT, { recursive: true });
 for (const file of readdirSync(join(ROOT, 'skills')).sort()) {
@@ -38,6 +54,7 @@ for (const file of readdirSync(join(ROOT, 'skills')).sort()) {
     entry('SKILL.md', readFileSync(join(ROOT, 'skills', file)), 0o644),
     ...SHIPPED.map((path) => entry(path, readFileSync(join(ROOT, path)),
       statSync(join(ROOT, path)).mode & 0o111 ? 0o755 : 0o644)),
+    entry('safe.mjs', bundle, 0o755),
     Buffer.alloc(1024),
   ]);
   const gz = gzipSync(tar, { level: 9 });

@@ -246,11 +246,6 @@ if [ "$each" = 0 ]; then
   request "$path"
   rc=0
   outcome "$path" || rc=$?
-  # scripts/lib.ts asks for the final HTTP status (000: no response) on fd 3. The external
-  # printf: bash 3.2 keeps a failed builtin write in its stdout buffer.
-  if [ "${SAFE_API_STATUS_FD:-}" = 3 ]; then
-    { env printf '%s\n' "$status" >&3; } 2>/dev/null || true
-  fi
   cat "$tmp/body"
   exit "$rc"
 fi

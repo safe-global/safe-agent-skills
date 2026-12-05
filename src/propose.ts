@@ -1,12 +1,6 @@
 import { getAddress, isAddress, zeroAddress } from 'viem';
 import type { Address, Hex } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
-import { addressArg, loadKey } from '../scripts/lib.ts';
-import {
-  buildNote, delegateStatus, explainRefusal, nextNonce, rowsByOwners, rowsForChain, rowsForSafe,
-  safeTxHash, serviceLines, summaryLines, wantedNonce,
-} from '../scripts/propose.ts';
-import type { DelegateRow, DelegateStatus, NonceKind, SafeTx } from '../scripts/propose.ts';
 import { batchPlan, readBatches } from './batch-propose.ts';
 import type { Batch } from './build.ts';
 import { proposeChains } from './chains-propose.ts';
@@ -18,8 +12,14 @@ import type { Trusted, Tx } from './guard.ts';
 import { call, failure } from './http.ts';
 import type { Reply } from './http.ts';
 import { APP, identity } from './identity.ts';
+import { addressArg, loadKey } from './lib.ts';
 import { ownerOptions, ownerPlan } from './owner-propose.ts';
 import type { OwnerChange } from './owner.ts';
+import {
+  buildNote, delegateStatus, explainRefusal, nextNonce, rowsByOwners, rowsForChain, rowsForSafe,
+  safeTxHash, serviceLines, summaryLines, wantedNonce,
+} from './proposal.ts';
+import type { DelegateRow, DelegateStatus, NonceKind, SafeTx } from './proposal.ts';
 import { configChains } from './rpc.ts';
 
 export const MULTISIG = '/queue/api/v1/multisig-transactions';
@@ -37,7 +37,7 @@ const CONFIG_DEADLINE_MS = 20_000;
 export const READ_BACK_EXITS = new Set<number>([EXIT.rate_limited, EXIT.server_error]);
 // The message of loadKey(): the error of privateKeyToAccount() shows a key out of range.
 export const BAD_KEY = 'set SAFE_DELEGATE_PRIVATE_KEY or pass --key-file <path> (from ' +
-  'sign-delegate.ts new-key)';
+  'safe proposer new-key)';
 
 const OPTIONS = {
   chain: { type: 'string', description: 'The chain slug, for example sep. Or use --chains.' },
@@ -103,7 +103,7 @@ export function given(values: Values, name: string): string | undefined {
   return typeof value === 'string' ? value : undefined;
 }
 
-/** Runs a check of the scripts, whose Error becomes a CliError with this code and message. */
+/** Runs a check whose Error becomes a CliError with this code and message. */
 export function guard<T>(code: ErrorCode, check: () => T, message?: string): T {
   try {
     return check();
@@ -121,7 +121,7 @@ function checkFormats(value: string, data: string, expectHash: string | undefine
   }
 }
 
-/** The options that need no request, checked in the order of scripts/propose.ts. */
+/** The options that need no request. */
 function input(values: Values): Input {
   const value = given(values, 'value') ?? '0';
   const data = given(values, 'data') ?? '0x';
@@ -264,12 +264,13 @@ function dryRun(io: Io, body: Stored, hash: Hex, s: DelegateStatus, shown: Shown
     `Dry run only; nothing was signed or sent. To send, ${next}.`] };
 }
 
-const checkLines = (chain: string, hash: Hex) => [`  safeTxHash: ${hash}`,
-  `  Check: scripts/safe-api.sh ${chain} GET ${MULTISIG}/${hash}`];
+/** What every install can use to check a proposal: its Safe{Wallet} page and its API path. */
+const checkLines = (hash: Hex, link: string | null) => [`  safeTxHash: ${hash}`,
+  ...(link === null ? [] : [`  Safe{Wallet}: ${link}`]), `  Check: GET ${MULTISIG}/${hash}`];
 
-function unknownOutcome(cause: CliError, chain: string, hash: Hex, rerun: string): CliError {
+function unknownOutcome(cause: CliError, check: string[], rerun: string): CliError {
   return new CliError(cause.code, ['the outcome is unknown: the service may have stored the ' +
-    'proposal.', ...checkLines(chain, hash), '  200: it is proposed. 404: it is not.',
+    'proposal.', ...check, '  200: it is proposed. 404: it is not.',
     `  Run it again only with ${rerun}: a stored proposal then gives mode exists. A run ` +
     'without them can take the next nonce and propose a second transaction.', ...cause.lines]);
 }
@@ -284,35 +285,36 @@ export class ReadBackError extends CliError {
   }
 }
 
-function readBackFailed(cause: unknown, chain: string, hash: Hex, mode: 'sent' | 'exists') {
+function readBackFailed(cause: unknown, check: string[], mode: 'sent' | 'exists') {
   const kept = cause instanceof CliError && READ_BACK_EXITS.has(cause.exit);
   return new ReadBackError(kept ? cause.code : 'server_error', ['proposed: the service stored ' +
-    'the proposal, but the read-back failed. Do not propose it again.', ...checkLines(chain, hash),
+    'the proposal, but the read-back failed. Do not propose it again.', ...check,
     ...linesOf(cause)], { mode, why: linesOf(cause).join(' ') });
 }
 
 /** After a stored proposal every read-back failure exits 5, except a 429 (3). */
-async function readBack(chain: string, hash: Hex, mode: 'sent' | 'exists'): Promise<Stored> {
+async function readBack(chain: string, hash: Hex, mode: 'sent' | 'exists', check: string[]):
+  Promise<Stored> {
   const reply = await call(chain, 'GET', `${MULTISIG}/${hash}`)
-    .catch((error: unknown) => { throw readBackFailed(error, chain, hash, mode); });
+    .catch((error: unknown) => { throw readBackFailed(error, check, mode); });
   const error = failure(reply);
   if (error === null && isRecord(reply.body)) return reply.body;
-  throw readBackFailed(error ?? 'the reply is not a JSON object', chain, hash, mode);
+  throw readBackFailed(error ?? 'the reply is not a JSON object', check, mode);
 }
 
 /** The POST; when no response arrived, the outcome is unknown. */
-function post(chain: string, hash: Hex, rerun: string, body: unknown): Promise<Reply> {
+function post(chain: string, check: string[], rerun: string, body: unknown): Promise<Reply> {
   return call(chain, 'POST', MULTISIG, body).catch((error: unknown) => {
     if (!(error instanceof CliError) || error.code === 'usage') throw error;
-    throw unknownOutcome(error, chain, hash, rerun);
+    throw unknownOutcome(error, check, rerun);
   });
 }
 
 /** The error of a POST reply that is not a 2xx; a 5xx leaves the outcome unknown. */
-function postError(reply: Reply, rows: DelegateRow[], chain: string, hash: Hex, rerun: string) {
+function postError(reply: Reply, rows: DelegateRow[], check: string[], rerun: string) {
   const error = failure(reply);
   if (error === null || error.exit === EXIT.rate_limited) return error;
-  if (error.code !== 'rejected') return unknownOutcome(error, chain, hash, rerun);
+  if (error.code !== 'rejected') return unknownOutcome(error, check, rerun);
   return new CliError('rejected', `${error.message} ${explainRefusal(reply.body, rows).message}`);
 }
 
@@ -352,18 +354,19 @@ async function checkStored(io: Io, t: Target, returned: unknown, hash: Hex, nonc
 }
 
 export async function send(io: Io, t: Target, hash: Hex, body: unknown, r: Sending) {
-  const reply = await post(t.chain, hash, r.rerun, body);
+  const check = checkLines(hash, r.link);
+  const reply = await post(t.chain, check, r.rerun, body);
   if (reply.status === 409) {
     // The service answers 409 only after every other check passed: the proposal is pending.
-    const stored = await readBack(t.chain, hash, 'exists');
+    const stored = await readBack(t.chain, hash, 'exists', check);
     io.err('safe: already proposed; nothing new was stored.\n');
     await checkStored(io, t, stored.safeTxHash, hash, r.nonce);
     return report('exists', stored, r);
   }
-  const error = postError(reply, r.rows, t.chain, hash, r.rerun);
+  const error = postError(reply, r.rows, check, r.rerun);
   if (error !== null) throw error;
   const sent = isRecord(reply.body) && reply.body.safeTxHash ? reply.body
-    : await readBack(t.chain, hash, 'sent');
+    : await readBack(t.chain, hash, 'sent', check);
   io.err('safe: proposed. Owners confirm and execute it in Safe{Wallet}.\n');
   await checkStored(io, t, sent.safeTxHash, hash, r.nonce);
   return report('sent', sent, r);

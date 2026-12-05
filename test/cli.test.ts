@@ -448,6 +448,8 @@ test('safe manifest describes the commands, options and codes', async () => {
   assert.deepEqual(contract(r.stdout), { ...HEAD, commands: [
     { name: 'manifest', summary: 'string', writes: false, preview: null, options: [] },
     { name: 'tx propose', summary: 'string', writes: true, preview: 'dry-run', options: propose },
+    { name: 'proposer new-key', summary: 'string', writes: false, preview: null,
+      options: [option('out', 'string', true)] },
     proposer('typed-data', false, [...scope, 'key-file', 'delegate', 'all-chains']),
     proposer('add', true, [...scope, 'key-file', 'delegate', 'all-chains', 'delegator',
       'signature', 'label']),
@@ -503,8 +505,8 @@ test('node src/cli.ts sets the exit code and prints one JSON line', () => {
   const bad = run(['nope', '--json']);
   assert.equal(bad.stdout, '{"ok":false,"error":{"code":"usage",' +
     '"message":"unknown command: \\"nope\\". Known commands: manifest, tx propose, proposer ' +
-    'typed-data, proposer add, proposer list, proposer remove, tx build, tx owner, ' +
-    'tx simulate, status."}}\n');
+    'new-key, proposer typed-data, proposer add, proposer list, proposer remove, tx build, ' +
+    'tx owner, tx simulate, status."}}\n');
   assert.equal(bad.status, 2);
 });
 
