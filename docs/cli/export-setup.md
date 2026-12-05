@@ -5,8 +5,11 @@
 `safe export setup` reads the setup of a Safe on each chain and writes it as YAML, with the
 fields that differ between the chains. The setup is the version, the singleton, the threshold,
 the owners, the modules, the guard, the module guard (Safe 1.5.0) and the fallback handler. An
-owner that is a Safe gets its own setup under `nested`. The command reads only, and with `--out`
-it writes a new file and never replaces one. Use it to compare a Safe on several chains.
+owner that is a Safe gets its own setup under `nested`. With `--chains <slugs>`, `absent` lists
+the named chains where the Safe has no code. When the command reads every chain, the YAML has no
+`absent`: one comment line gives the CLI version, the number of chains read and the number where
+the Safe has no code. Their names are on stderr and in `--json`. The command reads only, and with
+`--out` it writes a new file and never replaces one. Use it to compare a Safe on several chains.
 
 ## Help
 

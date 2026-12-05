@@ -17,7 +17,7 @@ import {
   AS_DELEGATE, CHAIN_ID, DELEGATE, DELEGATES, DIR, OWNER, OWNER_KEY, SAFE, clearSeen, routes,
   runCli, seen, serviceEnv,
 } from './stub.ts';
-import type { Route, Seen } from './stub.ts';
+import type { Reply, Route, Seen } from './stub.ts';
 
 const SCOPE = ['--chain', 'local', '--safe', SAFE];
 const ABOUT = '/api/v1/about/ethereum-rpc/';
@@ -179,14 +179,18 @@ test('add checks the signature, then the owners, then registers and reads back',
 
 test('a registration that the read-back does not show gets a warning', async () => {
   const signature = await sign();
-  for (const body of [{ results: [] }, 'not an object']) {
-    routes.set(`GET ${DELEGATES}`, { status: 200, body });
-    const r = await cli([...add(signature), '--yes']);
-    assert.deepEqual([r.code, r.out.data], [0, { mode: 'registered', rows: [] }]);
-    assert.ok(r.stderr.includes(`safe: WARNING the read-back shows no registration of ${DELEGATE}` +
-      `. Check with: safe proposer list --chain local --safe ${SAFE} --delegate ${DELEGATE}\n`),
-    r.stderr);
-  }
+  routes.set(`GET ${DELEGATES}`, { status: 200, body: { results: [] } });
+  const r = await cli([...add(signature), '--yes']);
+  assert.deepEqual([r.code, r.out.data], [0, { mode: 'registered', rows: [] }]);
+  const check = 'Check with: safe proposer list --chain local --safe ' +
+    `${SAFE} --delegate ${DELEGATE}`;
+  assert.ok(r.stderr.includes(`safe: WARNING the read-back shows no registration of ${DELEGATE}` +
+    `. ${check}\n`), r.stderr);
+  routes.set(`GET ${DELEGATES}`, { status: 200, body: 'not an object' });
+  const bad = await cli([...add(signature), '--yes']);
+  assert.deepEqual([bad.code, bad.out.error.message], [5, 'the service holds the registration, ' +
+    `but the read-back failed. ${check}\nthe service gave no list of the registrations of this ` +
+    'Safe: the HTTP 200 body has no results array']);
 });
 
 test('--all-chains: the owner signs the typed-data output; the body has chainId 0', async () => {
@@ -353,7 +357,7 @@ test('list keeps this Safe or every Safe, on this chain or every chain; it marks
       { ...LISTED, label: 'all\nFAKE', chainId: null },
       { ...LISTED, delegator: STRANGER.address, label: 'old', chainId: null,
         delegatorIsOwner: false },
-      { ...LISTED, safe: null, label: null, chainId: null }] });
+      { ...LISTED, safe: null, label: null, chainId: null }], complete: true });
     await cli(['proposer', 'list', ...SCOPE, '--delegate', DELEGATE], {});
     const byOwner = `${DELEGATES}?delegator=${OWNER.address}`;
     assert.deepEqual(sent('GET').map((s) => s.url).filter((url) => url.startsWith(DELEGATES)),
@@ -367,11 +371,13 @@ test('list keeps this Safe or every Safe, on this chain or every chain; it marks
       `not an owner)\n${by} ${OWNER.address} on every chain, every Safe\n`);
     routes.set(`GET ${DELEGATES}`, { status: 200, body: { results: [], next: 'more' } });
     const none = await runCli(['proposer', 'list', ...SCOPE]);
-    assert.equal(none.stdout, `No proposers of ${SAFE} on local or on every chain.\n`);
+    assert.equal(none.stdout, 'Not every registration was checked.\n');
     for (const what of ['this Safe', `owner ${OWNER.address}`]) {
-      assert.ok(none.stderr.includes(`safe: WARNING only the first 100 registrations of ${what} ` +
-        'are read.\n'), none.stderr);
+      assert.ok(none.stderr.includes(`safe: WARNING only 0 registrations of ${what} are read; ` +
+        'the service has more.\n'), none.stderr);
     }
+    assert.deepEqual((await cli(['proposer', 'list', ...SCOPE], {})).out.data,
+      { rows: [], complete: false });
   });
 
 test('list reads the registrations for every Safe of at most 20 owners', async () => {
@@ -379,11 +385,15 @@ test('list reads the registrations for every Safe of at most 20 owners', async (
     (_, i) => getAddress(`0x${(i + 1).toString(16).padStart(40, '0')}`));
   routes.set(`GET /api/v1/safes/${SAFE}/`, { status: 200, body: { owners } });
   const r = await cli(['proposer', 'list', ...SCOPE], {});
-  assert.deepEqual(r.out.data, { rows: [{ ...LISTED, delegatorIsOwner: false }] });
+  assert.deepEqual(r.out.data, { rows: [{ ...LISTED, delegatorIsOwner: false }],
+    complete: false });
   assert.deepEqual(sent('GET').map((s) => s.url).filter((url) => url.includes('delegator=')),
     owners.slice(0, 20).map((owner) => `${DELEGATES}?delegator=${owner}&limit=100`));
   assert.ok(r.stderr.includes('safe: WARNING only the registrations for every Safe of the first ' +
     '20 of 21 owners are read.\n'), r.stderr);
+  const text = await runCli(['proposer', 'list', ...SCOPE]);
+  assert.ok(text.stdout.endsWith(' is not an owner)\nNot every registration was checked.\n'),
+    text.stdout);
 });
 
 test('the zero address as --safe, which means every Safe, is a usage error', async () => {
@@ -405,12 +415,13 @@ test('remove: the proposer key signs its own removal, for one chain or every cha
     clearSeen();
     const r = await cli([...REMOVE, ...more, '--yes']);
     assert.deepEqual([r.code, r.out.data], [0, { mode: 'removed', delegate: DELEGATE,
-      delegator: OWNER.address, chainId, remaining: [] }], r.stderr);
+      delegator: OWNER.address, chainId, remaining: [], complete: true }], r.stderr);
     const { signature, ...body } = bodyOf('DELETE');
     assert.deepEqual(body, { delegate: DELEGATE, delegator: OWNER.address, chainId, safe: SAFE });
     assert.ok((await removedBy(signature, chainId)).includes(DELEGATE), String(chainId));
     assert.deepEqual(seen.map((s) => `${s.method} ${s.url}`), [`GET ${ABOUT}`,
-      `GET /api/v1/safes/${SAFE}/`, `DELETE ${DELEGATES}`, `GET ${READ_BACK}`]);
+      `GET /api/v1/safes/${SAFE}/`, `DELETE ${DELEGATES}`, `GET ${READ_BACK}`,
+      `GET ${DELEGATES}?delegator=${OWNER.address}&delegate=${DELEGATE}&limit=100`]);
   }
 });
 
@@ -431,12 +442,152 @@ test('remove names each registration that remains on this chain, also after a 40
   assert.deepEqual([none.code, none.out.error.code], [4, 'rejected']);
   assert.equal(none.out.error.message, `nothing to remove: no registration of ${DELEGATE} by ` +
     `${OWNER.address} for ${SAFE} on local ({"detail":"Not found."}).\n${warning}`);
-  assert.deepEqual(none.out.data, { remaining: [{ ...LISTED, chainId: null }] });
+  assert.deepEqual(none.out.data, { remaining: [{ ...LISTED, chainId: null }], complete: true });
   routes.set(`GET ${DELEGATES}`, { status: 200, body: { results: [ROW] } });
   const all = await cli([...REMOVE, '--all-chains', '--yes']);
   assert.equal(all.code, 4);
   assert.ok(all.out.error.message.endsWith(`\nWARNING ${DELEGATE} by ${OWNER.address} on chain ` +
     `${CHAIN_ID}, label "test" remains. Remove it with: ${command}`), all.out.error.message);
+});
+
+test('remove warns about a registration for every Safe, which this CLI cannot remove',
+  async () => {
+    routes.set(`GET /api/v1/safes/${SAFE}/`, { status: 200,
+      body: { owners: [OWNER.address, STRANGER.address] } });
+    routes.set(`GET ${DELEGATES}`, (request: Seen) => {
+      const by = new URL(request.url, 'http://stub').searchParams.get('delegator');
+      const rows = [{ ...ROW, safe: null, delegator: STRANGER.address, chainId: null }];
+      return { status: 200, body: { results: by === STRANGER.address ? rows : [] } };
+    });
+    const remaining = [{ ...LISTED, delegator: STRANGER.address, safe: null, chainId: null }];
+    const warning = `WARNING ${DELEGATE} by ${STRANGER.address} on every chain, every Safe, ` +
+      `label "test" remains and still lets ${DELEGATE} propose to ${SAFE}. This CLI cannot ` +
+      'remove a registration for every Safe.';
+    const r = await cli([...REMOVE, '--yes']);
+    assert.deepEqual([r.code, r.out.data.remaining, r.out.data.complete], [0, remaining, true],
+      r.stderr);
+    assert.ok(r.stderr.endsWith(`safe: ${warning}\n`), r.stderr);
+    routes.set(`DELETE ${DELEGATES}`, { status: 404, body: { detail: 'Not found.' } });
+    const none = await cli([...REMOVE, '--yes']);
+    assert.deepEqual([none.code, none.out.data], [4, { remaining, complete: true }]);
+    assert.ok(none.out.error.message.endsWith(`.\n${warning}`), none.out.error.message);
+  });
+
+test('remove fails when the read-back of the registrations for every Safe fails', async () => {
+  routes.set(`GET ${DELEGATES}`, (request: Seen) => (request.url.includes('delegator=')
+    ? { status: 500, body: {} } : { status: 200, body: { results: [] } }));
+  const r = await cli([...REMOVE, '--yes']);
+  assert.deepEqual([r.code, r.out.error.message.split('. Check')[0]],
+    [5, 'the service removed the registration, but the read-back failed']);
+});
+
+test('a 200 without a results array fails the read-back: {}, [], a string, an empty body',
+  async () => {
+    const bodies: [string, Reply, string][] = [
+      ['{}', { status: 200, body: {} }, 'delegator='],
+      ['[]', { status: 200, body: [] }, 'delegator='],
+      ['a string', { status: 200, body: '<html>challenge</html>' }, 'delegator='],
+      ['an empty body', { status: 200 }, 'delegator='],
+      ['{} for this Safe', { status: 200, body: {} }, 'safe=']];
+    for (const [name, reply, query] of bodies) {
+      routes.set(`GET ${DELEGATES}`, (request: Seen) =>
+        (request.url.includes(query) ? reply : { status: 200, body: { results: [] } }));
+      const r = await cli([...REMOVE, '--yes']);
+      const what = query === 'safe=' ? 'this Safe' : `owner ${OWNER.address}`;
+      assert.deepEqual([r.code, r.out.error.code], [5, 'server_error'], name);
+      assert.ok(r.out.error.message.startsWith('the service removed the registration, but the ' +
+        'read-back failed.'), name);
+      assert.ok(r.out.error.message.endsWith(`\nthe service gave no list of the registrations of ${
+        what}: the HTTP 200 body has no results array`), r.out.error.message);
+    }
+  });
+
+test('remove with more than 20 owners never says that the key may no longer propose',
+  async () => {
+    const owners = Array.from({ length: 21 },
+      (_, i) => getAddress(`0x${(i + 1).toString(16).padStart(40, '0')}`));
+    routes.set(`GET /api/v1/safes/${SAFE}/`, { status: 200, body: { owners } });
+    routes.set(`GET ${DELEGATES}`, { status: 200, body: { results: [] } });
+    const check = `safe proposer list --chain local --safe ${SAFE} --delegate ${DELEGATE}`;
+    const text = await runCli([...REMOVE, '--yes'], AS_DELEGATE);
+    assert.deepEqual([text.code, text.stdout], [0, 'Removed the registration on local. Not every ' +
+      `registration of the proposer was checked. Check with: ${check}\n`]);
+    assert.ok(text.stderr.includes('of the first 20 of 21 owners are read.\n'), text.stderr);
+    const r = await cli([...REMOVE, '--yes']);
+    assert.deepEqual([r.code, r.out.data.remaining, r.out.data.complete], [0, [], false]);
+    routes.set(`DELETE ${DELEGATES}`, { status: 404, body: { detail: 'Not found.' } });
+    const none = await cli([...REMOVE, '--yes']);
+    assert.deepEqual([none.code, none.out.data], [4, { remaining: [], complete: false }]);
+    assert.ok(none.out.error.message.endsWith(').\nNot every registration of the proposer was ' +
+      'checked.'), none.out.error.message);
+  });
+
+test('remove pages by the rows received: a service that caps limit at 50', async () => {
+  routes.set(`GET /api/v1/safes/${SAFE}/`, { status: 200,
+    body: { owners: [OWNER.address, STRANGER.address] } });
+  const other = (i: number) => ({ ...ROW, safe: getAddress(`0x${(0x9000 + i).toString(16)
+    .padStart(40, '0')}`), delegator: STRANGER.address, chainId: null });
+  const rows = [...Array.from({ length: 60 }, (_, i) => other(i)),
+    { ...ROW, safe: null, delegator: STRANGER.address, chainId: null },
+    ...Array.from({ length: 59 }, (_, i) => other(100 + i))];
+  routes.set(`GET ${DELEGATES}`, (request: Seen) => {
+    const q = new URL(request.url, 'http://stub').searchParams;
+    if (q.get('delegator') !== STRANGER.address) return { status: 200, body: { results: [] } };
+    const offset = Number(q.get('offset') ?? 0);
+    const end = offset + Math.min(Number(q.get('limit')), 50);
+    return { status: 200, body: { results: rows.slice(offset, end),
+      next: end < rows.length ? `https://elsewhere.example/next?offset=${end}` : null } };
+  });
+  const r = await cli([...REMOVE, '--yes']);
+  assert.deepEqual([r.code, r.out.data.remaining, r.out.data.complete], [0,
+    [{ ...LISTED, delegator: STRANGER.address, safe: null, chainId: null }], true], r.stderr);
+  const byStranger = `${DELEGATES}?delegator=${STRANGER.address}&delegate=${DELEGATE}&limit=100`;
+  assert.deepEqual(sent('GET').map((s) => s.url).filter((url) => url.includes(STRANGER.address)),
+    [byStranger, `${byStranger}&offset=50`, `${byStranger}&offset=100`]);
+});
+
+test('a cut read is not complete: 5 pages of one owner, or a page with a next but no rows',
+  async () => {
+    routes.set(`GET /api/v1/safes/${SAFE}/`, { status: 200,
+      body: { owners: [OWNER.address, STRANGER.address] } });
+    const row = { ...ROW, safe: null, delegator: STRANGER.address, chainId: null };
+    // A service that ignores offset: page 1 again, with a next, on the every-Safe read only.
+    routes.set(`GET ${DELEGATES}`, (request: Seen) => ({ status: 200,
+      body: request.url.includes(`delegator=${STRANGER.address}`)
+        ? { results: [row], next: 'more' } : { results: [] } }));
+    const r = await cli([...REMOVE, '--yes']);
+    assert.deepEqual([r.code, r.out.data.remaining.length, r.out.data.complete], [0, 5, false]);
+    assert.ok(r.stderr.includes(`safe: WARNING only 5 registrations of owner ${STRANGER.address} ` +
+      'are read; the service has more.\n'), r.stderr);
+    const byStranger = `delegator=${STRANGER.address}&delegate=${DELEGATE}&limit=100`;
+    assert.deepEqual(sent('GET').map((s) => s.url).filter((url) => url.includes(byStranger))
+      .map((url) => url.split(byStranger)[1]), ['', '&offset=1', '&offset=2', '&offset=3',
+      '&offset=4']);
+    routes.set(`GET ${DELEGATES}`, { status: 200, body: { results: [], next: 'more' } });
+    clearSeen();
+    const cut = await runCli([...REMOVE, '--yes'], AS_DELEGATE);
+    assert.equal(cut.code, 0);
+    assert.ok(cut.stdout.startsWith('Removed the registration on local. Not every registration'),
+      cut.stdout);
+    assert.ok(cut.stderr.includes('safe: WARNING only 0 registrations of this Safe are read; the ' +
+      'service has more.\n'), cut.stderr);
+    assert.deepEqual(sent('GET').map((s) => s.url).filter((url) => url.includes('safe=')),
+      [READ_BACK]);
+  });
+
+test('a row without a safe key is a malformed answer: remove and list fail', async () => {
+  const row = { delegate: DELEGATE, delegator: OWNER.address, chainId: null, label: 'x' };
+  routes.set(`GET ${DELEGATES}`, (request: Seen) => ({ status: 200,
+    body: { results: request.url.includes('delegator=') ? [row] : [] } }));
+  const why = `the service gave a registration of owner ${OWNER.address} whose safe is not an ` +
+    'address or null';
+  const r = await cli([...REMOVE, '--yes']);
+  assert.deepEqual([r.code, r.out.error.code], [5, 'server_error']);
+  assert.ok(r.out.error.message.startsWith('the service removed the registration, but the ' +
+    'read-back failed.'), r.out.error.message);
+  assert.ok(r.out.error.message.endsWith(`\n${why}`), r.out.error.message);
+  const listed = await cli(['proposer', 'list', ...SCOPE], {});
+  assert.deepEqual([listed.code, listed.out.error], [5, { code: 'server_error', message: why }]);
 });
 
 test('a Safe that the Transaction Service does not know on --chain is rejected', async () => {

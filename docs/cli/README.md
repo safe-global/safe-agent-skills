@@ -28,7 +28,7 @@ Transaction Builder files, see the [examples](../../examples/).
 | Exit code | Meaning |
 |---|---|
 | 0 | Success |
-| 2 | Bad input, or a local rule refused the command. Nothing was sent. |
+| 2 | Bad input, or a local rule refused the command. Nothing was signed, and nothing was written to a service. |
 | 3 | Rate limit or monthly quota reached. |
 | 4 | The service refused the request. |
 | 5 | Server or network error. For a write, the outcome is unknown. |

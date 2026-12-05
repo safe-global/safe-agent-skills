@@ -262,17 +262,18 @@ export function checkSafeChanges(changes: string[], allowed: boolean): void {
     '--allow-safe-changes.');
 }
 
-function dryRun(io: Io, body: Stored, hash: Hex, s: DelegateStatus, shown: Shown) {
-  const flag = shown.changes.length > 0 ? NEEDS_FLAG : '';
+function dryRun(io: Io, p: Plan, allowed: boolean) {
+  const { body, hash, status: s } = p;
+  const flag = p.changes.length > 0 && !allowed ? NEEDS_FLAG : '';
   const next = `run again without --dry-run and with --expect-hash ${hash}${flag}`;
   io.err(`safe: to send, ${next}\n`);
   io.err('safe: dry run only; nothing was signed or sent.\n');
-  const data = { mode: 'dry-run', safeTxHash: hash, summary: shown.summary,
-    safeChanges: shown.changes, risks: shown.risks,
-    ...(shown.executedBefore && { executedBefore: shown.executedBefore }),
+  const data = { mode: 'dry-run', safeTxHash: hash, summary: p.summary,
+    safeChanges: p.changes, risks: p.risks,
+    ...(p.executedBefore && { executedBefore: p.executedBefore }),
     delegate: { status: s.kind, message: s.message },
     request: { method: 'POST', path: MULTISIG, body }, next: { expectHash: hash } };
-  return { data, text: [...shown.summary,
+  return { data, text: [...p.summary,
     `Dry run only; nothing was signed or sent. To send, ${next}.`] };
 }
 
@@ -484,7 +485,7 @@ async function propose(values: Values, ctx: Context): Promise<Result> {
     { change, batches, list }, delegate), change !== null, list);
   const { t, hash, body, status } = plan;
   checkExpectedHash(o.expectHash, hash, plan.nonce);
-  if (o.dryRun) return dryRun(ctx.io, body, hash, status, plan);
+  if (o.dryRun) return dryRun(ctx.io, plan, o.allowSafeChanges);
   checkSafeChanges(plan.changes, o.allowSafeChanges);
   if (status.kind === 'not-registered') throw new CliError('rejected', status.message);
   if (!ctx.yes && !(await ctx.io.confirm(QUESTION))) {

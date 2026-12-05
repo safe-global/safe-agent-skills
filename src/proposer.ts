@@ -22,10 +22,12 @@ const EVERY_CHAIN = 0;
 const HOUR_S = 3600;
 const LABEL_MAX_CHARS = 50;
 const ROWS_MAX = 100;
+const PAGES_MAX = 5;
 const MAX_OWNERS_READ = 20;
 const DEFAULT_LABELS: Record<App, string> = { cli: 'safe-cli', skill: 'safe-agent-skill' };
 const SIGNATURE_RE = /^0x[0-9a-fA-F]{130}$/;
 const CLOCK = 'Check the system clock, and sign again after the hour starts.';
+const UNCHECKED = 'Not every registration of the proposer was checked.';
 // A newline or a line separator adds a line to the text output; a bidi mark reorders it.
 const LABEL_UNSAFE_RE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
 const KEY_DIR_MODE = 0o700;
@@ -53,10 +55,15 @@ type Row = { delegate: string; delegator: string; label: string | null; chainId:
   safe: string | null; delegatorIsOwner: boolean };
 type ServiceRow = { delegate: string; delegator: string; label: string | null;
   safe: string | null; chainId: string | number | null };
+/** A row whose safe is an address or null: a missing safe would drop a registration unseen. */
+const isRow = (row: unknown): row is ServiceRow => typeof row === 'object' && row !== null &&
+  'safe' in row && (row.safe === null || typeof row.safe === 'string');
 /** filter: the query text of an optional proposer, as "&delegate=0x…", else empty. */
 type Query = { s: Scope; chainId: number; owners: string[]; filter: string };
 type Registration = { s: Scope; delegate: Address; delegator: Address; signature: Hex;
   label: string };
+/** complete: no limit cut the read. */
+type Found = { rows: Row[]; complete: boolean };
 
 const iso = (seconds: number) => new Date(seconds * 1000).toISOString().replace('.000Z', 'Z');
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
@@ -252,36 +259,61 @@ function asRow(row: ServiceRow, owners: string[]): Row {
     delegatorIsOwner: owns(owners, row.delegator) };
 }
 
-/** One page of registrations. The chainId filter of the service is exact: none is sent. */
-async function page(ctx: Context, chain: string, query: string, what: string) {
-  const body = await read<{ results?: ServiceRow[]; next?: unknown } | null>(chain,
-    `${DELEGATES}?${query}&limit=${ROWS_MAX}`);
-  if (body?.next) {
-    ctx.io.err(`safe: WARNING only the first ${ROWS_MAX} registrations of ${what} are read.\n`);
+/** The registrations of a query, at most PAGES_MAX pages; complete: no page is left. The next
+ * page starts after the rows received: the next URL of the service is never fetched. A page with
+ * a next but no rows ends the read. The chainId filter of the service is exact: none is sent. */
+async function pages(ctx: Context, chain: string, query: string, what: string) {
+  const results: ServiceRow[] = [];
+  for (let n = 0; n < PAGES_MAX; n++) {
+    const offset = n === 0 ? '' : `&offset=${results.length}`;
+    const body = await read<{ results?: unknown[]; next?: unknown } | null>(chain,
+      `${DELEGATES}?${query}&limit=${ROWS_MAX}${offset}`);
+    if (!Array.isArray(body?.results)) {
+      throw new CliError('server_error', `the service gave no list of the registrations of ${
+        what}: the HTTP 200 body has no results array`);
+    }
+    if (!body.results.every(isRow)) {
+      throw new CliError('server_error', `the service gave a registration of ${what} whose ` +
+        'safe is not an address or null');
+    }
+    results.push(...body.results);
+    if (!body.next) return { results, complete: true };
+    if (body.results.length === 0) break;
   }
-  return body?.results ?? [];
+  ctx.io.err(`safe: WARNING only ${results.length} registrations of ${what} are read; the ` +
+    'service has more.\n');
+  return { results, complete: false };
 }
 
 /** The registrations scoped to this Safe, on this chain or every chain. */
-async function safeRows(ctx: Context, q: Query): Promise<Row[]> {
-  const found = await page(ctx, q.s.chain, `safe=${q.s.safe}${q.filter}`, 'this Safe');
-  return found.filter((row) => row.safe !== null && same(row.safe, q.s.safe) &&
-    thisChain(row, q.chainId)).map((row) => asRow(row, q.owners));
+async function safeRows(ctx: Context, q: Query): Promise<Found> {
+  const found = await pages(ctx, q.s.chain, `safe=${q.s.safe}${q.filter}`, 'this Safe');
+  return { rows: found.results.filter((row) => row.safe !== null && same(row.safe, q.s.safe) &&
+    thisChain(row, q.chainId)).map((row) => asRow(row, q.owners)), complete: found.complete };
 }
 
 /** A safe filter misses the registrations for every Safe, so they are read by owner. */
-async function everySafeRows(ctx: Context, q: Query): Promise<Row[]> {
-  if (q.owners.length > MAX_OWNERS_READ) {
+async function everySafeRows(ctx: Context, q: Query): Promise<Found> {
+  let complete = q.owners.length <= MAX_OWNERS_READ;
+  if (!complete) {
     ctx.io.err('safe: WARNING only the registrations for every Safe of the first ' +
       `${MAX_OWNERS_READ} of ${q.owners.length} owners are read.\n`);
   }
   const rows: Row[] = [];
   for (const owner of q.owners.slice(0, MAX_OWNERS_READ)) {
-    const found = await page(ctx, q.s.chain, `delegator=${owner}${q.filter}`, `owner ${owner}`);
-    rows.push(...found.filter((row) => row.safe === null && same(row.delegator, owner) &&
+    const found = await pages(ctx, q.s.chain, `delegator=${owner}${q.filter}`, `owner ${owner}`);
+    complete &&= found.complete;
+    rows.push(...found.results.filter((row) => row.safe === null && same(row.delegator, owner) &&
       thisChain(row, q.chainId)).map((row) => asRow(row, q.owners)));
   }
-  return rows;
+  return { rows, complete };
+}
+
+/** The registrations of this Safe, then those for every Safe: list and remove read the same. */
+async function proposerRows(ctx: Context, q: Query): Promise<Found> {
+  const own = await safeRows(ctx, q);
+  const every = await everySafeRows(ctx, q);
+  return { rows: [...own.rows, ...every.rows], complete: own.complete && every.complete };
 }
 
 async function add(values: Values, ctx: Context): Promise<Result> {
@@ -300,7 +332,7 @@ async function add(values: Values, ctx: Context): Promise<Result> {
   const error = registrationError(reply);
   if (error !== null) throw error;
   const q = { s: r.s, chainId, owners, filter: `&delegate=${r.delegate}` };
-  const rows = await safeRows(ctx, q)
+  const { rows } = await safeRows(ctx, q)
     .catch((cause: unknown) => { throw readBackFailed(cause, check); });
   if (!rows.some((row) => same(row.delegate, r.delegate))) {
     ctx.io.err(`safe: WARNING the read-back shows no registration of ${r.delegate}. Check ` +
@@ -317,9 +349,11 @@ async function list(values: Values, ctx: Context): Promise<Result> {
   const filter = values.delegate === undefined ? '' : `&delegate=${addressOf(values, 'delegate')}`;
   const chainId = await chainIdOf(s.chain);
   const q: Query = { s, chainId, owners: await ownersOf(s), filter };
-  const rows = [...await safeRows(ctx, q), ...await everySafeRows(ctx, q)];
-  const none = `No proposers of ${s.safe} on ${s.chain} or on every chain.`;
-  return { data: { rows }, text: rows.length === 0 ? [none] : rows.map(rowLine) };
+  const { rows, complete } = await proposerRows(ctx, q);
+  const text = rows.map(rowLine);
+  if (!complete) text.push('Not every registration was checked.');
+  if (text.length === 0) text.push(`No proposers of ${s.safe} on ${s.chain} or on every chain.`);
+  return { data: { rows, complete }, text };
 }
 
 /** A refusal other than a 404 stops the run; a 404 means that no registration matched. */
@@ -334,22 +368,39 @@ function removalError(reply: Reply): CliError | null {
 const removeCommand = (s: Scope, row: Row) => `safe proposer remove --chain ${s.chain} --safe ` +
   `${s.safe} --delegator ${row.delegator}${row.chainId === null ? ' --all-chains' : ''}`;
 
-/** The registrations of the proposer for this Safe on this chain or every chain, read after the
- * DELETE. A 404 removed nothing: it is an error that names them. */
-async function leftAfter(ctx: Context, q: Query, reply: Reply, searched: string, check: string) {
+/** The registrations of the proposer that still let it propose to this Safe, read after the
+ * DELETE. remove sends the Safe, so it cannot remove one for every Safe. A 404 removed nothing:
+ * it is an error that names them. */
+async function leftAfter(ctx: Context, q: Query, reply: Reply, searched: string,
+  check: string): Promise<Found> {
   const removed = reply.status !== 404;
-  const rows = await safeRows(ctx, q).catch((cause: unknown) => {
+  const left = await proposerRows(ctx, q).catch((cause: unknown) => {
     throw readBackFailed(cause, check, removed ? 'the service removed the registration'
       : 'the service removed nothing (HTTP 404)');
   });
-  const lines = rows.map((row) =>
-    `WARNING ${rowLine(row)} remains. Remove it with: ${removeCommand(q.s, row)}`);
+  const lines = left.rows.map((row) => `WARNING ${rowLine(row)} remains${row.safe === null
+    ? ` and still lets ${row.delegate} propose to ${q.s.safe}. This CLI cannot remove a ` +
+      'registration for every Safe.'
+    : `. Remove it with: ${removeCommand(q.s, row)}`}`);
   if (!removed) {
     throw new CliError('rejected', [`nothing to remove: no registration of ${searched} ` +
-      `(${JSON.stringify(reply.body)}).`, ...lines], { data: { remaining: rows } });
+      `(${JSON.stringify(reply.body)}).`, ...lines, ...(left.complete ? [] : [UNCHECKED])],
+    { data: { remaining: left.rows, complete: left.complete } });
   }
   for (const line of lines) ctx.io.err(`safe: ${line}\n`);
-  return rows;
+  return left;
+}
+
+/** The last line of remove: "may no longer propose" only after a complete read-back that
+ * found nothing. */
+function doneLine(s: Scope, delegate: Address, left: Found, check: string): string {
+  if (left.complete && left.rows.length === 0) {
+    return `Removed: ${delegate} may no longer propose to ${s.safe} on ${where(s)}.`;
+  }
+  const remain = left.rows.length === 0 ? '' : `, but ${left.rows.length} other ` +
+    `registration(s) of ${delegate} for ${s.safe} remain`;
+  const unchecked = left.complete ? '' : ` ${UNCHECKED} Check with: ${check}`;
+  return `Removed the registration on ${where(s)}${remain}.${unchecked}`;
 }
 
 /** The proposer key signs its own removal; no owner signs, and the key must not own the Safe. */
@@ -373,12 +424,9 @@ async function remove(values: Values, ctx: Context): Promise<Result> {
   if (error !== null) throw error;
   const q = { s, chainId: id, owners, filter: `&delegate=${delegate}` };
   const searched = `${delegate} by ${delegator} for ${s.safe} on ${where(s)}`;
-  const rows = await leftAfter(ctx, q, reply, searched, check);
-  const done = rows.length === 0
-    ? `Removed: ${delegate} may no longer propose to ${s.safe} on ${where(s)}.`
-    : `Removed the registration on ${where(s)}, but ${rows.length} other registration(s) of ` +
-      `${delegate} for ${s.safe} remain.`;
-  return { data: { mode: 'removed', delegate, delegator, chainId, remaining: rows }, text: [done] };
+  const left = await leftAfter(ctx, q, reply, searched, check);
+  return { data: { mode: 'removed', delegate, delegator, chainId, remaining: left.rows,
+    complete: left.complete }, text: [doneLine(s, delegate, left, check)] };
 }
 
 /** A new proposer key in a file that only its owner can read; it prints only the address. */

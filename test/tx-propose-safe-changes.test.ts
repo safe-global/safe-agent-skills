@@ -42,6 +42,14 @@ test('a dry run of a change of the Safe exits 0 and lists it in safeChanges', as
   assert.equal(posts().length, 0);
 });
 
+test('a dry run with --allow-safe-changes does not ask for --allow-safe-changes', async () => {
+  const r = await cli([...withTo(DRY_RUN, SAFE), ...SELF_DATA, '--allow-safe-changes']);
+  assert.deepEqual([r.code, r.out.data.safeChanges], [0, [SELF]]);
+  assert.ok(r.stderr.endsWith(`--expect-hash ${String(r.out.data.safeTxHash)}\n` +
+    'safe: dry run only; nothing was signed or sent.\n'), r.stderr);
+  assert.equal(posts().length, 0);
+});
+
 test('a tx build batch is proposed as is; an unlimited approval warns and never refuses',
   async () => {
     const token = getAddress(`0x${'1c'.repeat(20)}`);

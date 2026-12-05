@@ -190,6 +190,37 @@ test('one setup on 3 chains, owners in another order: the same bytes on each run
     blocks: { basesep: '4660', gno: '4660', sep: '4660' }, counted: false, file: null } });
 });
 
+test('every chain: a count line, no absent key; the names on stderr and in --json', async () => {
+  const all = Object.entries(CHAINS);
+  const count = (absent: number) => `\n# safe-cli ${VERSION} read its ${all.length} chains; the ` +
+    `Safe has no code on ${absent} of them.\nsafe: "${SAFE}"\nread: "all"\n`;
+  const noCode = (stderr: string) => stderr.split('\n').filter((l) => l.includes('no code on'));
+  world = { [SEP]: { [SAFE]: SAFE_141 }, [GNO]: { [SAFE]: SAFE_141 } };
+  const absent = all.map(([slug]) => slug).filter((slug) => slug !== 'gno' && slug !== 'sep')
+    .toSorted();
+  for (const args of [[], ['--chains', 'all']]) {
+    const r = await exportSetup(args);
+    assert.equal(r.code, 0, r.stderr);
+    assert.ok(r.stdout.startsWith(`${HEADER}${count(absent.length)}`), r.stdout);
+    assert.ok(r.stdout.endsWith('\ndifferences: {}\n'), r.stdout);
+    assert.deepEqual(noCode(r.stderr), [`safe: no code on ${absent.length} chains: ${
+      absent.join(', ')}`]);
+  }
+  assert.deepEqual((await json([])).out.data.absent, absent);
+  const named = await exportSetup(['--chains', 'sep,eth']);
+  assert.ok(named.stdout.endsWith('\ndifferences: {}\nabsent:\n  - "eth"\n'), named.stdout);
+  assert.deepEqual([named.stdout.includes(' read its '), noCode(named.stderr)], [false, []]);
+  world = Object.fromEntries(all.filter(([slug]) => slug !== 'gno')
+    .map(([, id]) => [id, { [SAFE]: SAFE_141 }]));
+  const one = await exportSetup([]);
+  assert.ok(one.stdout.startsWith(`${HEADER}${count(1)}`), one.stdout);
+  assert.deepEqual(noCode(one.stderr), ['safe: no code on 1 chain: gno']);
+  world = Object.fromEntries(all.map(([, id]) => [id, { [SAFE]: SAFE_141 }]));
+  const none = await exportSetup([]);
+  assert.ok(none.stdout.startsWith(`${HEADER}${count(0)}`), none.stdout);
+  assert.deepEqual(noCode(none.stderr), []);
+});
+
 test('differences: threshold, an extra owner, a module, a guard, a module guard', async () => {
   world = { [SEP]: { [SAFE]: SAFE_141 },
     [GNO]: { [SAFE]: { ...SAFE_141, owners: [C, B, A], threshold: 1, modules: [M1], guard: D } },

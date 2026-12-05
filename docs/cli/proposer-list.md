@@ -5,7 +5,9 @@
 `safe proposer list` lists the proposers of a Safe: those for this chain, those for every chain,
 and those that an owner registered for every Safe. A row counts only while its delegator is an
 owner of the Safe; the list marks the other rows inactive. It reads only. `--delegate` keeps the
-rows of one proposer.
+rows of one proposer. When a limit cuts the read (more than 20 owners, more than 5 pages in one
+query, or a page with a `next` but no rows), the last line is "Not every registration was
+checked.", never "No proposers", and `--json` has `complete: false`.
 
 ## Help
 

@@ -112,7 +112,10 @@ node safe.mjs proposer list --chain sep --safe "$SAFE"
 
 It lists the registrations for this Safe and for every Safe, on this chain and on every chain.
 `--delegate "$DELEGATE"` keeps the rows of one delegate. A row counts only while its delegator is
-an owner of the Safe; the list marks the other rows inactive. A row has no expiry date.
+an owner of the Safe; the list marks the other rows inactive. A row has no expiry date. When a
+limit cuts the read, the last line is "Not every registration was checked." (`complete` is false
+with `--json`): the rows shown are not all the rows. Tell the user, and do not report "no
+proposers".
 
 ## Remove
 
@@ -127,13 +130,16 @@ node safe.mjs proposer remove --chain sep --safe "$SAFE" --delegator "$OWNER" \
   `--all-chains`. `--delegator` is the owner who registered the delegate.
 - Then the CLI reads the registrations of the delegate for this Safe again. Each one that
   remains on this chain or on every chain gets a `WARNING` line with the command that removes
-  it (`data.remaining` with `--json`).
+  it (`data.remaining` with `--json`). A registration that an owner made for every Safe also
+  gets a `WARNING`: this CLI cannot remove it. When a limit cuts the read, the last line says
+  that not every registration was checked (`data.complete` is false): run Check.
 - HTTP 404 (exit code 4): the CLI says "nothing to remove", with these `WARNING` lines. Another
   refusal (exit code 4) quotes the service. A rate limit exits 3. After a server or network
   error (exit code 5), the outcome is unknown: run Check.
 - When the key leaks, run Check with `--delegate "$DELEGATE"` on each chain of the Safe and
   remove each row for this Safe that it shows: its owner is `--delegator`, and a row on every
-  chain needs `--all-chains`. Then Check must show no row of the delegate.
+  chain needs `--all-chains`. Then Check must show no row of the delegate for this Safe. This
+  CLI cannot remove a row for every Safe: tell the user that it remains.
 - When no row remains, the delegate cannot propose to this Safe. Its pending proposals stay in
   the queue, and the delegate key can no longer delete them: the owner who registered it can.
 

@@ -138,7 +138,8 @@ With `--json`, stdout holds exactly one JSON object: `{"ok": true, "data": …}`
 `node safe.mjs manifest` lists every option, exit code and error code.
 
 - 0: success.
-- 2 (`usage`, `refused`): bad input, or a local rule refused the run. Nothing was sent.
+- 2 (`usage`, `refused`): bad input, or a local rule refused the run. Nothing was signed, and
+  nothing was written to a service.
 - 3 (`rate_limited`, `quota_exhausted`): a rate limit or the monthly quota. Wait until the
   printed time.
 - 4 (`rejected`): the service refused, for example a delegate that is not registered for this

@@ -5,9 +5,12 @@
 `safe proposer remove` removes the registration of a proposer for a Safe: the one for this chain,
 or with `--all-chains` the one for every chain. The proposer key signs its own removal, so no owner
 signs it; `--delegator` names the owner that registered it. After the removal, the CLI reads the
-registrations of this proposer for this Safe again, and warns about each one that remains. A
-registration for every Safe is not read back, so check with `safe proposer list`. It writes: in a
-terminal it shows a summary and asks, and with `--json` or without a terminal it needs `--yes`.
+registrations of this proposer for this Safe again, and those that an owner made for every Safe.
+It warns about each one that remains. It cannot remove a registration for every Safe, and its
+warning says so. When a limit cuts this read (more than 20 owners, more than 5 pages in one
+query, or a page with a `next` but no rows), the last line says that not every registration
+was checked, and `data.complete` is false. It writes: in a terminal it shows a summary and asks,
+and with `--json` or without a terminal it needs `--yes`.
 
 ## Help
 

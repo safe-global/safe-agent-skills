@@ -16,6 +16,7 @@ import { brokenOwnerRule } from './owner.ts';
 import { quote, rpc } from './rpc.ts';
 import type { RpcEndpoint } from './rpc.ts';
 import { VERSION_RE, address, option, resultOf } from './simulate.ts';
+import { VERSION } from './version.ts';
 
 type Deployed = Extract<ChainState, { status: 'deployed' }>;
 /** A deployed chain and the RPC of its lookup. */
@@ -256,9 +257,10 @@ function nestedDifferences(chains: ChainSetup[]): YamlMap {
   return out;
 }
 
-/** read: the chains that were asked for; absent: those of them where the Safe has no code. */
+/** read: the chains that were asked for; absent: those of them where the Safe has no code, or
+ * undefined when every chain is read: each change of CHAINS would change the file. */
 function documentOf(safe: Address, read: Scope['read'], chains: ChainSetup[],
-  absent: string[]): YamlMap {
+  absent: string[] | undefined): YamlMap {
   const differences = differ(chains.map((c) => [c.chain, c.setup]));
   const nested = nestedDifferences(chains);
   if (Object.keys(nested).length > 0) differences.nested = nested;
@@ -382,6 +384,17 @@ export async function countRun(io: Io, safe: Address, chains: ChainSetup[],
   return false;
 }
 
+/** The comment line of an every-chain file: the CLI version and the counts, not the names, so
+ * that a change of CHAINS changes this line only. stderr names the chains with no code. */
+function everyChainLine(io: Io, read: number, absent: string[]): string {
+  if (absent.length > 0) {
+    io.err(`safe: no code on ${absent.length} chain${absent.length === 1 ? '' : 's'}: ${
+      absent.join(', ')}\n`);
+  }
+  return `# safe-cli ${VERSION} read its ${read} chains; the Safe has no code on ` +
+    `${absent.length} of them.`;
+}
+
 async function exportRun(safe: Address, scope: Scope, file: string | null,
   ctx: Context): Promise<Result> {
   const reads = await lookupAt(safe, scope.slugs, { api: false });
@@ -393,8 +406,10 @@ async function exportRun(safe: Address, scope: Scope, file: string | null,
   }
   const absent = reads.flatMap(({ state: c }) => (c.status === 'absent' ? [c.chain] : []))
     .toSorted();
-  const doc = documentOf(safe, scope.read, chains, absent);
-  const lines = [...HEADER, ...emit(doc, '')];
+  const named = scope.read !== 'all';
+  const doc = documentOf(safe, scope.read, chains, named ? absent : undefined);
+  const header = named ? HEADER : [...HEADER, everyChainLine(ctx.io, reads.length, absent)];
+  const lines = [...header, ...emit(doc, '')];
   if (file !== null) {
     writeNew(file, `${lines.join('\n')}\n`);
     ctx.io.err(`safe: wrote ${file}\n`);
@@ -404,7 +419,7 @@ async function exportRun(safe: Address, scope: Scope, file: string | null,
   // The read of the hosted API counts the run: only a run with its output done makes it.
   const counted = await countRun(ctx.io, safe, chains);
   const blocks = Object.fromEntries(chains.map((c) => [c.chain, String(c.block)]));
-  return { data: { ...doc, blocks, counted, file }, text: [] };
+  return { data: { ...doc, absent, blocks, counted, file }, text: [] };
 }
 
 /** Runs the command: every request of the run carries the export comment. */
