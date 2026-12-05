@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
+import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { encodeAbiParameters, encodeFunctionData, getAddress, parseAbi } from 'viem';
@@ -87,16 +88,18 @@ function route(hit: Hit): Reply {
   return reply === undefined ? BAD : reply(hit.params ?? []);
 }
 
-const server = createServer(async (req, res) => {
+async function handle(req: IncomingMessage, res: ServerResponse) {
   let text = '';
-  for await (const chunk of req) text += chunk;
+  for await (const chunk of req) text += String(chunk);
   const rpc: { method?: string; params?: unknown[] } = text ? JSON.parse(text) : {};
   const hit = { path: req.url ?? '', ...rpc };
   hits.push(hit);
   const reply = route(hit);
   res.writeHead(reply.status ?? 200, { 'content-type': 'application/json' });
   res.end(JSON.stringify(reply.body));
-}).listen(0, '127.0.0.1');
+}
+
+const server = createServer((req, res) => { void handle(req, res); }).listen(0, '127.0.0.1');
 await once(server, 'listening');
 const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 const host = new URL(origin).host;
@@ -112,7 +115,7 @@ async function owner(over: Flags) {
   const flags: Flags = { chain: 'sep', safe: SAFE, 'rpc-url': `${origin}/rpc`, ...over };
   const argv = Object.entries(flags).flatMap(([k, v]) => (v === true ? [`--${k}`] : [`--${k}`, v]));
   const io = { stdout: '', isTTY: false, out: (text: string) => { io.stdout += text; },
-    err: (text: string) => { io.stdout += text; }, confirm: async () => false };
+    err: (text: string) => { io.stdout += text; }, confirm: () => Promise.resolve(false) };
   const code = await main(['tx', 'owner', ...argv], COMMANDS, io);
   return { code, stdout: io.stdout };
 }
@@ -200,7 +203,7 @@ test('changeThreshold: from 1 to the owner count', () => {
   }
   assert.deepEqual(ownerChange(s, { threshold: 3 }).summary, ['Change: changeThreshold(' +
     '_threshold 3)', `Owners before (3): ${A}, ${B}, ${C}`, `Owners after (3): ${A}, ${B}, ${C}`,
-    'Threshold: 2 -> 3']);
+  'Threshold: 2 -> 3']);
 });
 
 test('a change that the Safe would revert is refused, with the reason', () => {
@@ -385,12 +388,12 @@ test('node src/cli.ts tx owner --json prints one JSON line', async () => {
     '--swap', `${A}:${D}`, '--rpc-url', `${origin}/rpc`, '--json'],
   { stdio: ['ignore', 'pipe', 'pipe'] });
   let stdout = '';
-  child.stdout.on('data', (chunk: Buffer) => (stdout += chunk));
+  child.stdout.on('data', (chunk: Buffer) => (stdout += String(chunk)));
   assert.deepEqual(await once(child, 'close'), [0, null]);
   const data = `0xe318b52b${word(SENTINEL)}${word(A)}${word(D)}`;
   assert.equal(stdout, `{"ok":true,"data":{"chain":"sep","chainId":11155111,"safe":"${SAFE}",` +
     `"block":"9059393","version":"1.4.1","owners":["${A}","${B}","${C}"],"threshold":2,` +
-    `"change":{"method":` +
+    '"change":{"method":' +
     `"swapOwner","args":{"prevOwner":"${SENTINEL}","oldOwner":"${A}","newOwner":"${D}"},` +
     `"ownersAfter":["${D}","${B}","${C}"],"thresholdAfter":2},"prevOwner":"${SENTINEL}",` +
     `"safeTx":{"to":"${SAFE}","value":"0","data":"${data}","operation":0}}}\n`);

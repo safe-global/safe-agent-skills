@@ -7,4 +7,4 @@ import { join } from 'node:path';
  * reads or writes the config of the user. */
 export const CONFIG_HOME = mkdtempSync(join(tmpdir(), 'safe-config-'));
 process.env.XDG_CONFIG_HOME = CONFIG_HOME;
-after(() => rmSync(CONFIG_HOME, { recursive: true, force: true }));
+after(() => { rmSync(CONFIG_HOME, { recursive: true, force: true }); });

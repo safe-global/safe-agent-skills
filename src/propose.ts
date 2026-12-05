@@ -203,8 +203,9 @@ const atNonce = (t: Target, nonce: number) =>
   `/queue/api/v1/safes/${t.safe}/multisig-transactions?chainId=${t.chainId}&nonce=${nonce}` +
   '&executed=false';
 
-async function pickNonce(t: Target, safeNonce: number, wanted?: string):
-  Promise<{ nonce: number; kind: NonceKind }> {
+async function pickNonce(
+  t: Target, safeNonce: number, wanted?: string,
+): Promise<{ nonce: number; kind: NonceKind }> {
   if (wanted !== undefined) {
     const nonce = guard('usage', () => wantedNonce(wanted, safeNonce));
     const pending = await read<{ count?: number; results?: unknown[] }>(t.chain, atNonce(t, nonce));
@@ -248,7 +249,7 @@ export function writeSummary(io: Io, tx: SafeTx, shown: Shown): void {
 /** Stops unless the transaction hashes to the safeTxHash that --expect-hash gives. */
 function checkExpectedHash(expected: string | undefined, hash: Hex, nonce: number): void {
   if (expected === undefined || expected.toLowerCase() === hash.toLowerCase()) return;
-  throw new CliError('refused', `the transaction is not the one of the dry run: --expect-hash ` +
+  throw new CliError('refused', 'the transaction is not the one of the dry run: --expect-hash ' +
     `is ${expected}, it now hashes to ${hash} (nonce ${nonce}). Nothing was signed or sent. Run ` +
     'the dry run again and check its summary.');
 }
@@ -280,10 +281,12 @@ const checkLines = (hash: Hex, link: string | null) => [`  safeTxHash: ${hash}`,
   ...(link === null ? [] : [`  Safe{Wallet}: ${link}`]), `  Check: GET ${MULTISIG}/${hash}`];
 
 function unknownOutcome(cause: CliError, check: string[], rerun: string): CliError {
-  return new CliError(cause.code, ['the outcome is unknown: the service may have stored the ' +
-    'proposal.', ...check, '  200: it is proposed. 404: it is not.',
+  return new CliError(cause.code, [
+    'the outcome is unknown: the service may have stored the proposal.', ...check,
+    '  200: it is proposed. 404: it is not.',
     `  Run it again only with ${rerun}: a stored proposal then gives mode exists. A run ` +
-    'without them can take the next nonce and propose a second transaction.', ...cause.lines]);
+      'without them can take the next nonce and propose a second transaction.', ...cause.lines,
+  ]);
 }
 
 /** A read-back that failed after the service stored the proposal; mode: by this run or before. */
@@ -298,14 +301,16 @@ export class ReadBackError extends CliError {
 
 function readBackFailed(cause: unknown, check: string[], mode: 'sent' | 'exists') {
   const kept = cause instanceof CliError && READ_BACK_EXITS.has(cause.exit);
-  return new ReadBackError(kept ? cause.code : 'server_error', ['proposed: the service stored ' +
-    'the proposal, but the read-back failed. Do not propose it again.', ...check,
-    ...linesOf(cause)], { mode, why: linesOf(cause).join(' ') });
+  return new ReadBackError(kept ? cause.code : 'server_error', [
+    'proposed: the service stored the proposal, but the read-back failed. Do not propose it ' +
+      'again.', ...check, ...linesOf(cause),
+  ], { mode, why: linesOf(cause).join(' ') });
 }
 
 /** After a stored proposal every read-back failure exits 5, except a 429 (3). */
-async function readBack(chain: string, hash: Hex, mode: 'sent' | 'exists', check: string[]):
-  Promise<Stored> {
+async function readBack(
+  chain: string, hash: Hex, mode: 'sent' | 'exists', check: string[],
+): Promise<Stored> {
   const reply = await call(chain, 'GET', `${MULTISIG}/${hash}`)
     .catch((error: unknown) => { throw readBackFailed(error, check, mode); });
   const error = failure(reply);

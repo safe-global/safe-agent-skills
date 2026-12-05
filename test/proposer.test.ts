@@ -60,7 +60,7 @@ async function cli(args: string[], env: Record<string, string> = AS_DELEGATE) {
 /** Runs main() as in a terminal; answer is what the user types, [] for the end of the input. */
 async function inTerminal(args: string[], answer: string[]) {
   let stderr = '';
-  const screen = new PassThrough().on('data', (chunk: Buffer) => { stderr += chunk; });
+  const screen = new PassThrough().on('data', (chunk: Buffer) => { stderr += String(chunk); });
   const io: Io = { isTTY: true, out: () => {}, err: (text) => { stderr += text; },
     confirm: (question) => ask(question, Readable.from(answer), screen) };
   const env = { ...serviceEnv(), ...AS_DELEGATE };
@@ -114,7 +114,7 @@ test('typed-data: the proposer from the key or --delegate; --all-chains signs ch
     const r = await cli(['proposer', 'typed-data', ...SCOPE]);
     assert.equal(r.code, 0, r.stderr);
     const { typedData, ...rest } = r.out.data;
-    const { totp } = typedData.message;
+    const totp: number = typedData.message.totp;
     assert.ok([0, 1].includes(totpAt(Date.now() / 1000) - totp), String(totp));
     assert.deepEqual(rest, { delegate: DELEGATE, chainId: CHAIN_ID, safe: SAFE,
       deadline: (totp + 2) * 3600 });
@@ -132,7 +132,8 @@ test('typed-data: the proposer from the key or --delegate; --all-chains signs ch
     const shown = JSON.parse(text.stdout.slice(0, at));
     assert.equal(text.stdout.slice(0, at), JSON.stringify(shown, null, 2));
     assert.deepEqual([shown.types, shown.domain], [typedData.types, typedData.domain]);
-    const until = new Date((shown.message.totp + 2) * 3600_000).toISOString()
+    const shownTotp: number = shown.message.totp;
+    const until = new Date((shownTotp + 2) * 3600_000).toISOString()
       .replace('.000Z', 'Z');
     assert.equal(text.stdout.slice(at + 1), 'Sign with eth_signTypedData_v4 as an owner of ' +
       `${SAFE}. Valid until ${until}.\n`);
@@ -146,7 +147,7 @@ test('the typed data for every chain hashes to a pinned EIP-712 hash', async () 
   mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 11, 1, 12, 34, 56) });
   let stdout = '';
   const io: Io = { isTTY: false, out: (text) => { stdout += text; }, err: () => {},
-    confirm: async () => false };
+    confirm: () => Promise.resolve(false) };
   try {
     const code = await main(['proposer', 'typed-data', '--chain', 'sep', '--safe', SAFE,
       '--delegate', getAddress(`0x${'d1'.repeat(20)}`), '--all-chains', '--json'], COMMANDS, io);
@@ -293,7 +294,7 @@ test('every outcome of the registration POST and of the read-back', async (t) =>
     ['201', { status: 201 }, rows, 0, 'registered', ''],
     ['409', { status: 409, body: { detail: 'exists' } }, rows, 0, 'exists', ''],
     ['422', { status: 422, body: { signature: ['bad'] } }, rows, 4, 'rejected',
-      `registration refused: HTTP 422 after 1 attempt(s). Rejected: the response body says why. ` +
+      'registration refused: HTTP 422 after 1 attempt(s). Rejected: the response body says why. ' +
       `{"signature":["bad"]} ${clock}`],
     ['400', { status: 400, body: { label: ['long'] } }, rows, 4, 'rejected',
       'registration refused: HTTP 400 after 1 attempt(s). Rejected: the response body says why. ' +
@@ -311,7 +312,8 @@ test('every outcome of the registration POST and of the read-back', async (t) =>
       routes.set(`GET ${DELEGATES}`, readBack);
       clearSeen();
       const r = await cli([...add(signature), '--yes']);
-      const { ok, data, error } = r.out;
+      const { data, error } = r.out;
+      const ok: boolean = r.out.ok;
       assert.deepEqual([r.code, ok ? data.mode : error.code], [code, outcome], r.stdout);
       assert.ok(ok ? data.rows.length === 1 : error.message.startsWith(message), error?.message);
       if (outcome === 'rejected') assert.equal(error.message, message);
@@ -422,7 +424,7 @@ test('remove names each registration that remains on this chain, also after a 40
   assert.deepEqual([r.code, r.out.data.remaining], [0, [{ ...LISTED, chainId: null }]], r.stderr);
   assert.ok(r.stderr.endsWith(`safe: ${warning}\n`), r.stderr);
   const text = await runCli([...REMOVE, '--yes'], AS_DELEGATE);
-  assert.equal(text.stdout, `Removed the registration on local, but 1 other registration(s) of ` +
+  assert.equal(text.stdout, 'Removed the registration on local, but 1 other registration(s) of ' +
     `${DELEGATE} for ${SAFE} remain.\n`);
   routes.set(`DELETE ${DELEGATES}`, { status: 404, body: { detail: 'Not found.' } });
   const none = await cli([...REMOVE, '--yes']);
@@ -451,7 +453,7 @@ test('remove refuses a proposer key that owns the Safe before it signs', async (
   const file = join(DIR, 'owner.key');
   writeFileSync(file, `${OWNER_KEY}\n`, { mode: 0o600 });
   const r = await cli([...REMOVE, '--key-file', file, '--yes'], {});
-  assert.deepEqual([r.code, r.out.error], [2, { code: 'refused', message: `the proposer ` +
+  assert.deepEqual([r.code, r.out.error], [2, { code: 'refused', message: 'the proposer ' +
     `${OWNER.address} is an owner of the Safe. A proposer key must not own the Safe; owners use ` +
     'Safe{Wallet}. Nothing was signed or sent.' }]);
   assert.equal(sent('DELETE').length, 0);
@@ -478,7 +480,7 @@ test('remove: a 404 is nothing to remove; a 5xx leaves the outcome unknown', asy
     `removed the registration. Check with: safe proposer list --chain local --safe ${SAFE} ` +
     `--delegate ${DELEGATE}\n`), lost.out.error.message);
   const text = await runCli([...REMOVE, '--yes'], AS_DELEGATE);
-  assert.ok(text.stderr.endsWith(`safe: ${lost.out.error.message}\n`), text.stderr);
+  assert.ok(text.stderr.endsWith(`safe: ${String(lost.out.error.message)}\n`), text.stderr);
 });
 
 test('add and remove ask first: only y sends; n and the end of the input refuse', async () => {

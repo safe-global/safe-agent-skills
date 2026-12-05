@@ -140,9 +140,11 @@ async function showQuota(io: Io): Promise<void> {
     io.err('safe: SAFE_API_KEY is set, and it overrides the key of the config.\n');
   }
   const deadline = new AbortController();
-  const timer = setTimeout(() => deadline.abort(new Error('no reply in QUOTA_DEADLINE_MS = ' +
-    `${QUOTA_DEADLINE_MS} ms`)), QUOTA_DEADLINE_MS);
-  const read = await readQuota(QUOTA_CHAIN, deadline.signal).finally(() => clearTimeout(timer));
+  const timer = setTimeout(() => {
+    deadline.abort(new Error(`no reply in QUOTA_DEADLINE_MS = ${QUOTA_DEADLINE_MS} ms`));
+  }, QUOTA_DEADLINE_MS);
+  const read = await readQuota(QUOTA_CHAIN, deadline.signal)
+    .finally(() => { clearTimeout(timer); });
   io.err(read.quota === null ? `safe: warning: ${quotaLine(read)}\n` :
     `safe: ${quotaLine(read)} ${UNPROVEN}\n`);
 }

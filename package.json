@@ -17,15 +17,22 @@
   "scripts": {
     "build": "node scripts/build.ts",
     "prepack": "npm run build",
+    "prepare": "sh scripts/hooks.sh",
     "test": "node --test test/*.test.ts",
     "typecheck": "tsc --noEmit",
-    "lint": "shellcheck scripts/*.sh"
+    "lint": "eslint . --max-warnings 0 && shellcheck scripts/*.sh .githooks/* && knip",
+    "lint:fix": "eslint . --fix"
   },
   "devDependencies": {
+    "@eslint/js": "10.0.1",
     "@noble/curves": "1.9.1",
+    "@stylistic/eslint-plugin": "6.0.1",
     "@types/node": "24.19.4",
     "esbuild": "0.28.2",
+    "eslint": "10.16.0",
+    "knip": "6.48.0",
     "typescript": "6.0.3",
+    "typescript-eslint": "8.74.0",
     "viem": "2.58.6"
   }
 }

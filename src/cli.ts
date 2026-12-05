@@ -23,9 +23,9 @@ export type Option = { type: 'string' | 'boolean'; description: string;
  * only the Io of a process has it. */
 export type Io = { out(text: string): void; err(text: string): void; isTTY: boolean;
   confirm(question: string): Promise<boolean>;
-  answer?(question: string, hidden: boolean): Promise<string | null> };
+  answer?: (question: string, hidden: boolean) => Promise<string | null> };
 export type Context = { io: Io; json: boolean; yes: boolean };
-export type Values = { [name: string]: string | boolean | string[] | boolean[] | undefined };
+export type Values = Record<string, string | boolean | string[] | boolean[] | undefined>;
 /** text: one element per line; in an element main() shows \n and \t as escapes. */
 export type Result = { data: unknown; text: string[] };
 /** preview: a boolean option under which the command writes nothing and needs no --yes;
@@ -234,8 +234,8 @@ const escapeWrite = (text: string) =>
 /** The Io of a command: a write ends at most one line, and a question is one line. */
 function escapedIo(io: Io): Io {
   const { answer } = io;
-  return { isTTY: io.isTTY, out: (text) => io.out(escapeWrite(text)),
-    err: (text) => io.err(escapeWrite(text)),
+  return { isTTY: io.isTTY, out: (text) => { io.out(escapeWrite(text)); },
+    err: (text) => { io.err(escapeWrite(text)); },
     confirm: (question) => io.confirm(escapeLine(question)),
     answer: answer && ((question, hidden) => answer(escapeLine(question), hidden)) };
 }
@@ -299,9 +299,9 @@ export async function main(argv: string[], commands: Command[], io: Io): Promise
 export const COMMANDS: Command[] = [{
   name: 'manifest', writes: false, options: {},
   summary: 'Print the commands, options, exit codes and error codes as JSON.',
-  async run() {
+  run() {
     const data = manifest(COMMANDS);
-    return { data, text: JSON.stringify(data, null, 2).split('\n') };
+    return Promise.resolve({ data, text: JSON.stringify(data, null, 2).split('\n') });
   },
 }, INIT, TX_PROPOSE, ...PROPOSER_COMMANDS, BUILD, OWNER, SIMULATE, STATUS, QUEUE, EXPORT_SETUP];
 
@@ -312,15 +312,15 @@ export async function prompt(question: string, input: NodeJS.ReadableStream,
   // Hidden: readline echoes the keys itself in terminal mode, into a screen muted after the
   // question.
   let muted = false;
-  const screen = new Writable({ write(chunk, _encoding, done) {
+  const screen = new Writable({ write(chunk: Uint8Array | string, _encoding, done) {
     if (!muted) output.write(chunk);
     done();
   } });
   const rl = createInterface({ input, output: hidden ? screen : output,
     terminal: hidden || undefined, historySize: 0 });
   const { promise, resolve } = Promise.withResolvers<string | null>();
-  rl.once('close', () => resolve(null));
-  rl.once('SIGINT', () => rl.close());
+  rl.once('close', () => { resolve(null); });
+  rl.once('SIGINT', () => { rl.close(); });
   // ponytail: Node has no tcflush, so a line typed before the question counts as the answer.
   rl.question(question, resolve);
   muted = true;
@@ -343,7 +343,7 @@ export async function ask(question: string, input: NodeJS.ReadableStream,
 export function processIo(): Io {
   return { out: (text) => { process.stdout.write(text); },
     err: (text) => { process.stderr.write(text); },
-    isTTY: Boolean(process.stdin.isTTY && process.stderr.isTTY),
+    isTTY: [process.stdin, process.stderr].every((stream) => stream.isTTY),
     confirm: (question) => ask(question, process.stdin, process.stderr),
     answer: (question, hidden) => prompt(question, process.stdin, process.stderr, hidden) };
 }

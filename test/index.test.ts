@@ -18,7 +18,8 @@ const MODES = { 'SKILL.md': 0o644, LICENSE: 0o644, 'README.md': 0o644,
 
 function pack(): string {
   const out = mkdtempSync(join(tmpdir(), 'pack-'));
-  execFileSync(process.execPath, [fileURLToPath(new URL('../scripts/pack.ts', import.meta.url)), out]);
+  const script = fileURLToPath(new URL('../scripts/pack.ts', import.meta.url));
+  execFileSync(process.execPath, [script, out]);
   return out;
 }
 

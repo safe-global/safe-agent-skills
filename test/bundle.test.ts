@@ -147,7 +147,7 @@ test('a bundle runs one entry block: its manifest is the one of node src/cli.ts'
 });
 
 test('two copies of the tree at different paths build the same bundle bytes', () => {
-  const built = [copyTree('a'), copyTree('b', 'c', 'd')].map((root) => {
+  const [a, b] = [copyTree('a'), copyTree('b', 'c', 'd')].map((root) => {
     execFileSync(process.execPath, [join(root, 'scripts', 'build.ts')]);
     const bytes = readFileSync(join(root, 'dist', 'safe.mjs'));
     for (const path of [DIR, REPO]) assert.ok(!bytes.includes(path), `${root}: holds ${path}`);
@@ -155,7 +155,7 @@ test('two copies of the tree at different paths build the same bundle bytes', ()
     return bytes;
   });
   // Not deepEqual: the diff of two large buffers in an assertion message takes minutes.
-  assert.ok(built[1].equals(built[0]), 'the bundles differ');
+  assert.ok(a !== undefined && b?.equals(a), 'the bundles differ');
 });
 
 test('each bundle ends with one comment: the license of each bundled package, by name', () => {

@@ -223,6 +223,36 @@ has the header `X-RateLimit-Warning`, the script prints it on stderr, also for a
   Safe{Wallet} shows the note to the owners. The fields are public: anyone who knows the Safe
   address can read them through the API, also after the transaction is executed.
 
+## Checks
+
+`npm ci` (or `npm install`) runs `scripts/hooks.sh`, which sets `core.hooksPath` to `.githooks`
+at the root of a git checkout. The setting is in the config of the clone, so it applies to all
+worktrees of the clone. The script keeps a `core.hooksPath` that is already set to another
+directory and prints how to change it. It warns when the hooks directory of the clone holds
+hooks that stop running. The hooks change no file:
+
+- `pre-commit`: the type check, ESLint on the staged `.ts` and `.mjs` files, and shellcheck on
+  the staged shell files. These checks read the working tree, so the hook refuses the commit
+  when a `.ts`, `.mjs`, `.json`, `scripts/*.sh` or `.githooks/*` file has unstaged changes, or
+  when an untracked `.ts` or `.mjs` file exists that the `.gitignore` files do not ignore
+  (`.git/info/exclude` and a personal excludes file do not hide it). Stage the changes or put
+  them aside (`git stash push --keep-index`), and add or remove the untracked files. After an
+  ESLint error, `npm run lint:fix` fixes the style errors that ESLint can fix.
+- `commit-msg`: a conventional commit subject (`type(scope): subject`, `!` before the colon for
+  a breaking change) of 72 characters or fewer, counted with node. The subjects that git writes
+  pass: a `Merge ` subject while a merge is in progress, and `Squashed commit of the
+  following:`. After `fixup! `, `squash! ` and `amend! `, the rest of the subject must pass; a
+  rest that starts with `Merge ` passes. Inside `Revert "..."` and `Reapply "..."`, the quoted
+  subject must pass, with no length limit.
+
+The hooks do not run the tests. CI runs every check. To run one by hand:
+
+```sh
+npm test            # the tests
+npm run typecheck   # tsc --noEmit
+npm run lint        # ESLint (a reason on each eslint-disable), shellcheck, knip (dead code)
+```
+
 ## License
 
 [MIT](LICENSE)

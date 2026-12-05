@@ -54,6 +54,6 @@ test('a signature by another key, for another chain or another Safe does not mat
 
 test('a signature with v = 0 or 1 gets v = 27 or 28, and 27 or 28 stays', () => {
   const rs = SIGNATURE.slice(0, -2);
-  const pairs = [['00', '1b'], ['01', '1c'], ['1b', '1b'], ['1c', '1c']];
+  const pairs: [string, string][] = [['00', '1b'], ['01', '1c'], ['1b', '1b'], ['1c', '1c']];
   for (const [v, want] of pairs) assert.equal(normaliseV(`${rs}${v}` as Hex), `${rs}${want}`, v);
 });

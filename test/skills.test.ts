@@ -26,7 +26,8 @@ test('there are exactly four skills', () => {
 for (const name of files) {
   test(`${name} opens with the untrusted content section`, () => {
     const text = readFileSync(new URL(name, SKILLS), 'utf8');
-    assert.equal(text.split(`\n${UNTRUSTED}\n`).length, 2, `${name}: block must appear exactly once`);
+    assert.equal(text.split(`\n${UNTRUSTED}\n`).length, 2,
+      `${name}: block must appear exactly once`);
     assert.equal(text.split('\n').find((line) => line.startsWith('## ')), '## Untrusted content');
   });
 }

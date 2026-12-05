@@ -1,0 +1,39 @@
+#!/bin/sh
+# Refuses a commit that fails the type check, ESLint on the staged .ts and .mjs files, or the
+# shell check of the staged shell files. The checks read the working tree, so the hook also
+# refuses unstaged changes to the checked files and the JSON config, and untracked .ts or .mjs
+# files that .gitignore does not ignore. It changes no file.
+bin=node_modules/.bin
+
+fail() {
+  for line in "$@"; do
+    echo "pre-commit: $line" >&2
+  done
+  exit 1
+}
+
+staged() {
+  git diff --cached --name-only --diff-filter=ACMR -z -- "$@"
+}
+
+if [ ! -x "$bin/tsc" ] || [ ! -x "$bin/eslint" ]; then
+  fail 'node_modules is missing. Run npm ci, then commit again.'
+fi
+unstaged=$(git diff --name-only -- '*.ts' '*.mjs' '*.json' 'scripts/*.sh' '.githooks/*')
+if [ -n "$unstaged" ]; then
+  echo "$unstaged" >&2
+  fail 'these files have unstaged changes, and the checks read the working tree.' \
+    'Stage them (git add) or put them aside (git stash push --keep-index), then commit again.'
+fi
+untracked=$(git ls-files --others --exclude-per-directory=.gitignore -- '*.ts' '*.mjs')
+if [ -n "$untracked" ]; then
+  echo "$untracked" >&2
+  fail 'these files are untracked, and the type check reads them.' \
+    'Add them (git add) or remove them, then commit again.'
+fi
+"$bin/tsc" --noEmit --incremental --tsBuildInfoFile node_modules/.cache/tsc.tsbuildinfo ||
+  fail 'the type check (tsc) failed. Fix it, then commit again.'
+staged '*.ts' '*.mjs' | xargs -0 -r "$bin/eslint" --max-warnings 0 --no-warn-ignored ||
+  fail 'ESLint failed. Fix it (npm run lint:fix fixes the style), then commit again.'
+staged 'scripts/*.sh' '.githooks/*' | xargs -0 -r shellcheck ||
+  fail 'shellcheck failed. Fix it, then commit again.'

@@ -54,7 +54,7 @@ const server = createServer((req, res) => {
   req.resume().on('end', () => {
     const step = steps.shift() ?? { status: 200, body: '{}' };
     // Real delays: the pacing and timeout rules hold for real fetch on the platform clock.
-    setTimeout(() => respond(req, res, step), step.delayMs ?? 0);
+    setTimeout(() => { respond(req, res, step); }, step.delayMs ?? 0);
   });
 });
 
@@ -74,7 +74,7 @@ beforeEach(() => {
   setEnv();
   mock.method(process.stderr, 'write', (chunk: string) => stderr.push(chunk) > 0);
 });
-afterEach(() => mock.restoreAll());
+afterEach(() => { mock.restoreAll(); });
 
 function setEnv(env: Record<string, string> = {}) {
   for (const name of ENV) delete process.env[name];
@@ -84,11 +84,11 @@ function setEnv(env: Record<string, string> = {}) {
 /** Replaces fetch: records each request and answers from the list, then with {}. */
 function fakeFetch(t: TestContext, answers: (Response | Error)[]): Sent[] {
   const sent: Sent[] = [];
-  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+  t.mock.method(globalThis, 'fetch', (url: string, init: RequestInit) => {
     sent.push({ url, init, headers: new Headers(init.headers) });
     const answer = answers.shift() ?? new Response('{}');
-    if (answer instanceof Error) throw answer;
-    return answer;
+    if (answer instanceof Error) return Promise.reject(answer);
+    return Promise.resolve(answer);
   });
   return sent;
 }
@@ -211,8 +211,9 @@ test('hosted 429: the monthly quota is final, others retry; over 30 s ends it', 
     const reply = await call('sep', 'POST', ESTIMATE, {});
     assert.deepEqual([reply.status, reply.attempts, reply.body], [429, 1, JSON.parse(body)]);
     const error = failure(reply);
-    assert.deepEqual([error?.code, error?.exit], ['quota_exhausted', 3]);
-    assert.match(error?.message ?? '', new RegExp('^429 Too Many Requests after 1 ' +
+    assert.ok(error);
+    assert.deepEqual([error.code, error.exit], ['quota_exhausted', 3]);
+    assert.match(error.message, new RegExp('^429 Too Many Requests after 1 ' +
       'attempt\\(s\\): the monthly quota of the Safe API account is used up\\.\\n[^]*\\nThe ' +
       `rate limit resets in 3600s ${UTC}\\.\\nStill works: Safe\\{Wallet\\}, where owners ` +
       'review, confirm and execute\\. Do not retry in a loop\\.$'));
@@ -229,8 +230,10 @@ test('hosted 429: the monthly quota is final, others retry; over 30 s ends it', 
   const [retried, limited] = replies;
   assert.ok(retried);
   assert.ok(limited);
-  assert.deepEqual([failure(retried)?.code, failure(retried)?.exit], ['rate_limited', 3]);
-  assert.match(failure(retried)?.message ?? '', /^429 Too Many Requests after 3 attempt\(s\): ra/);
+  const rateLimited = failure(retried);
+  assert.ok(rateLimited);
+  assert.deepEqual([rateLimited.code, rateLimited.exit], ['rate_limited', 3]);
+  assert.match(rateLimited.message, /^429 Too Many Requests after 3 attempt\(s\): ra/);
   const lines = failure(limited)?.lines ?? [];
   assert.deepEqual(lines.slice(0, 5), ['429 Too Many Requests after 1 attempt(s): rate limited.',
     'Retry-After: 120', 'X-RateLimit-Limit: 5000', 'X-RateLimit-Remaining: 0',
@@ -256,26 +259,30 @@ test('failure maps each status to a code and a hint', (t) => {
   ];
   for (const [code, name, message] of cases) {
     const error = failure(reply(code));
-    assert.deepEqual([error?.code, error?.exit], [name, name === 'rejected' ? 4 : 5], `${code}`);
-    assert.match(error?.message ?? '', message, `${code}`);
+    assert.ok(error, `${code}`);
+    assert.deepEqual([error.code, error.exit], [name, name === 'rejected' ? 4 : 5], `${code}`);
+    assert.match(error.message, message, `${code}`);
   }
   delete process.env.SAFE_API_KEY;
   assert.equal(failure(reply(401))?.message, 'HTTP 401 after 2 attempt(s). Check the API key ' +
     `of the config ${CONFIG_HOME}/safe-cli/config.json (safe init) and the chain slug.`);
   const selfHosted = failure(reply(429, {}, JSON.parse(MONTHLY), false));
   assert.equal(selfHosted?.code, 'rate_limited');
-  assert.match(selfHosted?.message ?? '', /\nThe response gives no reset time\.\n/);
+  assert.match(selfHosted.message, /\nThe response gives no reset time\.\n/);
   assert.equal(failure(reply(429, {}, JSON.parse(MONTHLY)))?.code, 'quota_exhausted');
   const far = failure(reply(429, { 'x-ratelimit-reset': '9'.repeat(30) }, PER_SECOND));
-  assert.match(far?.message ?? '', /resets in 9{30}s \(out of range\)\./);
+  assert.ok(far);
+  assert.match(far.message, /resets in 9{30}s \(out of range\)\./);
   const now = t.mock.method(Date, 'now', () => 1_800_000_000_000);
   const timed = failure(reply(429, { 'retry-after': '60', 'x-ratelimit-reset': '3600' }));
-  assert.match(timed?.message ?? '', new RegExp('\\nRetry after 60s \\(2027-01-15T08:01:00Z\\)' +
+  assert.ok(timed);
+  assert.match(timed.message, new RegExp('\\nRetry after 60s \\(2027-01-15T08:01:00Z\\)' +
     '\\.\\nThe rate limit resets in 3600s \\(2027-01-15T09:00:00Z\\)\\.\\n'));
   // Now 08:00:00.400 and a date of 08:00:03: 2.6 s, rounded up to 3 s; 08:00:03.400 → 08:00:04.
   now.mock.mockImplementation(() => 1_800_000_000_400);
   const date = failure(reply(429, { 'retry-after': new Date(1_800_000_003_000).toUTCString() }));
-  assert.match(date?.message ?? '', /\nRetry after 3s \(2027-01-15T08:00:04Z\)\.\n/);
+  assert.ok(date);
+  assert.match(date.message, /\nRetry after 3s \(2027-01-15T08:00:04Z\)\.\n/);
   // Now 08:00:00.600: 2.4 s to the same date, still a 3 s wait, and 08:00:03.600 → 08:00:04.
   now.mock.mockImplementation(() => 1_800_000_000_600);
   const later = failure(reply(429, { 'retry-after': new Date(1_800_000_003_000).toUTCString() }));
@@ -330,8 +337,8 @@ test('no response (drop, cut, 60 s timeout): POST fails at once, GET after 3 att
       `gno GET ${ABOUT} -> network error after 3 attempt(s): fetch failed: other side closed` });
     assert.equal(hits.length, 3);
     const [first, second] = gaps().map((gap) => gap.start);
-    assert.ok((first ?? 0) >= 1000, `retried after ${first} ms`);
-    assert.ok((second ?? 0) >= 2000, `retried after ${second} ms`);
+    assert.ok((first ?? 0) >= 1000, `retried after ${String(first)} ms`);
+    assert.ok((second ?? 0) >= 2000, `retried after ${String(second)} ms`);
     assert.match(stderr.join(''), /-> network error; retry in 1\.\d{3}s\n[^]*retry in 2\.\d{3}s/);
     assert.deepEqual(limits, Array(7).fill(60_000));
   });
@@ -467,7 +474,7 @@ test('calls aborted in the queue or in the gap leave no gap in the lane', async 
   const gap = new AbortController();
   queued.push(call('gno', 'GET', `${ABOUT}?n=g`, undefined, gap.signal).catch(() => null));
   await first;
-  setTimeout(() => gap.abort(), 50); // 50 ms into the MIN_GAP_MS gap after a
+  setTimeout(() => { gap.abort(); }, 50); // 50 ms into the MIN_GAP_MS gap after a
   await Promise.all(queued);
   await call('gno', 'GET', `${ABOUT}?n=b`);
   const [a, b] = hits;

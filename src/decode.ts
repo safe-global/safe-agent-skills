@@ -9,12 +9,12 @@ import { call, failure } from './http.ts';
 import type { Method, Reply } from './http.ts';
 import { trustedOf } from './propose.ts';
 import type { SafeInfo } from './propose.ts';
-import { cut, isObject, quote } from './rpc.ts';
+import { cut, fieldText, isObject, quote } from './rpc.ts';
 
-export type Param = { name: string; type: string; value: unknown };
-export type Token = { symbol: string; decimals: number };
+type Param = { name: string; type: string; value: unknown };
+type Token = { symbol: string; decimals: number };
 /** units: in token units, else null and why. */
-export type Amount = { raw: string; units: string | null; why: string | null };
+type Amount = { raw: string; units: string | null; why: string | null };
 /** A call of execTransaction or approveHash to an address. isSafe: the service shows a Safe
  * there; call: the call that the Safe makes, raw when it is not followed; stopped: why it is not
  * followed. */
@@ -58,13 +58,13 @@ type SafeCall = { method: 'execTransaction'; tx: BatchCall } | { method: 'approv
 type Line = { node: Node; pad: string; head: string };
 type Shape = { type: string; components?: readonly Shape[] };
 
-export const DECODE_REQUESTS_MAX = 200;
-export const NESTED_DEPTH_MAX = 3;
-export const BATCH_DEPTH_MAX = 3;
-export const TREE_CALLS_MAX = 2000;
-export const ABI_DEPTH_MAX = 8;
+const DECODE_REQUESTS_MAX = 200;
+const NESTED_DEPTH_MAX = 3;
+const BATCH_DEPTH_MAX = 3;
+const TREE_CALLS_MAX = 2000;
+const ABI_DEPTH_MAX = 8;
 const LIMIT = `not read: DECODE_REQUESTS_MAX = ${DECODE_REQUESTS_MAX} requests were made`;
-export const UNKNOWN = 'unknown method';
+const UNKNOWN = 'unknown method';
 export const MISMATCH = 'the decoder splits a batch otherwise; the exact local split is shown';
 const NO_TOKEN = 'no known ERC-20 token';
 const NOT_ERC20 = 'not an ERC-20 token';
@@ -149,6 +149,7 @@ async function fetchBody(r: Reader, method: Method, path: string, body?: unknown
     return gotOf(r, await call(r.chain, method, path, body, r.signal));
   } catch (error) {
     if (!(error instanceof CliError)) throw error;
+    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- aborts in the await
     return r.signal.aborted ? r.deadline : error.message;
   }
 }
@@ -268,10 +269,14 @@ async function decodeNode(r: Reader, node: Node, found: Found): Promise<unknown>
   const to = node.to === zeroAddress ? {} : { to: node.to };
   const got = await fetchBody(r, 'POST', DECODER, { data: node.data, ...to, chainId: r.chainId });
   const answer = got === null ? UNKNOWN : typeof got === 'string' ? got : answerOf(got.body);
-  if (typeof answer === 'string') return fail(node, answer, found);
+  if (typeof answer === 'string') {
+    fail(node, answer, found);
+    return undefined;
+  }
   const read = checkOf(node.data, answer);
   if (typeof read === 'string') {
-    return fail(node, `the decoder answer does not match the data: ${read}`, found);
+    fail(node, `the decoder answer does not match the data: ${read}`, found);
+    return undefined;
   }
   if (read === false) found.unchecked += 1;
   accept(node, answer, read);
@@ -285,7 +290,7 @@ function differs(claimed: unknown, calls: BatchCall[]): boolean {
     const d: unknown = claimed[i];
     return !isObject(d) || Number(d.operation) !== c.operation ||
       String(d.to).toLowerCase() !== c.to.toLowerCase() || String(d.value) !== c.value.toString() ||
-      String(d.data ?? '0x').toLowerCase() !== c.data.toLowerCase();
+      fieldText(d.data, '0x').toLowerCase() !== c.data.toLowerCase();
   });
 }
 
@@ -496,7 +501,8 @@ function amountText(token: Address, a: Amount, shown: Shown): string {
 }
 
 function nestedText(n: Nested): string {
-  const what = n.method === 'approveHash' ? `approves the hash ${n.hash}` : 'makes the call below';
+  const what = n.method === 'approveHash' ? `approves the hash ${String(n.hash)}` :
+    'makes the call below';
   return `${safeLabel(n)}: ${n.stopped ?? what}`;
 }
 

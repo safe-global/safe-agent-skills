@@ -38,6 +38,12 @@ type Page = { results: unknown[]; next: string | null };
 export const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
+/** A field of a service answer as String() gives it, absent for null and undefined; the
+ * callers compare the text with an expected value. */
+export const fieldText = (value: unknown, absent: string): string =>
+  // eslint-disable-next-line @typescript-eslint/no-base-to-string -- unchecked service JSON
+  String(value ?? absent);
+
 /** The endpoint of an http(s) URL with a host and no user name or password; else null. */
 export function endpoint(value: string): RpcEndpoint | null {
   const url = URL.parse(value);
@@ -182,11 +188,11 @@ async function attempts(ep: RpcEndpoint, method: string, params: unknown[],
 /** The promise, or a rejection with the reason of the signal when the signal aborts first. */
 export function raceAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
   const aborted = Promise.withResolvers<never>();
-  const stop = () => aborted.reject(signal.reason);
+  const stop = () => { aborted.reject(signal.reason); };
   signal.addEventListener('abort', stop, { once: true });
   if (signal.aborted) stop();
   return Promise.race([promise, aborted.promise])
-    .finally(() => signal.removeEventListener('abort', stop));
+    .finally(() => { signal.removeEventListener('abort', stop); });
 }
 
 const lanes = new Map<string, Promise<unknown>>();

@@ -4,6 +4,7 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
+import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -77,29 +78,36 @@ function f(inputs: unknown[], values: Tx): Call {
 let world: { chainId: string; code: string[]; config: unknown; singleton: string; version: string };
 let hits: { path: string; method?: string; params?: unknown[] }[] = [];
 
-const server = createServer(async (req, res) => {
-  let text = '';
-  for await (const chunk of req) text += chunk;
-  const rpc: { method?: string; params?: unknown[] } = text ? JSON.parse(text) : {};
-  const path = req.url ?? '';
-  hits.push({ path, ...rpc });
+function rpcResult(rpc: { method?: string; params?: unknown[] }): string {
   const answers: Record<string, string> = { eth_chainId: world.chainId,
     eth_getStorageAt: `0x${world.singleton.slice(2).padStart(64, '0')}`,
     eth_call: encodeAbiParameters([{ type: 'string' }], [world.version]) };
   const code = world.code.includes(String(rpc.params?.[0])) ? '0x60' : '0x';
-  const result = answers[rpc.method ?? ''] ?? code;
+  return answers[rpc.method ?? ''] ?? code;
+}
+
+async function handle(req: IncomingMessage, res: ServerResponse) {
+  let text = '';
+  for await (const chunk of req) text += String(chunk);
+  const rpc: { method?: string; params?: unknown[] } = text ? JSON.parse(text) : {};
+  const path = req.url ?? '';
+  hits.push({ path, ...rpc });
+  const result = rpcResult(rpc);
   res.writeHead(200, { 'content-type': 'application/json' });
   res.end(JSON.stringify(path.startsWith('/api/') ? world.config
     : { jsonrpc: '2.0', id: 1, result }));
-}).listen(0, '127.0.0.1');
+}
+
+const server = createServer((req, res) => { void handle(req, res); }).listen(0, '127.0.0.1');
 await once(server, 'listening');
 const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 const host = new URL(origin).host;
 const ARGV = ['--chain', 'sep', '--safe', SAFE, '--rpc-url', `${origin}/rpc`];
-const QUIET = { isTTY: false, out: () => {}, err: () => {}, confirm: async () => false };
+const QUIET = { isTTY: false, out: () => {}, err: () => {},
+  confirm: () => Promise.resolve(false) };
 
 after(() => { server.closeAllConnections(); server.close(); });
-after(() => rmSync(DIR, { recursive: true, force: true }));
+after(() => { rmSync(DIR, { recursive: true, force: true }); });
 beforeEach(() => {
   world = { chainId: '0xaa36a7', code: [...MULTISENDS], config: {}, singleton: S141,
     version: '1.4.1' };
@@ -109,7 +117,7 @@ beforeEach(() => {
 
 async function run(file: string, flags: string[] = []) {
   writeFileSync(FILE, file);
-  const io = { stdout: '', stderr: '', isTTY: false, confirm: async () => false,
+  const io = { stdout: '', stderr: '', isTTY: false, confirm: () => Promise.resolve(false),
     out: (text: string) => { io.stdout += text; }, err: (text: string) => { io.stderr += text; } };
   const code = await main(['tx', 'build', ...ARGV, '--from-file', FILE, ...flags], COMMANDS, io);
   return { code, stdout: io.stdout, stderr: io.stderr };
@@ -372,7 +380,7 @@ test('text output: a file key or a file path with a newline stays on one line', 
   const key = await run(batch([{ ...APPROVE_TX, contractInputsValues: { 'a\nb': 1 } }]));
   assert.deepEqual(key, { code: 2, stdout: '',
     stderr: `safe: ${T0}.contractInputsValues."a\\nb": not a string\n` });
-  const io = { stderr: '', isTTY: false, confirm: async () => false, out: () => {},
+  const io = { stderr: '', isTTY: false, confirm: () => Promise.resolve(false), out: () => {},
     err: (text: string) => { io.stderr += text; } };
   const missing = join(DIR, 'x\nResult.json');
   const code = await main(['tx', 'build', ...ARGV, '--from-file', missing], COMMANDS, io);
@@ -410,7 +418,7 @@ test('node src/cli.ts tx build --json prints one JSON line, from a file or stdin
       '--json'], { stdio: ['pipe', 'pipe', 'pipe'] });
     child.stdin.end(from === '-' ? batch([APPROVE_TX, DEAD_TX]) : '');
     let stdout = '';
-    child.stdout.on('data', (chunk: Buffer) => (stdout += chunk));
+    child.stdout.on('data', (chunk: Buffer) => (stdout += String(chunk)));
     assert.deepEqual(await once(child, 'close'), [0, null]);
     assert.equal(stdout, expected);
   }

@@ -143,11 +143,50 @@ async function cli(args: string[] = ARGS) {
   return { lines: text.stdout.split('\n'), data: JSON.parse(json.stdout).data as Out };
 }
 
-const has = (lines: string[], wanted: string[]) =>
-  wanted.forEach((line) => assert.ok(lines.includes(line), line));
+const has = (lines: string[], wanted: string[]) => {
+  for (const line of wanted) assert.ok(lines.includes(line), line);
+};
 
-test('a queue in nonce order: same nonce, transfers, batches, a forged row, rows left out',
-  async () => {
+function rowAt(out: Out, i: number): Row {
+  const row = out.rows[i];
+  assert.ok(row, `no row ${i}`);
+  return row;
+}
+
+function decodedAt(out: Out, i: number): Node {
+  const node = rowAt(out, i).decoded;
+  assert.ok(node, `row ${i} is not decoded`);
+  return node;
+}
+
+function assertRefundRow(row: Row) {
+  assert.deepEqual([row.safeTxGas, row.baseGas, row.gasPrice, row.gasToken, row.refundReceiver],
+    ['21000', '0', '1', zeroAddress, ALICE]);
+  assert.match(row.warnings[0] ?? '', /^a gas refund is set \(gasPrice 1, gasToken 0x0{40}, /);
+}
+
+function assertForgedRow(row: Row) {
+  assert.match(row.warnings[0] ?? '', /^its fields hash to 0x[0-9a-f]{64}, not to its safeTx/);
+  assert.ok(row.warnings[1]?.startsWith(`a gas refund is set (gasPrice 0, gasToken ${TOKEN}`));
+}
+
+function assertBatchRow(row: Row) {
+  assert.deepEqual(row.decoded?.calls?.map((c) => [c.to, c.method]),
+    [[ALICE, null], [TOKEN, 'approve'], [SAFE, 'addOwnerWithThreshold']]);
+  assert.deepEqual([row.risks, row.safeChanges, row.names, row.confirmations],
+    [[`call 2 approves ${SPENDER} for an unlimited amount of ${TOKEN}`],
+      ['call 3 of the batch calls the Safe itself'],
+      { [MULTISEND]: 'Safe: MultiSendCallOnly 1.4.1' }, [OWNER.address]]);
+}
+
+function assertSepOnly(out: Out) {
+  const body = JSON.parse(seen.find((s) => s.url === DECODER)?.body ?? '{}');
+  assert.deepEqual([body.chainId, out.emptyOn, out.absent], [SEP, [], []]);
+}
+
+const NONCE_ORDER = 'a queue in nonce order: same nonce, transfers, batches, a forged row, ' +
+  'rows left out';
+test(NONCE_ORDER, async () => {
   const refund = { ...NO_REFUND, safeTxGas: 21000n, gasPrice: 1n, refundReceiver: ALICE };
   const [batch, pay, forged] = [multiSend(BATCH), transfer(ALICE, 2_500_000n),
     transfer(ALICE, 5n)];
@@ -161,30 +200,22 @@ test('a queue in nonce order: same nonce, transfers, batches, a forged row, rows
   queued({ to: MULTISEND, data: batch, nonce: 10 }), queued({ to: ALICE, nonce: 4 }),
   queued({ to: ALICE, nonce: 6 }, { txHash: toHex(9n, { size: 32 }) })];
   const { lines, data } = await cli();
-  const [plain, , token, multi, bad, other, called] = data.rows;
   assert.deepEqual(data.rows.map((r) => [r.nonce, r.hashMatches, r.sameNonce,
     r.warnings.length]),
   [['5', true, [b.safeTxHash], 1], ['5', true, [a.safeTxHash], 0], ['6', true, [], 0],
     ['7', true, [], 0], ['8', false, [], 2], ['9', true, [], 0], ['10', true, [], 0]]);
-  assert.deepEqual([plain?.decoded?.method, plain?.decoded?.calls, plain?.safeChanges,
-    bad?.decoded, bad?.safeChanges, other?.decoded?.calls, called?.decoded?.calls],
+  const [plain, token, multi] = [rowAt(data, 0), rowAt(data, 2), rowAt(data, 3)];
+  const [bad, other, called] = [rowAt(data, 4), rowAt(data, 5), rowAt(data, 6)];
+  assert.deepEqual([plain.decoded?.method, plain.decoded?.calls, plain.safeChanges,
+    bad.decoded, bad.safeChanges, other.decoded?.calls, called.decoded?.calls],
   [null, null, [], null, null, null, null]);
-  assert.deepEqual([plain?.safeTxGas, plain?.baseGas, plain?.gasPrice, plain?.gasToken,
-    plain?.refundReceiver], ['21000', '0', '1', zeroAddress, ALICE]);
-  assert.match(plain?.warnings[0] ?? '', /^a gas refund is set \(gasPrice 1, gasToken 0x0{40}, /);
-  assert.match(bad?.warnings[0] ?? '', /^its fields hash to 0x[0-9a-f]{64}, not to its safeTx/);
-  assert.ok(bad?.warnings[1]?.startsWith(`a gas refund is set (gasPrice 0, gasToken ${TOKEN}`));
+  assertRefundRow(plain);
+  assertForgedRow(bad);
   assert.ok(!seen.some((s) => s.body.includes(forged.slice(2))), 'a forged row is decoded');
-  assert.deepEqual([token?.decoded?.method, token?.decoded?.amount, token?.tokens[TOKEN]],
+  assert.deepEqual([token.decoded?.method, token.decoded?.amount, token.tokens[TOKEN]],
     ['transfer', { raw: '2500000', units: '2.5', why: null }, { symbol: 'USDC', decimals: 6 }]);
-  assert.deepEqual(multi?.decoded?.calls?.map((c) => [c.to, c.method]),
-    [[ALICE, null], [TOKEN, 'approve'], [SAFE, 'addOwnerWithThreshold']]);
-  assert.deepEqual([multi?.risks, multi?.safeChanges, multi?.names, multi?.confirmations],
-    [[`call 2 approves ${SPENDER} for an unlimited amount of ${TOKEN}`],
-      ['call 3 of the batch calls the Safe itself'],
-      { [MULTISEND]: 'Safe: MultiSendCallOnly 1.4.1' }, [OWNER.address]]);
-  const body = JSON.parse(seen.find((s) => s.url === DECODER)?.body ?? '{}');
-  assert.deepEqual([body.chainId, data.emptyOn, data.absent], [SEP, [], []]);
+  assertBatchRow(multi);
+  assertSepOnly(data);
   has(lines, [`Nonce: 5 (same nonce as ${b.safeTxHash}: only one of them can execute)`,
     `Confirmations: 1 of 2: ${OWNER.address}`, 'Note (untrusted): "rent"',
     `Gas: safeTxGas 21000, baseGas 0, gasPrice 1, gasToken ${zeroAddress}, refundReceiver ${ALICE}`,
@@ -193,7 +224,7 @@ test('a queue in nonce order: same nonce, transfers, batches, a forged row, rows
     `  call 2 of the batch: to ${TOKEN}, value 0 wei, operation 0`, '    approve (FULL_MATCH)',
     '  - call 3 of the batch calls the Safe itself', 'Structural warnings (not a verdict): none',
     `Safe{Wallet}: https://app.safe.global/transactions/tx?safe=sep:${SAFE}&id=multisig_${SAFE}_${
-      multi?.safeTxHash}`]);
+      multi.safeTxHash}`]);
   const at8 = lines.indexOf('Nonce: 8');
   assert.match(lines.slice(at8 - 3, at8 - 1).join('\n'),
     /^WARNING its fields hash to .*\nWARNING a gas refund is set \(gasPrice 0, /);
@@ -207,9 +238,9 @@ test('gas refund fields show and warn; a Safe 1.1.1 row hashes to the cast vecto
   queues[SEP] = [queued({ to: MODULE, value: 1n, nonce: 5 }, { safeTxHash: PINNED,
     confirmations: [{ owner: OWNER.address }, { owner: ALICE }] }, refund)];
   const { lines, data } = await cli();
-  const [row] = data.rows;
-  assert.deepEqual([row?.hashMatches, row?.safeTxGas, row?.baseGas, row?.gasPrice, row?.gasToken,
-    row?.refundReceiver, row?.confirmations, row?.notOwners, row?.safeChanges],
+  const row = rowAt(data, 0);
+  assert.deepEqual([row.hashMatches, row.safeTxGas, row.baseGas, row.gasPrice, row.gasToken,
+    row.refundReceiver, row.confirmations, row.notOwners, row.safeChanges],
   [true, '361119', '50000', '3', TOKEN, SPENDER, [OWNER.address], [ALICE],
     [`calls module ${MODULE} of the Safe`]]);
   assert.ok(lines[2]?.startsWith(`WARNING a gas refund is set (gasPrice 3, gasToken ${TOKEN}, ` +
@@ -218,6 +249,14 @@ test('gas refund fields show and warn; a Safe 1.1.1 row hashes to the cast vecto
     `refundReceiver ${SPENDER}`, `Confirmations: 1 of 2: ${OWNER.address}`,
   `Confirmations of addresses that are not owners now, not counted: ${ALICE}`]);
 });
+
+function assertNestedBatch(batch: Node, hash: Hex) {
+  assert.deepEqual(batch.calls?.[0]?.nested, { safe: NESTED[0], isSafe: true,
+    method: 'approveHash', hash, call: null, stopped: null });
+  const inner = batch.calls[1]?.nested?.call;
+  assert.deepEqual([inner?.to, inner?.method, inner?.amount], [TOKEN, 'approve',
+    { raw: '1000', units: '0.001', why: null }]);
+}
 
 test('nested Safes: followed and checked; stopped at the depth limit, a 404, a 500', async () => {
   const hash = toHex(7n, { size: 32 });
@@ -240,34 +279,31 @@ test('nested Safes: followed and checked; stopped at the depth limit, a 404, a 5
   queued({ to: fill('e6'), data: exec(TOKEN, approve(5n)), nonce: 14 })];
   routes.set(`GET ${TS}/safes/${fill('e6')}/`, { status: 200, body: { address: fill('e6') } });
   const { lines, data } = await cli();
-  const [batch, chain, , , none, broken, delegated] = data.rows.map((r) => r.decoded);
-  assert.deepEqual(batch?.calls?.[0]?.nested, { safe: NESTED[0], isSafe: true,
-    method: 'approveHash', hash, call: null, stopped: null });
-  const inner = batch?.calls?.[1]?.nested?.call;
-  assert.deepEqual([inner?.to, inner?.method, inner?.amount], [TOKEN, 'approve',
-    { raw: '1000', units: '0.001', why: null }]);
-  const levels: (Nested | null | undefined)[] = [chain?.nested];
+  const [batch, chain, none] = [decodedAt(data, 0), decodedAt(data, 1), decodedAt(data, 4)];
+  const [broken, delegated] = [decodedAt(data, 5), decodedAt(data, 6)];
+  assertNestedBatch(batch, hash);
+  const levels: (Nested | null | undefined)[] = [chain.nested];
   for (let i = 0; i < 3; i++) levels.push(levels[i]?.call?.nested);
   assert.deepEqual(levels.map((n) => [n?.safe, n?.stopped]), [[NESTED[0], null],
     [NESTED[1], null], [NESTED[2], null],
     [NESTED[3], 'not followed: it is deeper than NESTED_DEPTH_MAX = 3']]);
-  assert.deepEqual([levels[3], none?.nested, broken?.nested].map((n) => [n?.call?.error,
+  assert.deepEqual([levels[3], none.nested, broken.nested].map((n) => [n?.call?.error,
     n?.call?.data, n?.stopped]), [
     ['its Safe is not followed', approve(1n), levels[3]?.stopped],
     ['its Safe is not followed', approve(maxUint256), 'not followed: the service knows no Safe ' +
       'at this address'],
     ['its Safe is not followed', approve(3n),
       `not followed: no check that it is a Safe: ${FAILED}`]]);
-  assert.deepEqual([delegated?.nested, data.rows.map((r) => r.warnings.length),
-    data.rows[9]?.decoded?.nested?.stopped], [null, [0, 1, 0, 0, 1, 1, 0, 0, 0, 1],
+  assert.deepEqual([delegated.nested, data.rows.map((r) => r.warnings.length),
+    rowAt(data, 9).decoded?.nested?.stopped], [null, [0, 1, 0, 0, 1, 1, 0, 0, 0, 1],
     'not followed: no check that it is a Safe: the service gave no modules']);
   const at = `nested Safe ${NESTED[0]}: `;
-  assert.deepEqual([data.rows[2]?.risks, data.rows[3]?.safeChanges, data.rows[4]?.risks], [
+  assert.deepEqual([rowAt(data, 2).risks, rowAt(data, 3).safeChanges, rowAt(data, 4).risks], [
     [`${at}the transaction approves ${SPENDER} for an unlimited amount of ${TOKEN}`],
     [`${at}delegatecall to ${fill('ab')}, which is not an official MultiSend: that code runs ` +
       'as the Safe and can change it'], [`execTransaction to ${fill('ad')}: the transaction ` +
       `approves ${SPENDER} for an unlimited amount of ${TOKEN}`]]);
-  assert.deepEqual([data.rows[7]?.safeChanges, data.rows[8]?.safeChanges], [
+  assert.deepEqual([rowAt(data, 7).safeChanges, rowAt(data, 8).safeChanges], [
     [`${at}calls module ${MODULE} of the Safe`],
     [`${at}call 1 of the batch is a delegatecall to ${MULTISEND}`, `nested Safe ${NESTED[0]} > ` +
       `call 1 of the batch: call 1 of the batch calls module ${MODULE} of the Safe`]]);
@@ -332,10 +368,10 @@ test('decoder 404, 500 and answers that do not encode to the data show the call 
   decoded(owned(MODULE), 'grant', [{ name: 'ok', type: 'bool', value: 'maybe' }]);
   queues[SEP] = [queued({ to: MULTISEND, data: batch, operation: 1, nonce: 5 })];
   const { lines, data } = await cli();
-  const root = data.rows[0]?.decoded;
+  const root = decodedAt(data, 0);
   const wrong = 'the decoder answer does not match the data: ';
   const values = [`${wrong}its parameter values are not those of the data`, null, false];
-  assert.deepEqual(root?.calls?.map((c) => [c.error, c.method, c.checked]), [
+  assert.deepEqual(root.calls?.map((c) => [c.error, c.method, c.checked]), [
     ['unknown method', null, false], [FAILED, null, false], [null, null, false], values,
     [`${wrong}the selector of "balanceOf(address)" is not 0x095ea7b3`, null, false],
     [null, 'swap', false], [`${wrong}its types or values do not encode`, null, false], values,
@@ -344,14 +380,14 @@ test('decoder 404, 500 and answers that do not encode to the data show the call 
     [`${wrong}"transferOwnership(address)" is not a method name`, null, false],
     [`${wrong}the selector of "grant(bool)" is not 0xf2fde38b`, null, false], values,
     [null, 'changeThreshold', true]]);
-  const named = (i: number) => [root?.calls?.[i]?.paramNames,
-    root?.calls?.[i]?.parameters.map((p) => [p.name, p.value])];
+  const named = (i: number) => [root.calls?.[i]?.paramNames,
+    root.calls?.[i]?.parameters.map((p) => [p.name, p.value])];
   assert.deepEqual([named(12), named(13), named(17), named(9)], [
     ['local ABI', [['prevOwner', ALICE], ['oldOwner', OWNER2], ['newOwner', SPENDER]]],
     ['local ABI', [['from', ALICE], ['to', SPENDER], ['value', '5']]],
     ['local ABI', [['_threshold', '1']]], ['decoder, not checked', [
       ['legs', [[ALICE, '5', true], [SPENDER, '6', false]]], ['last', true], ['memo', 'm']]]]);
-  assert.deepEqual([root?.batchMismatch, root?.checked, root?.calls?.[1]?.amount?.units],
+  assert.deepEqual([root.batchMismatch, root.checked, root.calls[1]?.amount?.units],
     [true, true, '0.000007']);
   assert.deepEqual(data.rows[0]?.warnings, ['8 call(s) are not fully decoded; each says why and ' +
     'shows its data', '4 call(s) are decoded by the service and not checked against their data; ' +
@@ -364,6 +400,13 @@ test('decoder 404, 500 and answers that do not encode to the data show the call 
     'them from the decoder service; the CLI checks the method, the types and the values ' +
     'against the data, not the names.']);
 });
+
+function assertCallsNotShown(four: Node, callOnly: Node) {
+  let level: Node | null | undefined = four;
+  for (let i = 0; i < 3; i++) level = level?.calls?.[0];
+  assert.deepEqual([level?.batchError, level?.calls, callOnly.calls?.[0]?.calls],
+    ['its calls are not shown: it is deeper than BATCH_DEPTH_MAX = 3', null, null]);
+}
 
 test('batches: an inner MultiSend batch splits to BATCH_DEPTH_MAX; a batch that does not decode',
   async () => {
@@ -383,28 +426,26 @@ test('batches: an inner MultiSend batch splits to BATCH_DEPTH_MAX; a batch that 
     queued({ to: NESTED[0], nonce: 10,
       data: exec(MS141, multiSend([{ to: MULTISEND, data: inner, operation: 1 }]), 1) })];
     const { lines, data } = await cli();
-    const [one, four, top, nested, callOnly] = data.rows.map((r) => r.decoded);
-    assert.deepEqual(one?.calls?.[0]?.calls?.map((c) => [c.to, c.method]), [[TOKEN, 'approve'],
+    const [one, four, top] = [decodedAt(data, 0), decodedAt(data, 1), decodedAt(data, 2)];
+    const [nested, callOnly] = [decodedAt(data, 3), decodedAt(data, 4)];
+    assert.deepEqual(one.calls?.[0]?.calls?.map((c) => [c.to, c.method]), [[TOKEN, 'approve'],
       [MODULE, null], [SAFE, null]]);
-    let level: Node | null | undefined = four;
-    for (let i = 0; i < 3; i++) level = level?.calls?.[0];
-    assert.deepEqual([level?.batchError, level?.calls, callOnly?.calls?.[0]?.calls],
-      ['its calls are not shown: it is deeper than BATCH_DEPTH_MAX = 3', null, null]);
+    assertCallsNotShown(four, callOnly);
     const risk = `call 1 approves ${SPENDER} for an unlimited amount of ${TOKEN}`;
     const at = 'call 1 of the batch';
     assert.deepEqual(data.rows.map((r) => r.risks), [[`${at}: ${risk}`],
       [`${at} > ${at} > ${at}: ${risk}`], [], [], [],
       [`nested Safe ${NESTED[0]} > ${at}: ${risk}`]]);
-    assert.deepEqual([data.rows[0]?.safeChanges, data.rows[5]?.safeChanges], [[
+    assert.deepEqual([rowAt(data, 0).safeChanges, rowAt(data, 5).safeChanges], [[
       `${at} is a delegatecall to ${MULTISEND}`,
       `${at}: call 2 of the batch calls module ${MODULE} of the Safe`,
       `${at}: call 3 of the batch calls the Safe itself`],
     [`nested Safe ${NESTED[0]}: ${at} is a delegatecall to ${MULTISEND}`]]);
-    assert.match(top?.batchError ?? '', /^its calls are not shown: the batch does not decode /);
-    assert.equal(nested?.nested?.call?.batchError, top?.batchError);
+    assert.match(top.batchError ?? '', /^its calls are not shown: the batch does not decode /);
+    assert.equal(nested.nested?.call?.batchError, top.batchError);
     assert.deepEqual(data.rows.map((r) => r.warnings.length), [0, 1, 1, 1, 0, 0]);
-    has(lines, [`  WARNING ${top?.batchError}`, `  data: ${trailing}`,
-      `      WARNING ${top?.batchError}`]);
+    has(lines, [`  WARNING ${String(top.batchError)}`, `  data: ${trailing}`,
+      `      WARNING ${String(top.batchError)}`]);
   });
 
 test('a row shows at most TREE_CALLS_MAX calls', async () => {
@@ -430,21 +471,22 @@ test('--hash: executed, pending with its rivals; refused when absent or another 
   const pending = await cli([...ARGS, '--hash', mine.safeTxHash]);
   assert.deepEqual(pending.data.rows.map((r) => [r.state, r.sameNonce]),
     [['pending', [rival.safeTxHash]]]);
-  const [none, foreign, other, wrong] = [1n, 2n, 3n, 4n].map((n) => toHex(n, { size: 32 }));
+  const word = (n: bigint) => toHex(n, { size: 32 });
+  const [none, foreign, other, wrong] = [word(1n), word(2n), word(3n), word(4n)];
   routes.set(`GET ${MULTISIG}/${foreign}`, { status: 200, body: { ...mine, safe: OWNER2 } });
   routes.set(`GET ${MULTISIG}/${other}`, { status: 200, body: { ...mine, chainId: String(GNO) } });
   routes.set(`GET ${MULTISIG}/${wrong}`, { status: 200, body: mine });
   routes.set(`GET ${PENDING}`, { status: 200, body: { count: 2, next: 'p2', results: [mine] } });
   const fails = [];
   for (const h of [none, foreign, other, wrong, mine.safeTxHash]) {
-    fails.push(await runCli([...ARGS, '--hash', h ?? ''], HOSTED));
+    fails.push(await runCli([...ARGS, '--hash', h], HOSTED));
   }
   assert.deepEqual(fails.map((f) => [f.code, f.stderr.split('\n').at(-2)]), [
     [4, `safe: sep: the Queue Service has no transaction with safeTxHash ${none}`],
     [2, `safe: sep: the transaction ${foreign} is of another Safe or chain`],
     [2, `safe: sep: the transaction ${other} is of another Safe or chain`],
     [2, `safe: sep: the service answered ${wrong} with the transaction ${mine.safeTxHash}`],
-    [2, `safe: sep: the service gave 1 of the 2 rows of the nonce list; a read takes ` +
+    [2, 'safe: sep: the service gave 1 of the 2 rows of the nonce list; a read takes ' +
       `QUEUE_ROWS_MAX = ${QUEUE_ROWS_MAX} rows`]]);
 });
 
@@ -464,8 +506,9 @@ test('--chains all: the queue of each chain, the empty and the absent; a failed 
     assert.deepEqual([failed.code, failed.stdout, failed.stderr.includes('gno: ')], [5, '', true]);
   });
 
-test('a queue page that leaves rows out, has no list or count, or a row with odd data, refuses',
-  async () => {
+const ODD_PAGE = 'a queue page that leaves rows out, has no list or count, or a row with odd ' +
+  'data, refuses';
+test(ODD_PAGE, async () => {
   const row = queued({ to: ALICE, nonce: 5 });
   const approved = queued({ to: TOKEN, data: approve(maxUint256), nonce: 5 });
   const odd = { ...approved, data: `0x${approve(maxUint256).slice(3)}` };
@@ -483,8 +526,9 @@ test('a queue page that leaves rows out, has no list or count, or a row with odd
   assert.ok(!seen.some((s) => s.url === DECODER), 'a row of the page is decoded');
 });
 
-test('token amounts: units for a known ERC-20 token only, else the raw amount and why',
-  async () => {
+const AMOUNTS = 'token amounts: units for a known ERC-20 token only, else the raw amount and ' +
+  'why';
+test(AMOUNTS, async () => {
   const [nft, odd, broken, unknown, bare] = [fill('71'), fill('72'), fill('73'), fill('74'),
     fill('75')];
   routes.set(`GET ${TS}/tokens/${nft}/`, { status: 200,
@@ -519,6 +563,7 @@ test('untrusted text: a note, names, a symbol and a value print escaped, one lin
       `To: ${TOKEN} (named by the service: "Evil\\nToken\\u202e")`,
       '  amount: 0.000005 "US\\nDC\\u001b" (raw 5, 6 decimals)',
       '    "no\\nte" (string): "pay\\u202eme"']);
+    // eslint-disable-next-line no-control-regex -- the output must hold no raw ESC character
     assert.doesNotMatch(lines.join('\n'), /[\u001b\u202e]/);
     const [row] = out.rows;
     assert.deepEqual([row?.note, row?.names[TOKEN], row?.tokens[TOKEN]?.symbol],

@@ -1,9 +1,11 @@
 import { after, before, beforeEach, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import type { ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
 import { cpSync, mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs';
 import { createServer } from 'node:http';
+import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -62,7 +64,9 @@ type Posted = { safe: Address; chainId: number; to: Address; value: string; data
 
 /** The proposal as the service stores it: the POSTed fields, its safeTxHash and who proposed. */
 export function stored(posted: string) {
-  const { signatures, ...p } = JSON.parse(posted) as Posted;
+  const parsed = JSON.parse(posted) as Posted;
+  delete parsed.signatures;
+  const p: Omit<Posted, 'signatures'> = parsed;
   const tx = { to: p.to, value: BigInt(p.value), data: p.data ?? '0x', operation: p.operation,
     nonce: BigInt(p.nonce) };
   return { ...p, safeTxHash: safeTxHash(tx, p.safe, p.chainId, '1.4.1'),
@@ -115,18 +119,25 @@ const METHODS: Record<string, (c: Chain | undefined, id: number, params: unknown
   eth_call: (c, _id, [call]) => ethCall(c, call),
 };
 
+function rpcState(kind: string | undefined, c: Chain | undefined): Reply | undefined {
+  if (kind === 'rpc' && c?.down) return { status: 500, body: {} };
+  if (kind === 'rpc' ? c?.hang : c?.hangViem) return { status: 200, hang: true };
+  return undefined;
+}
+
+function rpcCall(c: Chain | undefined, id: number, body: string): Reply {
+  const { method, params = [] } = JSON.parse(body) as { method: string; params?: unknown[] };
+  if (c?.hangCall?.(method, params)) return { status: 200, hang: true };
+  return METHODS[method]?.(c, id, params) ?? { status: 404, body: {} };
+}
+
 /** The JSON-RPC of /rpc/<chainId> (the public RPC) and /viem/<chainId> (the default RPC of viem,
  * which only a test sends here): the Safe exists on the chains that chainsOf gives only. */
 export const rpcRoute = (chainsOf: () => Record<number, Chain>) => (request: Seen): Reply => {
   const [, kind, digits] = RPC_PATH_RE.exec(request.url) ?? [];
   const id = Number(digits);
   const c = chainsOf()[id];
-  if (kind === 'rpc' && c?.down) return { status: 500, body: {} };
-  if (kind === 'rpc' ? c?.hang : c?.hangViem) return { status: 200, hang: true };
-  const { method, params = [] } = JSON.parse(request.body) as
-    { method: string; params?: unknown[] };
-  if (c?.hangCall?.(method, params)) return { status: 200, hang: true };
-  return METHODS[method]?.(c, id, params) ?? { status: 404, body: {} };
+  return rpcState(kind, c) ?? rpcCall(c, id, request.body);
 };
 
 function defaults(): Map<string, Route> {
@@ -165,15 +176,28 @@ export const seen: Seen[] = [];
 function replyTo(request: Seen): Reply {
   const { method, url } = request;
   // routes is a Map: the request picks the key, and it must only reach a route that a test set.
-  const keys = [`${method} ${url}`, `${method} ${url.split('?')[0]}`, `${method} *`];
-  const key = keys.find((k) => routes.has(k));
-  const route = key === undefined ? { status: 404, body: {} } : routes.get(key)!;
+  const keys = [`${method} ${url}`, `${method} ${String(url.split('?')[0])}`, `${method} *`];
+  const route = keys.map((k) => routes.get(k)).find((r) => r !== undefined) ??
+    { status: 404, body: {} };
   return typeof route === 'function' ? route(request) : route;
+}
+
+function respond(req: IncomingMessage, res: ServerResponse, reply: Reply): void {
+  // Status 0: the connection drops after the request, with no response.
+  if (reply.status === 0) return void req.socket.destroy();
+  if (reply.hang) return;
+  res.writeHead(reply.status, { 'content-type': 'application/json', ...reply.headers });
+  if (reply.cut) {
+    // end(), not destroy(): destroy() can drop the headers still in the write buffer.
+    res.flushHeaders();
+    return void req.socket.end();
+  }
+  res.end(reply.body === undefined ? '' : JSON.stringify(reply.body));
 }
 
 const server = createServer((req, res) => {
   let body = '';
-  req.on('data', (chunk: Buffer) => (body += chunk));
+  req.on('data', (chunk: Buffer) => (body += String(chunk)));
   req.on('end', () => {
     const { method = '' } = req;
     // A service URL with a query (?token=…) puts that query before every path; drop it.
@@ -181,17 +205,7 @@ const server = createServer((req, res) => {
     const request = { method, url, body, userAgent: req.headers['user-agent'] ?? '',
       authorization: req.headers.authorization ?? '' };
     seen.push(request);
-    const reply = replyTo(request);
-    // Status 0: the connection drops after the request, with no response.
-    if (reply.status === 0) return void req.socket.destroy();
-    if (reply.hang) return;
-    res.writeHead(reply.status, { 'content-type': 'application/json', ...reply.headers });
-    if (reply.cut) {
-      // end(), not destroy(): destroy() can drop the headers still in the write buffer.
-      res.flushHeaders();
-      return void req.socket.end();
-    }
-    res.end(reply.body === undefined ? '' : JSON.stringify(reply.body));
+    respond(req, res, replyTo(request));
   });
 });
 
@@ -229,10 +243,27 @@ return f(to, init); };`)}`;
 export function stubFetch() {
   const f = globalThis.fetch;
   return mock.method(globalThis, 'fetch', async (url: string, init?: RequestInit) => {
-    const to = String(url).replace(API, base).replace(CONFIG, `${base}/config`);
+    const to = url.replace(API, base).replace(CONFIG, `${base}/config`);
     if (!to.startsWith(`${base}/`)) throw new TypeError(`a real request: ${url}`);
     return f(to, init);
   });
+}
+
+function feed(child: ChildProcess, stdin: 'pipe' | 'open' | 'ignore', input: string) {
+  if (stdin === 'open') setTimeout(() => child.kill(), OPEN_STDIN_MAX_MS).unref();
+  if (stdin === 'open') child.stdin?.write(input);
+  else child.stdin?.end(input);
+}
+
+async function collect(child: ChildProcess, started: number): Promise<Result> {
+  let stdout = '';
+  let stderr = '';
+  let outMs: number | null = null;
+  child.stdout?.once('data', () => (outMs = performance.now() - started));
+  child.stdout?.on('data', (chunk: Buffer) => (stdout += String(chunk)));
+  child.stderr?.on('data', (chunk: Buffer) => (stderr += String(chunk)));
+  const [code] = (await once(child, 'close')) as [number | null];
+  return { code, stdout, stderr, outMs };
 }
 
 /** Runs a file of the CLI with node; stdin 'pipe' is a pipe that gets input, then its end,
@@ -245,20 +276,13 @@ export async function run(file: string, args: string[], env: Record<string, stri
       ...serviceEnv(), ...env },
     stdio: [stdin === 'ignore' ? 'ignore' : 'pipe', 'pipe', 'pipe'],
   });
-  if (stdin === 'open') setTimeout(() => child.kill(), OPEN_STDIN_MAX_MS).unref();
-  if (stdin === 'open') child.stdin?.write(input);
-  else child.stdin?.end(input);
-  let stdout = '';
-  let stderr = '';
-  let outMs: number | null = null;
-  child.stdout?.once('data', () => (outMs = performance.now() - started));
-  child.stdout?.on('data', (chunk: Buffer) => (stdout += chunk));
-  child.stderr?.on('data', (chunk: Buffer) => (stderr += chunk));
-  const [code] = (await once(child, 'close')) as [number | null];
+  feed(child, stdin, input);
+  const result = await collect(child, started);
   for (const key of [OWNER_KEY, DELEGATE_KEY]) {
-    assert.ok(!(stdout + stderr).includes(key.slice(2)), 'a private key appears in the output');
+    assert.ok(!(result.stdout + result.stderr).includes(key.slice(2)),
+      'a private key appears in the output');
   }
-  return { code, stdout, stderr, outMs } as Result;
+  return result;
 }
 
 /** Runs node src/cli.ts of the copy; its stdin is a pipe with input, not a terminal. */

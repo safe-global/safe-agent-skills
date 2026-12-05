@@ -62,13 +62,18 @@ function queueRoute(request: Seen): Reply {
   return { status: 200, body: { count: items.length, next: null, results } };
 }
 
+/** The Safe as the Transaction Service shows it: api in place of the chain state. */
+function safeBody(c: Chain) {
+  const api: NonNullable<Chain['api']> = c.api ?? {};
+  return { nonce: String(api.nonce ?? c.nonce), threshold: api.threshold ?? c.threshold ?? 1,
+    owners: api.owners ?? c.owners ?? [OWNER.address], version: '1.4.1',
+    modules: api.modules ?? [], guard: zeroAddress, fallbackHandler: zeroAddress };
+}
+
 const safeInfo = (id: number): Route => () => {
   const c = chains[id];
   if (c === undefined) return { status: 404, body: { detail: 'Not found.' } };
-  return { status: 200, body: { nonce: String(c.api?.nonce ?? c.nonce),
-    threshold: c.api?.threshold ?? c.threshold ?? 1,
-    owners: c.api?.owners ?? c.owners ?? [OWNER.address], version: '1.4.1',
-    modules: c.api?.modules ?? [], guard: zeroAddress, fallbackHandler: zeroAddress } };
+  return { status: 200, body: safeBody(c) };
 };
 
 /** The Safe on sep (nonce 5) and gno (nonce 9), with a delegate registered for every chain. */
@@ -136,7 +141,7 @@ test('each refusal comes before any signature or POST, and names its chains', as
     [toSafe, () => 0, 'refused', 'this transaction can change the Safe: sep: calls the Safe'],
     [BOTH, () => routes.set('GET /tx-service/gno/api/v1/about/ethereum-rpc/',
       { status: 200, body: { chain_id: 1 } }), 'refused',
-      `gno: the Transaction Service serves chain 1, not gno (100)\n${NOTHING}`],
+    `gno: the Transaction Service serves chain 1, not gno (100)\n${NOTHING}`],
   ];
   for (const [args, setup, code, start] of cases) {
     reset();
@@ -178,7 +183,7 @@ test('a dry run prints every row and the plan digest; --expect-plan sends only t
     assert.deepEqual([dry.code, dry.out.data], [0, { mode: 'dry-run', safe: SAFE, absent: [],
       rows: [row('sep', SEP, 5, 'not sent'), row('gno', GNO, 9, 'not sent')], planDigest: plan,
       next: { expectPlan: plan } }]);
-    assert.ok(dry.stderr.includes(`safe: to send, run again without --dry-run and with ` +
+    assert.ok(dry.stderr.includes('safe: to send, run again without --dry-run and with ' +
       `--expect-plan ${plan}\n`), dry.stderr);
     assert.ok(dry.stderr.includes(`safe: plan\n  chain  nonce  ${'safeTxHash'.padEnd(66)}  ` +
       `${'simulation'.padEnd(17)}  delegate\n  sep    5      ${hashOf(SEP, 5)}  success, 3365 ` +
@@ -302,7 +307,7 @@ test('the delegate signs each chain only after the confirmation', async (t) => {
   for (const yes of [false, true]) {
     events.length = 0;
     const io: Io = { isTTY: true, out: () => undefined, err: () => undefined,
-      confirm: async () => events.push('asked') > 0 && yes };
+      confirm: () => Promise.resolve(events.push('asked') > 0 && yes) };
     const code = await inProcess(t, () => main(BOTH, COMMANDS, io));
     assert.deepEqual([code, events],
       [yes ? 0 : 2, yes ? ['asked', 'signed', 'signed'] : ['asked']]);
@@ -314,7 +319,7 @@ test('PROPOSE_DEADLINE_MS stops the run between two chains; the rest is not sent
   const items = [{ chain: 'sep', chainId: SEP, shortName: 'sep', tx },
     { chain: 'gno', chainId: GNO, shortName: 'gno', tx }];
   const io: Io = { isTTY: false, out: () => undefined, err: () => undefined,
-    confirm: async () => false };
+    confirm: () => Promise.resolve(false) };
   const options = { safe: SAFE, note: 'rent', absent: [], deadlineMs: 1000,
     delegate: privateKeyToAccount(DELEGATE_KEY), dryRun: false, allowSafeChanges: false };
   const now = Date.now.bind(Date);
@@ -336,8 +341,8 @@ test('PROPOSE_DEADLINE_MS stops the run between two chains; the rest is not sent
         'it proposes nothing new where this run left a pending proposal' }] }]);
 });
 
-const [A, B, C, D] = [OWNER.address, ...['b2', 'c3', 'd4'].map((x) =>
-  getAddress(`0x${x.repeat(20)}`))];
+const fill = (x: string) => getAddress(`0x${x.repeat(20)}`);
+const [A, B, C, D] = [OWNER.address, fill('b2'), fill('c3'), fill('d4')];
 const SENTINEL: Address = '0x0000000000000000000000000000000000000001';
 const SAFE_ABI = parseAbi(['function swapOwner(address, address, address)',
   'function addOwnerWithThreshold(address, uint256)', 'function changeThreshold(uint256)']);
@@ -403,7 +408,11 @@ test('a chain that already has the change is unchanged; the others are proposed'
   const warning = t.stderr.indexOf('safe: WARNING the owners or the threshold differ between ' +
     'the chains');
   assert.ok(warning >= 0 && warning < t.stderr.indexOf('safe: owners of sep at block'), t.stderr);
-  for (const id of [SEP, GNO, BASESEP]) chains[id] = { ...chains[id], threshold: 2 };
+  for (const id of [SEP, GNO, BASESEP]) {
+    const chain = chains[id];
+    assert.ok(chain, `no stub chain ${id}`);
+    chains[id] = { ...chain, threshold: 2 };
+  }
   const none = await cli([...THREE, '--threshold', '2', '--dry-run', '--json']);
   const outcomes = none.out.data.rows.map((r: { outcome: string }) => r.outcome);
   assert.deepEqual([none.code, none.out.data.next, outcomes],
@@ -411,6 +420,46 @@ test('a chain that already has the change is unchanged; the others are proposed'
   assert.ok(none.stderr.includes('safe: nothing to propose; nothing was signed or sent.\n'));
   assert.doesNotMatch(none.stderr + none.stdout, /to send/);
 });
+
+type Refusal = [string[], () => unknown, string];
+
+/** The options that an owner change refuses: a conflict with a call, no change or a bad one. */
+function optionRefusals(add: string[]): Refusal[] {
+  const mix = (other: string[], owner: string[]) => [...TWO, ...other, ...owner];
+  const conflict = (flag: string, owner: string) => `--${flag} does not combine with --${owner}`;
+  return [
+    [mix(['--to', TO], ['--add-owner', D]), () => 0, conflict('to', 'add-owner')],
+    [mix(['--value', '1'], ['--threshold', '2']), () => 0, conflict('value', 'threshold')],
+    [mix(['--data', '0x'], ['--swap-owner', `${B}:${D}`]), () => 0, conflict('data',
+      'swap-owner')],
+    [mix(['--delegatecall'], ['--remove-owner', B]), () => 0, conflict('delegatecall',
+      'remove-owner')],
+    [TWO, () => 0, 'give --to, --from-file, or one of --swap-owner, --add-owner, ' +
+      '--remove-owner and --threshold'],
+    [[...add, '--remove-owner', B], () => 0, 'give only one of --swap-owner, --add-owner and ' +
+      '--remove-owner'],
+    [[...TWO, '--swap-owner', B], () => 0, '--swap-owner must be <old owner>:<new owner>'],
+    [[...TWO, '--add-owner', 'zz--remove!'], () => 0, '--add-owner is not an address with a ' +
+      'valid checksum: zz--remove!'],
+    [[...TWO, '--swap-owner', `${B}:${D}`, '--threshold', '1'], () => 0, '--threshold ' +
+      'combines with --add-owner or --remove-owner, not with --swap-owner'],
+  ];
+}
+
+/** A change that makes the proposer key an owner, refused with the chains where it would. */
+function proposerRefusals(add: string[], each: string): Refusal[] {
+  const proposer = (chain: string) => `the change makes the proposer key ${DELEGATE} an owner ` +
+    `of the Safe on ${chain}; use another address`;
+  return [
+    [[...TWO, '--add-owner', DELEGATE], () => 0, `${each}sep: ${proposer('sep')}; gno: ` +
+      `${proposer('gno')}. ${NOTHING}`],
+    [[...TWO, '--swap-owner', `${A}:${DELEGATE}`], () => 0, `${each}sep: ${proposer('sep')}; ` +
+      `gno: ${proposer('gno')}. ${NOTHING}`],
+    [[...OWNERS, '--chain', 'sep', '--add-owner', DELEGATE], () => 0, proposer('sep')],
+    [add, () => (chains = { [SEP]: { nonce: 5, owners: [A] }, [GNO]: { nonce: 9,
+      owners: [A, D, DELEGATE] } }), `${each}gno: ${proposer('gno')}. ${NOTHING}`],
+  ];
+}
 
 test('an owner change refuses before any signature: options, owners, reads, guard, queue',
   async () => {
@@ -430,30 +479,12 @@ test('an owner change refuses before any signature: options, owners, reads, guar
       'change the owners or the threshold first: execute or reject it, then run again';
     const each = 'the owner change cannot be proposed on each chain: ';
     const disagree = 'the RPC and the Transaction Service disagree on ';
-    const proposer = (chain: string) => `the change makes the proposer key ${DELEGATE} an owner ` +
-      `of the Safe on ${chain}; use another address`;
     const stubHost = new URL(serviceEnv().SAFE_TX_SERVICE_URL).host;
     const viemGno = viemRpcs().get(GNO) ?? { host: '', url: '' };
     const add = [...TWO, '--add-owner', D];
     const swap = [...TWO, '--swap-owner', `${B}:${D}`];
-    const mix = (other: string[], owner: string[]) => [...TWO, ...other, ...owner];
-    const conflict = (flag: string, owner: string) => `--${flag} does not combine with --${owner}`;
-    const cases: [string[], () => unknown, string][] = [
-      [mix(['--to', TO], ['--add-owner', D]), () => 0, conflict('to', 'add-owner')],
-      [mix(['--value', '1'], ['--threshold', '2']), () => 0, conflict('value', 'threshold')],
-      [mix(['--data', '0x'], ['--swap-owner', `${B}:${D}`]), () => 0, conflict('data',
-        'swap-owner')],
-      [mix(['--delegatecall'], ['--remove-owner', B]), () => 0, conflict('delegatecall',
-        'remove-owner')],
-      [TWO, () => 0, 'give --to, --from-file, or one of --swap-owner, --add-owner, ' +
-        '--remove-owner and --threshold'],
-      [[...add, '--remove-owner', B], () => 0, 'give only one of --swap-owner, --add-owner and ' +
-        '--remove-owner'],
-      [[...TWO, '--swap-owner', B], () => 0, '--swap-owner must be <old owner>:<new owner>'],
-      [[...TWO, '--add-owner', 'zz--remove!'], () => 0, '--add-owner is not an address with a ' +
-        'valid checksum: zz--remove!'],
-      [[...TWO, '--swap-owner', `${B}:${D}`, '--threshold', '1'], () => 0, '--threshold ' +
-        'combines with --add-owner or --remove-owner, not with --swap-owner'],
+    const cases: Refusal[] = [
+      ...optionRefusals(add),
       [swap, () => (chains = { [SEP]: { nonce: 5, owners: [A, B] }, [GNO]: { nonce: 9,
         owners: [A, C] } }), `${each}gno: ${B} is not an owner of ${SAFE}. ${NOTHING} To leave ` +
         'a chain out, name the other chains with --chains.'],
@@ -503,7 +534,7 @@ test('an owner change refuses before any signature: options, owners, reads, guar
         'service; run again in a minute'],
       [[...TWO, '--threshold', '2'], () => (chains = { [SEP]: { nonce: 5, owners: [A, B],
         threshold: 2, api: { threshold: 1 } }, [GNO]: { nonce: 9, owners: [A, B] } }),
-        `sep: ${disagree}sep: threshold 2 at block ${SEP}, 1 in the service; run again in a ` +
+      `sep: ${disagree}sep: threshold 2 at block ${SEP}, 1 in the service; run again in a ` +
         `minute\n${NOTHING}`],
       [add, () => (chains[SEP] = { nonce: 6, api: { nonce: 5 } }), `sep: ${disagree}sep: ` +
         `nonce 6 at block ${SEP}, 5 in the service; run again in a minute\n${NOTHING}`],
@@ -512,13 +543,7 @@ test('an owner change refuses before any signature: options, owners, reads, guar
         pending(SEP, queued(6, SAFE, inner));
       }, `sep: ${disagree}sep: nonce 5 at block ${SEP}, 6 in the service; threshold 1 at block ` +
         `${SEP}, 2 in the service; run again in a minute\n${NOTHING}`],
-      [[...TWO, '--add-owner', DELEGATE], () => 0, `${each}sep: ${proposer('sep')}; gno: ` +
-        `${proposer('gno')}. ${NOTHING}`],
-      [[...TWO, '--swap-owner', `${A}:${DELEGATE}`], () => 0, `${each}sep: ${proposer('sep')}; ` +
-        `gno: ${proposer('gno')}. ${NOTHING}`],
-      [[...OWNERS, '--chain', 'sep', '--add-owner', DELEGATE], () => 0, proposer('sep')],
-      [add, () => (chains = { [SEP]: { nonce: 5, owners: [A] }, [GNO]: { nonce: 9,
-        owners: [A, D, DELEGATE] } }), `${each}gno: ${proposer('gno')}. ${NOTHING}`],
+      ...proposerRefusals(add, each),
     ];
     for (const [args, setup, start] of cases) {
       reset();
@@ -570,7 +595,7 @@ test('a pending transfer below does not refuse; the text asks to check a kept th
   });
 
 const QUIET: Io = { isTTY: false, out: () => undefined, err: () => undefined,
-  confirm: async () => false };
+  confirm: () => Promise.resolve(false) };
 
 /** fn, with the default RPC of viem of chainId sent to /viem/<chainId> of the stub. */
 async function viaViem<T>(chainId: number, fn: () => Promise<T>): Promise<T> {
@@ -597,9 +622,9 @@ test('owner reads past their deadline refuse the run and name the chain', { time
     assert.ok(failure instanceof CliError, String(failure));
     assert.equal(failure.message, 'the owner change cannot be proposed on each chain: gno: the ' +
       `owners could not be read: ${new URL(serviceEnv().SAFE_TX_SERVICE_URL).host}: half of ` +
-      `OWNER_READ_DEADLINE_MS = 501 ms passed; ${viem?.host} eth_chainId -> network error: a ` +
-      `real request: ${viem?.url}. Nothing was signed or sent. To leave a chain out, name the ` +
-      'other chains with --chains.');
+      `OWNER_READ_DEADLINE_MS = 501 ms passed; ${String(viem?.host)} eth_chainId -> network ` +
+      `error: a real request: ${String(viem?.url)}. Nothing was signed or sent. To leave a ` +
+      'chain out, name the other chains with --chains.');
   });
 
 test('the owner reads try the default RPC of viem after the public RPC fails', async (t) => {
@@ -665,7 +690,7 @@ test('--from-file: 3 calls on each chain go through the MultiSendCallOnly of the
   assert.doesNotMatch(dry.stderr, /calls differ/);
   const asked: string[] = [];
   const io: Io = { isTTY: true, out: () => undefined, err: () => undefined,
-    confirm: async (question) => asked.push(question) > 0 };
+    confirm: (question) => Promise.resolve(asked.push(question) > 0) };
   assert.equal(await inProcess(t, () => main(args, COMMANDS, io)), 0);
   const data = multiSendOf(CALLS);
   assert.deepEqual([asked.length, sentTxs()],
@@ -769,9 +794,9 @@ test('--from-file: each file is read once; a file that changes after the summary
     err: (text) => {
       if (text.startsWith('safe: the file for ')) rewrite(text.trim());
     },
-    confirm: async () => {
+    confirm: () => {
       rewrite('confirm');
-      return true;
+      return Promise.resolve(true);
     } };
   const code = await inProcess(t, () => main([...BATCH, '--chains', 'sep,gno',
     ...fromFiles(sep, gno)], COMMANDS, io));
@@ -788,7 +813,7 @@ test('--from-file: the dry run asks for --allow-safe-changes only when the run l
     '--json'];
     const without = await cli(args);
     const allowed = await cli([...args, '--allow-safe-changes']);
-    const plan = without.out.data.planDigest;
+    const plan: string = without.out.data.planDigest;
     assert.deepEqual([without.code, allowed.code, allowed.out.data.planDigest], [0, 0, plan]);
     assert.ok(without.stderr.includes(`--expect-plan ${plan} and --allow-safe-changes, which a ` +
       'change of the Safe needs\n'), without.stderr);
@@ -830,8 +855,8 @@ test('--from-file: the MultiSendCallOnly comes from the default RPC of viem when
   assert.deepEqual([down.code, down.out.error.code, proposals()], [2, 'refused', []]);
   assert.equal(down.out.error.message, 'gno: the MultiSendCallOnly of the Safe could not be ' +
     `found on gno: ${new URL(serviceEnv().SAFE_TX_SERVICE_URL).host} eth_chainId -> HTTP 500: ` +
-    `not a JSON-RPC answer. Check the RPC URL.; ${viem?.host} eth_chainId -> network error: a ` +
-    `real request: ${viem?.url}\n${NOTHING}`);
+    `not a JSON-RPC answer. Check the RPC URL.; ${String(viem?.host)} eth_chainId -> network ` +
+    `error: a real request: ${String(viem?.url)}\n${NOTHING}`);
   assert.ok(!down.out.error.message.includes('--rpc-url'));
   assert.ok(!seen.some((s) => s.body.includes('signatures')));
 });
@@ -875,7 +900,7 @@ test('--from-file: a public RPC that hangs in the MultiSendCallOnly search gives
   const limit = 'MULTISEND_DEADLINE_MS = 501 ms passed';
   assert.deepEqual(failure.lines, ['gno: the MultiSendCallOnly of the Safe could not be found on ' +
     `gno: ${new URL(serviceEnv().SAFE_TX_SERVICE_URL).host}: half of ${limit}; ` +
-    `${viemRpcs().get(GNO)?.host}: ${limit}`, NOTHING]);
+    `${String(viemRpcs().get(GNO)?.host)}: ${limit}`, NOTHING]);
 });
 
 const EXECUTED = { to: getAddress(TO), value: '0', data: null, operation: 0, nonce: '7',
@@ -905,9 +930,9 @@ test('an executed copy on one of two chains: a WARNING first, executedBefore in 
   let err = '';
   let asked = '';
   const io: Io = { isTTY: true, out: () => undefined, err: (text) => void (err += text),
-    confirm: async () => {
+    confirm: () => {
       asked = err;
-      return true;
+      return Promise.resolve(true);
     } };
   const code = await inProcess(t, () => main(BOTH, COMMANDS, io));
   assert.deepEqual([code, asked.includes(copyWarning('gno')), sentTo()],
@@ -1030,14 +1055,15 @@ test('a simulation past SIMULATION_DEADLINE_MS is not run, with a warning, on --
     assert.ok(performance.now() - start < 3000, `${name}: the simulation waited past its deadline`);
     assert.deepEqual(sentTo(), [[SEP, 5]], name);
     const warnings = err.split('\n').filter((line) => line.includes('WARNING'));
-    assert.deepEqual(warnings, chain.hangCall === undefined ? [] : [`safe: WARNING sep: the ` +
-      `simulation did not run: ${stub}: half of ${limit}; ${viem?.host}: ${limit}`], name);
+    assert.deepEqual(warnings, chain.hangCall === undefined ? [] : ['safe: WARNING sep: the ' +
+      `simulation did not run: ${stub}: half of ${limit}; ${String(viem?.host)}: ${limit}`],
+    name);
   }
   chains[SEP] = { nonce: 5, hang: true };
   clearSeen();
   const one = await cli([...ARGS, '--chain', 'sep', ...SEND]);
-  const why = `${stub}: half of SIMULATION_DEADLINE_MS = 20000 ms passed; ${viem?.host} ` +
-    `eth_chainId -> network error: a real request: ${viem?.url}`;
+  const why = `${stub}: half of SIMULATION_DEADLINE_MS = 20000 ms passed; ` +
+    `${String(viem?.host)} eth_chainId -> network error: a real request: ${String(viem?.url)}`;
   assert.deepEqual([one.code, one.out.data.mode, one.out.data.summary.at(-1), sentTo()],
     [0, 'sent', `Simulation: not run: ${why}`, [[SEP, 5]]], one.stderr);
   assert.ok(one.stderr.includes(`\nsafe: WARNING sep: the simulation did not run: ${why}\n`),

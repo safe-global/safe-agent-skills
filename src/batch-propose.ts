@@ -122,8 +122,9 @@ function filesOf(deployed: Where[], batches: Batch[]): [Where, Batch][] {
 /** buildOn() on one chain of the run; its warnings and its refusals name the chain. */
 async function builtOn(io: Io, at: At, rpcs: Rpcs, batch: Batch,
   deadlineMs: number): Promise<Built> {
-  const named: Io = { ...io, err: (text) => io.err(text.replace(SAFE_PREFIX_RE,
-    `safe: ${at.chain}: `)) };
+  const named: Io = {
+    ...io, err: (text) => { io.err(text.replace(SAFE_PREFIX_RE, `safe: ${at.chain}: `)); },
+  };
   try {
     return await buildOn(batch, { ...at, find: () => multiSendOn(rpcs, at, deadlineMs) }, named);
   } catch (error) {

@@ -20,7 +20,7 @@ import {
   linkOf, planChain, read, send, trustedOf, writeSummary,
 } from './propose.ts';
 import type { Plan } from './propose.ts';
-import { CONFIG_URL, isObject } from './rpc.ts';
+import { CONFIG_URL, fieldText, isObject } from './rpc.ts';
 import type { RpcEndpoint } from './rpc.ts';
 import { connect, simulateTx } from './simulate.ts';
 
@@ -85,18 +85,18 @@ type Sources = Pick<Options, 'safe' | 'delegate'> & { tx: Tx; change: OwnerChang
   batches: Batch[] | null };
 
 /** The service gives null for the zero address and for no data. */
-const addressOf = (value: unknown) => String(value ?? zeroAddress).toLowerCase();
+const addressOf = (value: unknown) => fieldText(value, zeroAddress).toLowerCase();
 
 /** The same call: to, value, data and operation. */
 function sameCall(q: Queued, tx: Tx): boolean {
   return addressOf(q.to) === tx.to.toLowerCase() && String(q.value) === tx.value.toString() &&
     Number(q.operation) === tx.operation &&
-    String(q.data ?? '0x').toLowerCase() === tx.data.toLowerCase();
+    fieldText(q.data, '0x').toLowerCase() === tx.data.toLowerCase();
 }
 
 function sameTx(q: Queued, tx: Tx): boolean {
   const pairs: [unknown, unknown][] = [
-    ...GAS_FIELDS.map((k): [unknown, unknown] => [String(q[k] ?? 0), '0']),
+    ...GAS_FIELDS.map((k): [unknown, unknown] => [fieldText(q[k], '0'), '0']),
     ...REFUND_FIELDS.map((k): [unknown, unknown] => [addressOf(q[k]), zeroAddress])];
   return typeof q.safeTxHash === 'string' && HASH_RE.test(q.safeTxHash) && sameCall(q, tx) &&
     pairs.every(([a, b]) => a === b);
@@ -390,7 +390,7 @@ function checkSends(entries: Entry[], allowed: boolean): void {
 function rowLine(r: Row): string {
   const parts = [`${r.chain}: ${r.outcome}`];
   if (r.safeTxHash !== null) {
-    parts.push(`nonce ${r.nonce}`, `safeTxHash ${r.safeTxHash}`,
+    parts.push(`nonce ${String(r.nonce)}`, `safeTxHash ${r.safeTxHash}`,
       `simulation ${simulationText(r.simulation)}`);
   }
   if (r.owner !== undefined) {
@@ -425,6 +425,13 @@ function dryRun(io: Io, entries: Entry[], o: Options, digest: Hex): Result {
       `Dry run only; nothing was signed or sent. To send, ${next}.`] };
 }
 
+/** The outcome and the error of the row of a chain whose send failed. */
+function failedRow(error: CliError): { outcome: Outcome; error: string } {
+  const stored = error instanceof ReadBackError ? error.stored : null;
+  return { outcome: stored?.mode ?? (error.exit === EXIT.server_error ? 'unknown' : 'failed'),
+    error: stored ? `stored; the read-back failed: ${stored.why}` : linesOf(error).join(' ') };
+}
+
 /** Signs and sends one chain; returns the error that stops the run: a final rate limit. */
 async function sendOne(io: Io, e: Sendable, delegate: PrivateKeyAccount) {
   const { t, nonce, hash, body } = e.plan;
@@ -439,9 +446,9 @@ async function sendOne(io: Io, e: Sendable, delegate: PrivateKeyAccount) {
   } catch (error) {
     if (!(error instanceof CliError)) throw error;
     e.failure = error;
-    const stored = error instanceof ReadBackError ? error.stored : null;
-    e.row.outcome = stored?.mode ?? (error.exit === EXIT.server_error ? 'unknown' : 'failed');
-    e.row.error = stored ? `stored; the read-back failed: ${stored.why}` : linesOf(error).join(' ');
+    const failed = failedRow(error);
+    e.row.outcome = failed.outcome;
+    e.row.error = failed.error;
     if (error.exit !== EXIT.rate_limited) return null;
     return new CliError(error.code, `the run stopped after a final rate limit on ${t.chain}`);
   }

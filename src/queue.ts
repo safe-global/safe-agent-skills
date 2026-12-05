@@ -16,7 +16,7 @@ import type { SafeInfo } from './propose.ts';
 import { chainListOnce } from './owner-propose.ts';
 import { dataLine, safeTxHash, valueLine } from './proposal.ts';
 import type { Refund, SafeTx } from './proposal.ts';
-import { isObject, quote } from './rpc.ts';
+import { fieldText, isObject, quote } from './rpc.ts';
 import { address, isHex } from './simulate.ts';
 
 const CHAIN_DEADLINE_MS = 120_000;
@@ -51,7 +51,8 @@ export type Row = Head & { hashMatches: boolean; decoded: Node | null; tokens: S
 type Read = { target: Target; rows: Row[] };
 
 const STATE_TEXT: Record<State, (r: Row) => string> = {
-  pending: () => 'State: pending', executed: (r) => `State: executed in transaction ${r.txHash}`,
+  pending: () => 'State: pending',
+  executed: (r) => `State: executed in transaction ${String(r.txHash)}`,
   outdated: () => 'State: not executed; its nonce is below the Safe nonce: it never executes',
 };
 const invalid = (what: string) => new CliError('server_error', `the service gave a bad ${what}`);
@@ -84,7 +85,7 @@ function fieldsOf(q: Queued): Fields {
   if (operation !== 0 && operation !== 1) throw invalid('operation');
   const hash = hashOf(q.safeTxHash, 'safeTxHash');
   if (hash === null) throw invalid('safeTxHash');
-  return { hash, txHash: hashOf(q.txHash, 'txHash'), created: String(q.created ?? ''),
+  return { hash, txHash: hashOf(q.txHash, 'txHash'), created: fieldText(q.created, ''),
     tx: { to: zeroOr(q, 'to'), value: whole(q.value, 'value'), data, operation,
       nonce: whole(q.nonce, 'nonce') },
     refund: { safeTxGas: whole(q.safeTxGas, 'safeTxGas'), baseGas: whole(q.baseGas, 'baseGas'),
@@ -209,6 +210,12 @@ async function sameNonceOf(c: Chain, nonce: bigint): Promise<Parsed[]> {
     `?chainId=${c.chainId}&nonce=${nonce}&executed=false&limit=${QUEUE_ROWS_MAX}`), 'nonce list');
 }
 
+/** The error of a chain: its first line starts with the chain. */
+function onChain(chain: string, error: CliError): CliError {
+  const [first = '', ...rest] = error.lines;
+  return new CliError(error.code, [`${chain}: ${first}`, ...rest]);
+}
+
 /** The rows of one chain; its reads and its decoding share CHAIN_DEADLINE_MS. */
 async function readChain(t: Target, safe: Address, hash: Hex | undefined, run: Run) {
   const signal = AbortSignal.timeout(CHAIN_DEADLINE_MS);
@@ -219,15 +226,14 @@ async function readChain(t: Target, safe: Address, hash: Hex | undefined, run: R
       deadline: `not read: CHAIN_DEADLINE_MS = ${CHAIN_DEADLINE_MS} ms passed on ${t.chain}` };
     const items = hash === undefined ? await pendingOf(c) : [await byHash(c, hash)];
     const [one] = items;
-    const others = hash === undefined || one === undefined || one.f.txHash !== null ? items :
+    const others = hash === undefined || one?.f.txHash !== null ? items :
       await sameNonceOf(c, one.f.tx.nonce);
     const rows: Row[] = [];
     for (const p of items) rows.push(await rowOf(c, p, others));
     return rows;
   } catch (error) {
     if (!(error instanceof CliError)) throw error;
-    const [first = '', ...rest] = error.lines;
-    throw new CliError(error.code, [`${t.chain}: ${first}`, ...rest]);
+    throw onChain(t.chain, error);
   }
 }
 

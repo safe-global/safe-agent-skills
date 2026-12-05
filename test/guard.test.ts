@@ -10,7 +10,8 @@ import type { BatchCall, Trusted, Tx } from '../src/guard.ts';
 const SAFE = getAddress(`0x${'5a'.repeat(20)}`);
 const OTHER = getAddress(`0x${'7'.repeat(40)}`);
 const DEAD = '0x000000000000000000000000000000000000dEaD';
-const [MOD, GUARD, HANDLER] = ['a1', 'b2', 'c3'].map((b) => getAddress(`0x${b.repeat(20)}`));
+const fill = (b: string) => getAddress(`0x${b.repeat(20)}`);
+const [MOD, GUARD, HANDLER] = [fill('a1'), fill('b2'), fill('c3')];
 const TRUSTED: Trusted[] = [{ role: 'module', address: MOD }, { role: 'guard', address: GUARD },
   { role: 'fallback handler', address: HANDLER }];
 const PERMIT2 = '0x000000000022D473030F116dDEE9F6B43aC78BA3';
@@ -137,7 +138,11 @@ test('property: random batches of 0 to 20 calls decode to the calls that were pa
   const random = mulberry32(seed);
   const bytes = (n: number) =>
     toHex(Uint8Array.from({ length: n }, () => Math.floor(random() * 256)));
-  const pick = <T>(items: readonly T[]): T => items[Math.floor(random() * items.length)];
+  const pick = <T>(items: readonly T[]): T => {
+    const item = items[Math.floor(random() * items.length)];
+    if (item === undefined) throw new Error('pick: the list is empty');
+    return item;
+  };
   for (let run = 0; run < 300; run += 1) {
     const calls = Array.from({ length: Math.floor(random() * 21) }, () =>
       call(pick([getAddress(bytes(20)), SAFE, zeroAddress, MOD]), pick([0, 0, 1]),

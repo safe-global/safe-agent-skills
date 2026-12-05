@@ -63,14 +63,15 @@ for (const file of readdirSync(join(ROOT, 'skills')).sort()) {
   const description = /^---\nname: .*\ndescription: (.*)\n---\n/
     .exec(readFileSync(join(ROOT, 'skills', file), 'utf8'))?.[1];
   if (!description) throw new Error(`${file}: no description in the frontmatter`);
+  const digest = `sha256:${createHash('sha256').update(gz).digest('hex')}`;
   skills.push({
     name,
     type: 'archive',
     description,
     url: `${RELEASE}/${name}.tar.gz`,
-    digest: `sha256:${createHash('sha256').update(gz).digest('hex')}`,
+    digest,
   });
-  console.log(`${name} ${skills.at(-1)!.digest}`);
+  console.log(`${name} ${digest}`);
 }
 // The discovery index of this version. It is a release asset next to the archives it lists.
 writeFileSync(join(OUT, 'index.json'), `${JSON.stringify({

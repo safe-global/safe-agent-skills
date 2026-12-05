@@ -9,7 +9,7 @@ import { CliError } from './errors.ts';
 import { apiKey, call, failure } from './http.ts';
 import { brokenOwnerRule } from './owner.ts';
 import { configChains, endpoint, isObject, quote, rpc } from './rpc.ts';
-import type { RpcEndpoint } from './rpc.ts';
+import type { RpcAnswer, RpcEndpoint } from './rpc.ts';
 import { QUANTITY_RE, VERSION_RE, isHex, resultOf } from './simulate.ts';
 
 type Where = { chain: string; chainId: number; shortName: string | null };
@@ -65,6 +65,12 @@ const CALLS = {
 };
 type Name = keyof typeof CALLS;
 
+/** The data of an eth_call answer; null when it holds no hex data or only 0x. */
+function callData(answer: RpcAnswer): Hex | null {
+  const data = 'result' in answer ? answer.result : undefined;
+  return isHex(data) && data !== '0x' ? data : null;
+}
+
 /** The decoded answer of a view function of the Safe; null when the call reverts (code 3 or
  * "execution reverted") or is no ABI answer, else an error answer throws. call: the calldata. */
 export async function view<T>(r: Reader, name: Name, decode: (data: Hex) => T,
@@ -74,8 +80,8 @@ export async function view<T>(r: Reader, name: Name, decode: (data: Hex) => T,
     throw new CliError('server_error', `${r.ep.host} ${name}(): JSON-RPC error ${
       answer.error.code}: ${quote(answer.error.message)}`);
   }
-  const data = 'result' in answer ? answer.result : undefined;
-  if (!isHex(data) || data === '0x') return null;
+  const data = callData(answer);
+  if (data === null) return null;
   try {
     return decode(data);
   } catch {
@@ -89,12 +95,17 @@ async function must<T>(r: Reader, name: Name, decode: (data: Hex) => T, call?: H
   throw new CliError('server_error', `${r.ep.host} ${name}(): no readable answer`);
 }
 
-/** Safe 1.1.0 added getModulesPaginated(); before it, getModules() gives every module. start:
- * the module before the page; the sentinel for the first page. */
-export function readModules(r: Reader, version: string, start: Address = SENTINEL) {
+/** Safe 1.1.0 added getModulesPaginated(); a version that does not parse counts as 1.1. */
+function paginated(version: string): boolean {
   const match = VERSION_RE.exec(version);
   const [major, minor] = [Number(match?.[1] ?? 1), Number(match?.[2] ?? 1)];
-  if (major > 1 || (major === 1 && minor >= 1)) {
+  return major > 1 || (major === 1 && minor >= 1);
+}
+
+/** Before Safe 1.1.0, getModules() gives every module. start: the module before the page; the
+ * sentinel for the first page. */
+export function readModules(r: Reader, version: string, start: Address = SENTINEL) {
+  if (paginated(version)) {
     const call = start === SENTINEL ? undefined : encodeFunctionData({ abi: ABI,
       functionName: 'getModulesPaginated', args: [start, MODULE_PAGE_SIZE] });
     return must(r, 'getModulesPaginated', (data) =>
@@ -174,6 +185,12 @@ async function viaRpc(safe: Address, where: Where, ep: RpcEndpoint | string, run
   }
 }
 
+/** After the first RPC saw code at the Safe, an absent from the second is an error. */
+function checkedSecond(first: Tried, second: Tried): Tried {
+  if (first.codeAt === null || second.state.status !== 'absent') return second;
+  return failed(`the RPCs disagree: ${first.codeAt} saw code, ${String(second.ep?.host)} saw none`);
+}
+
 /** The state from the public RPC of the chain, else from its viem RPC, both within one chain
  * deadline; the first gets half of it when there is a second. The errors of both are joined.
  * After the first RPC saw code at the Safe, an absent from the second is an error. */
@@ -182,10 +199,7 @@ async function viaRpcs(safe: Address, where: Where, rpcs: Rpcs, run: Run): Promi
   const first = await viaRpc(safe, where, rpcs.config, run,
     rpcs.viem === null ? chain : deadlineOf(run, run.chainMs / 2));
   if (first.state.status !== 'error' || rpcs.viem === null || run.lookup.aborted) return first;
-  let second = await viaRpc(safe, where, rpcs.viem, run, chain);
-  if (first.codeAt !== null && second.state.status === 'absent') {
-    second = failed(`the RPCs disagree: ${first.codeAt} saw code, ${second.ep?.host} saw none`);
-  }
+  const second = checkedSecond(first, await viaRpc(safe, where, rpcs.viem, run, chain));
   if (second.state.status === 'error') {
     second.state.error = `${first.state.error}; ${second.state.error}`;
   }

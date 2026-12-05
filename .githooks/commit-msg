@@ -1,0 +1,45 @@
+#!/bin/sh
+# Refuses a subject that is not a conventional commit of 72 characters or fewer.
+# - A "Merge " subject passes while a merge is in progress (MERGE_HEAD exists).
+# - After "fixup! ", "squash! " and "amend! ", the rest of the subject must pass; a rest that
+#   starts with "Merge " (the subject of a merge commit) passes.
+# - Inside 'Revert "..."' and 'Reapply "..."', the quoted subject must pass the type rule; the
+#   length is not checked.
+types='feat|fix|docs|chore|build|ci|test|refactor|perf|revert'
+subject=$(sed -n '/^#/d; /^[[:space:]]*$/d; s/[[:space:]]*$//; p; q' "$1")
+
+refuse() {
+  for line in "$@" "the subject is: $subject"; do
+    echo "commit-msg: $line" >&2
+  done
+  exit 1
+}
+
+[ "$subject" = 'Squashed commit of the following:' ] && exit 0
+case $subject in
+  'Merge '*) git rev-parse -q --verify MERGE_HEAD > /dev/null && exit 0 ;;
+esac
+core=$subject
+quoted=no
+while :; do
+  case $core in
+    'fixup! Merge '* | 'squash! Merge '* | 'amend! Merge '*) exit 0 ;;
+    'fixup! '* | 'squash! '* | 'amend! '*) core=${core#* } ;;
+    'Revert "'*'"' | 'Reapply "'*'"') core=${core#*\"}; core=${core%\"}; quoted=yes ;;
+    *) break ;;
+  esac
+done
+if ! printf '%s\n' "$core" | grep -Eq "^($types)(\([a-z0-9./_-]+\))?!?: [^ ]"; then
+  refuse "the subject must be 'type(scope): subject' or 'type: subject', with ! before the" \
+    "colon for a breaking change and a type of $types."
+fi
+[ "$quoted" = yes ] && exit 0
+# node counts code points the same way on every shell and locale; ${#core} does not.
+length=$(node -e 'console.log([...process.argv[1]].length)' -- "$core") || length=''
+case $length in
+  '' | *[!0-9]*) refuse 'node failed to count the characters. Check that node is on PATH.' ;;
+esac
+if [ "$length" -gt 72 ]; then
+  refuse "the subject has $length characters; the limit is 72." \
+    '(fixup!, squash! and amend! are not counted.)'
+fi

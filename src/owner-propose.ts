@@ -13,7 +13,7 @@ import { ownerChange, readChange, readOwners } from './owner.ts';
 import type { Built, OwnerChange, OwnerState } from './owner.ts';
 import { linesOf, planChain } from './propose.ts';
 import type { Draft, Plan } from './propose.ts';
-import { configChains, rpc } from './rpc.ts';
+import { configChains, fieldText, rpc } from './rpc.ts';
 import type { ConfigChain, RpcEndpoint } from './rpc.ts';
 import { QUANTITY_RE, resultOf } from './simulate.ts';
 
@@ -51,8 +51,8 @@ const refused = (message: string) => new CliError('refused', message);
 const txOf = (safe: Address, data: Hex): Tx => ({ to: safe, value: 0n, data, operation: 0 });
 /** A queued proposal for safeChanges(), which reads no value. The service gives null for the
  * zero address and for no data; an operation that is not 0 counts as a delegatecall. */
-const queuedTx = (q: Record<string, unknown>): Tx => ({ to: String(q.to ?? zeroAddress) as Address,
-  value: 0n, data: String(q.data ?? '0x') as Hex, operation: q.operation === 0 ? 0 : 1 });
+const queuedTx = (q: Record<string, unknown>): Tx => ({ to: fieldText(q.to, zeroAddress) as Address,
+  value: 0n, data: fieldText(q.data, '0x') as Hex, operation: q.operation === 0 ? 0 : 1 });
 const ownerSet = (owners: readonly string[]) =>
   owners.map((owner) => owner.toLowerCase()).toSorted().join(', ');
 
@@ -81,12 +81,19 @@ export function ownerOptions(values: Values): OwnerChange | null {
   }
 }
 
-const rowOf = (state: Read, built: Built | null): OwnerRow => ({
-  method: built?.change.method ?? null, block: String(state.block),
-  safeNonce: String(state.nonce), prevOwner: built?.prevOwner ?? null,
-  ownersBefore: state.owners, ownersAfter: built?.change.ownersAfter ?? state.owners,
-  thresholdBefore: state.threshold,
-  thresholdAfter: built?.change.thresholdAfter ?? state.threshold });
+/** The owners and the threshold after the change; the state's own when there is no change. */
+const afterOf = (state: Read, built: Built | null) => ({
+  owners: built?.change.ownersAfter ?? state.owners,
+  threshold: built?.change.thresholdAfter ?? state.threshold });
+
+const rowOf = (state: Read, built: Built | null): OwnerRow => {
+  const after = afterOf(state, built);
+  return { method: built?.change.method ?? null, block: String(state.block),
+    safeNonce: String(state.nonce), prevOwner: built?.prevOwner ?? null,
+    ownersBefore: state.owners, ownersAfter: after.owners,
+    thresholdBefore: state.threshold,
+    thresholdAfter: after.threshold };
+};
 
 /** True when the Safe already has the owners and the threshold that the change wants. */
 function isDone(state: OwnerState, change: OwnerChange): boolean {
@@ -264,6 +271,7 @@ export function checkQueueBelow(queue: Queue, nonce: number, safe: Address,
 /** The plan takes its nonce from the Transaction Service and the change from the RPC: both must
  * show the same Safe, else a stale RPC or index builds the change on an old state. */
 export function checkSameState(chain: string, o: OwnerRow, info: Plan['info']): void {
+  // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-conversion -- unchecked JSON
   const pairs: [string, string, string][] = [['nonce', o.safeNonce, String(info.nonce)],
     ['threshold', String(o.thresholdBefore), String(info.threshold)],
     ['owners', ownerSet(o.ownersBefore), ownerSet(info.owners)]];

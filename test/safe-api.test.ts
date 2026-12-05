@@ -16,7 +16,7 @@ import { fileURLToPath } from 'node:url';
 const SCRIPT = fileURLToPath(new URL('../scripts/safe-api.sh', import.meta.url));
 const KEY = `test-key-${randomUUID()}`;
 const UA = 'safe-agent-skill/1.0 (+https://github.com/safe-global/safe-agent-skills)';
-const SAFES = ['0x' + '1'.repeat(40), '0x' + '2'.repeat(40), '0x' + '3'.repeat(40)];
+const SAFES = ['0x' + '1'.repeat(40), '0x' + '2'.repeat(40), '0x' + '3'.repeat(40)] as const;
 const ESTIMATE = `/api/v1/safes/${SAFES[0]}/multisig-transactions/estimations/`;
 const BODY = `{"to":"${SAFES[1]}","value":"0","operation":0}`;
 const DIR = mkdtempSync(join(tmpdir(), 'safe-api-'));
@@ -32,7 +32,7 @@ let origin = '';
 
 function stub(req: IncomingMessage, res: ServerResponse) {
   let body = '';
-  req.on('data', (chunk: Buffer) => (body += chunk));
+  req.on('data', (chunk: Buffer) => (body += String(chunk)));
   req.on('end', () => {
     const { method = '', url = '', headers } = req;
     seen.push({ method, url, headers, body, at: performance.now() });
@@ -94,15 +94,20 @@ async function run(args: string[], env = hosted(), input = ''): Promise<Result> 
   child.stdin.end(input);
   let stdout = '';
   let stderr = '';
-  child.stdout.on('data', (chunk: Buffer) => (stdout += chunk));
-  child.stderr.on('data', (chunk: Buffer) => (stderr += chunk));
+  child.stdout.on('data', (chunk: Buffer) => (stdout += String(chunk)));
+  child.stderr.on('data', (chunk: Buffer) => (stderr += String(chunk)));
   const [code] = (await once(child, 'close')) as [number | null];
   assert.ok(!stdout.includes(KEY), 'the key appears in stdout');
   assert.ok(!stderr.includes(KEY), 'the key appears in stderr');
   return { code, stdout, stderr };
 }
 
-const gap = (i: number) => seen[i].at - seen[i - 1].at;
+function req(i: number): Seen {
+  const s = seen[i];
+  assert.ok(s, `no request ${i}`);
+  return s;
+}
+const gap = (i: number) => req(i).at - req(i - 1).at;
 
 test('sends the exact User-Agent and the Bearer key to the hosted URL', async () => {
   const headers = { 'x-ratelimit-remaining': '4999', 'x-ratelimit-limit': '5000',
@@ -111,9 +116,9 @@ test('sends the exact User-Agent and the Bearer key to the hosted URL', async ()
   const r = await run(['sep', 'GET', '/api/v1/about/?probe=[1]']);
   assert.equal(r.code, 0);
   assert.equal(r.stdout, '{"version":"6.13.0"}');
-  assert.equal(seen[0].url, '/tx-service/sep/api/v1/about/?probe=[1]');
-  assert.equal(seen[0].headers['user-agent'], UA);
-  assert.equal(seen[0].headers.authorization, `Bearer ${KEY}`);
+  assert.equal(req(0).url, '/tx-service/sep/api/v1/about/?probe=[1]');
+  assert.equal(req(0).headers['user-agent'], UA);
+  assert.equal(req(0).headers.authorization, `Bearer ${KEY}`);
   const line = /sep GET \/api\/v1\/about\/\?probe=\[1\] -> 200 \(rate limit: 4999 of 5000 left\)/;
   assert.match(r.stderr, line);
   assert.ok(r.stderr.includes('safe-api: X-RateLimit-Warning: 82% of the monthly quota is used\n'));
@@ -178,22 +183,22 @@ test('a dot segment, a control character or a bad base URL is refused before any
 
 test('SAFE_TX_SERVICE_URL sets the base URL and makes the key optional', async () => {
   assert.equal((await run(['gno', 'GET', '/api/v1/about/'], local())).code, 0);
-  assert.equal(seen[0].url, '/tx-base/api/v1/about/');
+  assert.equal(req(0).url, '/tx-base/api/v1/about/');
 });
 
 test('SAFE_TX_SERVICE_URL never receives SAFE_API_KEY', async () => {
   const r = await run(['gno', 'GET', '/api/v1/about/'], { ...local(), SAFE_API_KEY: KEY });
   assert.equal(r.code, 0);
-  assert.equal(seen[0].url, '/tx-base/api/v1/about/');
-  assert.equal(seen[0].headers.authorization, undefined);
+  assert.equal(req(0).url, '/tx-base/api/v1/about/');
+  assert.equal(req(0).headers.authorization, undefined);
   assert.match(r.stderr, /SAFE_API_KEY is not sent/);
 });
 
 test('/decoder paths go only to the hosted Safe Decoder Service', async () => {
   const decode = ['sep', 'POST', '/decoder/api/v1/data-decoder', '{"data":"0x","chainId":1}'];
   assert.equal((await run(decode)).code, 0);
-  assert.equal(seen[0].url, '/decoder/api/v1/data-decoder');
-  assert.equal(seen[0].headers.authorization, `Bearer ${KEY}`);
+  assert.equal(req(0).url, '/decoder/api/v1/data-decoder');
+  assert.equal(req(0).headers.authorization, `Bearer ${KEY}`);
   assert.equal((await run(decode, { ...local(), SAFE_API_KEY: KEY })).code, 2);
   assert.equal(seen.length, 1);
 });
@@ -201,8 +206,8 @@ test('/decoder paths go only to the hosted Safe Decoder Service', async () => {
 test('/queue paths go to the hosted Safe Queue Service with the key', async () => {
   const r = await run(['sep', 'GET', '/queue/api/v1/delegates?safe=' + SAFES[0]]);
   assert.equal(r.code, 0);
-  assert.equal(seen[0].url, `/queue/api/v1/delegates?safe=${SAFES[0]}`);
-  assert.equal(seen[0].headers.authorization, `Bearer ${KEY}`);
+  assert.equal(req(0).url, `/queue/api/v1/delegates?safe=${SAFES[0]}`);
+  assert.equal(req(0).headers.authorization, `Bearer ${KEY}`);
 });
 
 test('a self-hosted Transaction Service needs SAFE_QUEUE_SERVICE_URL for /queue paths',
@@ -221,14 +226,14 @@ test('a self-hosted Transaction Service needs SAFE_QUEUE_SERVICE_URL for /queue 
     assert.equal(seen.length, 0);
     const both = { ...local(), SAFE_QUEUE_SERVICE_URL: `${origin}/queue-base/`, SAFE_API_KEY: KEY };
     assert.equal((await run(['gno', 'GET', path], both)).code, 0);
-    assert.equal(seen[0].url, `/queue-base/api/v1/delegates?safe=${SAFES[0]}`);
-    assert.equal(seen[0].headers.authorization, undefined);
+    assert.equal(req(0).url, `/queue-base/api/v1/delegates?safe=${SAFES[0]}`);
+    assert.equal(req(0).headers.authorization, undefined);
   });
 
 test('SAFE_AGENT_SKILL_TEST=1 marks the User-Agent as test traffic', async () => {
   assert.equal((await run(['sep', 'GET', '/api/v1/about/'],
     { ...hosted(), SAFE_AGENT_SKILL_TEST: '1' })).code, 0);
-  assert.equal(seen[0].headers['user-agent'],
+  assert.equal(req(0).headers['user-agent'],
     'safe-agent-skill/1.0 (+https://github.com/safe-global/safe-agent-skills; test)');
 });
 
@@ -241,7 +246,7 @@ test('429 with Retry-After is retried after the delay, then succeeds', async () 
   assert.ok(gap(1) >= 1000, `retried after ${gap(1)} ms`);
 });
 
-// The gateway's bodies since PLA-2209 (2026-10-26), and the older quota body.
+// The gateway's bodies since 2026-10-26, and the older quota body.
 const MONTHLY = '{"error_msg":"The monthly quota of 50000 requests on the Builder plan is used. ' +
   'It resets on 2026-12-01."}';
 const PER_SECOND = '{"error_msg":"This account is limited to 5 requests per second on the ' +
@@ -331,7 +336,7 @@ test('a connection dropped after the request exits with the network code', async
 test('the body is read from a string, @file and stdin', async () => {
   const file = join(DIR, 'body.json');
   writeFileSync(file, BODY);
-  for (const [body, input] of [[BODY, ''], [`@${file}`, ''], ['-', BODY]]) {
+  for (const [body, input] of [[BODY, ''], [`@${file}`, ''], ['-', BODY]] as const) {
     assert.equal((await run(['sep', 'POST', ESTIMATE, body], hosted(), input)).code, 0);
   }
   const got = seen.map((s) => [s.method, s.body, s.headers['content-type']]);

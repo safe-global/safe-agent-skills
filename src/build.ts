@@ -383,10 +383,11 @@ function callText(call: Call): string {
   const args = call.args.map(({ name, type, value }) => {
     const shown = typeof value === 'object' || type === 'string'
       ? JSON.stringify(value, (_key, v: unknown) => (typeof v === 'bigint' ? v.toString() : v))
+      // eslint-disable-next-line @typescript-eslint/no-base-to-string -- a decoded ABI scalar
       : String(value);
     return name ? `${name}: ${shown}` : shown;
   });
-  return `${call.method}(${args.join(', ')})`;
+  return `${String(call.method)}(${args.join(', ')})`;
 }
 
 /**

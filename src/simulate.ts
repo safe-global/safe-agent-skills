@@ -180,7 +180,7 @@ function revertOf(data: Hex): Revert {
   if (data === '0x') return { raw: data };
   try {
     const { errorName, args } = decodeErrorResult({ abi: [], data });
-    const [arg] = args ?? [];
+    const [arg] = args;
     if (errorName === 'Error' && typeof arg === 'string') return { reason: arg };
     if (errorName === 'Panic' && typeof arg === 'bigint') return { panic: `0x${arg.toString(16)}` };
   } catch {

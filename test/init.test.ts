@@ -224,7 +224,8 @@ test('the saved lines come before the quota read, which ends after QUOTA_DEADLIN
       `QUOTA_DEADLINE_MS = ${QUOTA_DEADLINE_MS} ms\n`;
     assert.deepEqual([t.code, t.stdout, t.stderr.endsWith(late)], [0,
       `Saved: ${text.path}\nAPI key: set (new)\nDefault Safe: ${SAFE} (new)\n`, true], t.stderr);
-    assert.ok((t.outMs ?? Infinity) < QUOTA_DEADLINE_MS, `the saved lines came at ${t.outMs} ms`);
+    assert.ok((t.outMs ?? Infinity) < QUOTA_DEADLINE_MS,
+      `the saved lines came at ${String(t.outMs)} ms`);
     assert.deepEqual(JSON.parse(j.stdout).data, { path: json.path, apiKey: 'set', safe: SAFE });
     assert.ok(j.stderr.startsWith(`safe: Saved: ${json.path}\n`) && j.stderr.endsWith(late));
   });
@@ -378,7 +379,7 @@ test('--api-key-stdin refuses a terminal on stdin', async (t) => {
   });
   let stderr = '';
   const io: Io = { isTTY: false, out: () => undefined, err: (text) => { stderr += text; },
-    confirm: async () => false };
+    confirm: () => Promise.resolve(false) };
   // An unreferenced timer: a run that reads stdin fails the test, and no timer outlives it.
   const code = await Promise.race([main(['init', '--api-key-stdin'], COMMANDS, io),
     sleep(2000, 'still reads stdin', { ref: false })]);
@@ -407,10 +408,10 @@ test('in a terminal: the link, the key hidden, the Safe, then the changes to con
       stderr = '';
       return main(['init'], COMMANDS, { isTTY: true, out: () => undefined,
         err: (text) => { stderr += text; },
-        confirm: async (question) => asked.push(question) > 0 && replace,
-        answer: async (question, hidden) => {
+        confirm: (question) => Promise.resolve(asked.push(question) > 0 && replace),
+        answer: (question, hidden) => {
           asked.push(`${question}${hidden ? '(hidden)' : ''}`);
-          return answers.shift() ?? null;
+          return Promise.resolve(answers.shift() ?? null);
         } });
     };
     assert.equal(await run(false, [KEY, SAFE.toLowerCase()]), 0);

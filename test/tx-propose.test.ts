@@ -54,7 +54,7 @@ async function cli(args: string[], env: Record<string, string> = AS_DELEGATE) {
 /** Runs main() as in a terminal; answer is what the user types, [] for the end of the input. */
 async function inTerminal(args: string[], answer: string[], isTTY = true) {
   const io = { stdout: '', stderr: '' };
-  const screen = new PassThrough().on('data', (chunk: Buffer) => { io.stderr += chunk; });
+  const screen = new PassThrough().on('data', (chunk: Buffer) => { io.stderr += String(chunk); });
   const terminal: Io = { isTTY, out: (text) => { io.stdout += text; },
     err: (text) => { io.stderr += text; },
     confirm: (question) => ask(question, Readable.from(answer), screen) };
@@ -109,7 +109,7 @@ test('in a terminal only y or yes sends; n, an empty line and the end of input r
       assert.ok(summary >= 0 && summary < r.stderr.indexOf(QUESTION), r.stderr);
       const refused = r.stderr.endsWith('safe: not confirmed; nothing was signed or sent\n');
       assert.equal(refused, !sends, label);
-      assert.equal(/\nProposed: safeTxHash 0x/.test(r.stdout), sends, label);
+      assert.equal(r.stdout.includes('\nProposed: safeTxHash 0x'), sends, label);
     }
   });
 
@@ -227,13 +227,13 @@ test('the dry run prints the request as safe-cli, signs nothing and sends nothin
   assert.ok(r.stderr.includes(`safe: WARNING ${foreign}\nsafe: summary\n  Chain: local (31337)\n`),
     r.stderr);
   assert.ok(r.stderr.endsWith('safe: to send, run again without --dry-run and with ' +
-    `--expect-hash ${data.safeTxHash} ${NEEDS_FLAG}\nsafe: dry run only; nothing was signed or ` +
-    'sent.\n'), r.stderr);
+    `--expect-hash ${String(data.safeTxHash)} ${NEEDS_FLAG}\nsafe: dry run only; nothing was ` +
+    'signed or sent.\n'), r.stderr);
   assert.equal(posts().length, 0);
 });
 
 test('--expect-hash sends only the transaction of the dry run', async () => {
-  const hash = (await cli(DRY_RUN)).out.data.safeTxHash;
+  const hash: string = (await cli(DRY_RUN)).out.data.safeTxHash;
   for (const args of [[...SEND, '--expect-hash', WRONG], [...DRY_RUN, '--expect-hash', WRONG]]) {
     const r = await cli(args);
     assert.deepEqual([r.code, r.out.error], [2, { code: 'refused', message: 'the transaction ' +
@@ -304,8 +304,9 @@ test('every outcome of the proposal POST and of the read-back', async (t) => {
       const r = await cli(SEND);
       assert.equal(r.code, code, r.stdout);
       const { ok, data, error } = r.out;
-      assert.equal(ok ? data.mode : error.code, outcome);
-      assert.match(ok ? r.stderr : error.message, message);
+      const [mode, text] = ok ? [data.mode, r.stderr] : [error.code, error.message];
+      assert.equal(mode, outcome);
+      assert.match(text, message);
       const hash = postedHash();
       const readByHash = seen.some((s) => s.url === `${MULTISIG}/${hash}`);
       assert.equal(readByHash, name.startsWith('409') || name === '201 without a body');
@@ -314,8 +315,8 @@ test('every outcome of the proposal POST and of the read-back', async (t) => {
       assert.equal(!ok && error.message.includes(check), message === unknown || message === unread);
       const rerun = `Run it again only with --nonce 5 --expect-hash ${hash} in place of any`;
       assert.equal(!ok && error.message.includes(rerun), message === unknown);
-      assert.equal(/WARNING 2 proposals have nonce 5/.test(r.stderr), ok, 'same-nonce check');
-      assert.equal(/returned safeTxHash/.test(r.stderr), name.endsWith('another hash'));
+      assert.equal(r.stderr.includes('WARNING 2 proposals have nonce 5'), ok, 'same-nonce check');
+      assert.equal(r.stderr.includes('returned safeTxHash'), name.endsWith('another hash'));
       if (outcome === 'exists') assert.equal(data.notes, 'the first note', 'the stored note');
     });
   }
@@ -419,14 +420,14 @@ test('a change of the Safe needs --allow-safe-changes: --yes and a terminal refu
     assert.deepEqual([sent.code, sent.out.data.mode, JSON.parse(firstPost().body).to],
       [0, 'sent', SAFE]);
     const rej = await cli(withTo(SEND, SAFE));
-    assert.deepEqual([rej.code, /WARNING/.test(rej.stderr)], [0, false], rej.stderr);
+    assert.deepEqual([rej.code, rej.stderr.includes('WARNING')], [0, false], rej.stderr);
   });
 
 test('a dry run of a change of the Safe exits 0 and lists it in safeChanges', async () => {
   const r = await cli([...withTo(DRY_RUN, SAFE), ...SELF_DATA]);
   assert.deepEqual([r.code, r.out.data.safeChanges, r.out.data.risks], [0, [SELF], []]);
-  assert.ok(r.stderr.endsWith(`--expect-hash ${r.out.data.safeTxHash} ${NEEDS_FLAG}\nsafe: dry ` +
-    'run only; nothing was signed or sent.\n'), r.stderr);
+  assert.ok(r.stderr.endsWith(`--expect-hash ${String(r.out.data.safeTxHash)} ${NEEDS_FLAG}\n` +
+    'safe: dry run only; nothing was signed or sent.\n'), r.stderr);
   const text = await runCli([...withTo([...BASE, '--dry-run'], SAFE), ...SELF_DATA], AS_DELEGATE);
   assert.ok(text.stdout.endsWith(` ${NEEDS_FLAG}.\n`), text.stdout);
   assert.deepEqual((await cli(DRY_RUN)).out.data.safeChanges, []);
@@ -460,15 +461,16 @@ test('a tx build batch is proposed as is; an unlimited approval warns and never 
 
 test('a call to a module, a guard or the fallback handler of the Safe needs the flag',
   async () => {
-    const [module, guardAddress, handler, moduleGuard] =
-      ['a1', 'b2', 'c3', 'd4'].map((b) => getAddress(`0x${b.repeat(20)}`));
+    const fill = (b: string) => getAddress(`0x${b.repeat(20)}`);
+    const [module, guardAddress, handler, moduleGuard] = [fill('a1'), fill('b2'), fill('c3'),
+      fill('d4')];
     const info = { nonce: '5', threshold: 2, owners: [OWNER.address], version: '1.4.1',
       modules: [module], guard: guardAddress, fallbackHandler: handler, moduleGuard };
     const serve = (body: object) =>
       routes.set(`GET /api/v1/safes/${SAFE}/`, { status: 200, body });
     serve(info);
     for (const [to, role] of [[module, 'module'], [guardAddress.toLowerCase(), 'guard'],
-      [handler, 'fallback handler'], [moduleGuard, 'module guard']]) {
+      [handler, 'fallback handler'], [moduleGuard, 'module guard']] as const) {
       const r = await cli(withTo(SEND, to));
       assert.deepEqual([r.code, r.out.error.message.split('. Nothing')[0], posts().length], [2,
         `this transaction can change the Safe: calls ${role} ${getAddress(to)} of the Safe`, 0]);

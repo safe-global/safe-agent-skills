@@ -56,22 +56,22 @@ const READ: Command = {
     full: { type: 'boolean', description: 'Show every field.' },
     fail: { type: 'string', description: 'Fail with this error code, or a THROWN key.' },
   },
-  async run(values, ctx) {
+  run(values, ctx) {
     runs.push({ name: 'item show', values, ctx });
     const fail = values.fail;
     if (typeof fail === 'string' && Object.hasOwn(THROWN, fail)) throw THROWN[fail];
     if (isErrorCode(fail)) throw new CliError(fail, `failed with ${fail}`);
-    if (values.id === 'quiet') return { data: undefined, text: [] };
-    return { data: { id: values.id, tags: values.tag, amounts: [BIG, { nested: 1n }] },
-      text: [`id ${values.id}`, 'second line'] };
+    if (values.id === 'quiet') return Promise.resolve({ data: undefined, text: [] });
+    return Promise.resolve({ data: { id: values.id, tags: values.tag,
+      amounts: [BIG, { nested: 1n }] }, text: [`id ${String(values.id)}`, 'second line'] });
   },
 };
 
 const WRITE: Command = {
   name: 'item', summary: 'Write an item.', writes: true, options: {},
-  async run(values, ctx) {
+  run(values, ctx) {
     runs.push({ name: 'item', values, ctx });
-    return { data: { written: true }, text: ['written'] };
+    return Promise.resolve({ data: { written: true }, text: ['written'] });
   },
 };
 
@@ -82,7 +82,7 @@ async function call(argv: string[], isTTY = false, commands: Command[] = REGISTR
   asked = [];
   const io: Captured = { stdout: '', stderr: '', isTTY,
     out: (text) => { io.stdout += text; }, err: (text) => { io.stderr += text; },
-    confirm: async (question) => asked.push(question) < 0 };
+    confirm: (question) => Promise.resolve(asked.push(question) < 0) };
   const code = await main(argv, commands, io);
   return { code, stdout: io.stdout, stderr: io.stderr };
 }
@@ -239,8 +239,8 @@ test('the preview option of a write lifts the --yes rule; the option alone does 
   for (const bad of wrong) {
     assert.deepEqual(await call(['item', '--json'], true, [bad]), { code: 5, stderr: '',
       stdout: `${JSON.stringify({ ok: false, error: { code: 'internal', message: 'internal ' +
-        `error: item has the preview --${bad.preview}, which is not a boolean option of the ` +
-        'command' } })}\n` });
+        `error: item has the preview --${String(bad.preview)}, which is not a boolean option ` +
+        'of the command' } })}\n` });
     assert.equal(runs.length, 0);
   }
 });
@@ -259,7 +259,7 @@ test('a hidden answer: raw mode, not echoed; shown: echoed; Ctrl-C or the end gi
       const modes: boolean[] = [];
       const output = Object.assign(new PassThrough(), { isTTY: true, columns: 80 });
       let screen = '';
-      output.on('data', (chunk: Buffer) => (screen += chunk));
+      output.on('data', (chunk: Buffer) => (screen += String(chunk)));
       const input: PassThrough = Object.assign(new PassThrough(), { isTTY: true,
         setRawMode: (mode: boolean) => modes.push(mode) && input });
       const answer = prompt('Key: ', input, output, hidden);
@@ -369,6 +369,7 @@ test('with --json, stdout holds exactly one JSON object in every case', async ()
 
 test('--json escapes U+2028, U+2029 and U+0085, so every line splitter sees one line', async () => {
   // Python str.splitlines() ends a line at each character of this class.
+  // eslint-disable-next-line no-control-regex -- the class names the line splitters on purpose
   const oneLine = /^[^\n\v\f\r\x1c-\x1e\x85\u2028\u2029]+\n$/;
   for (const word of ['a\u2028b', 'a\u2029b', 'a\u0085b']) {
     const usage = await call([word, '--json']);
@@ -392,6 +393,7 @@ test('text output shows control and format characters as escapes; --json is loss
     { code: 2, stdout: '', stderr: `safe: ${leftover(shown)}\n` });
   const data = await call(['item', 'show', '--id', word, '--json']);
   const usage = await call(['item', 'show', word, '--id', '1', '--json']);
+  // eslint-disable-next-line no-control-regex -- the escapes must remove these characters
   for (const r of [data, usage]) assert.doesNotMatch(r.stdout, /[\r\x1b\u202e\u200b\x9b\t]/);
   assert.deepEqual(JSON.parse(data.stdout),
     { ok: true, data: { id: word, amounts: [`${BIG}`, { nested: '1' }] } });
@@ -548,7 +550,7 @@ test('a reader that closes stdout early does not fail the run', async () => {
   const child = spawn(process.execPath, [CLI, 'manifest'], { stdio: ['ignore', 'pipe', 'pipe'] });
   child.stdout.destroy();
   let stderr = '';
-  child.stderr.on('data', (chunk: Buffer) => (stderr += chunk));
+  child.stderr.on('data', (chunk: Buffer) => (stderr += String(chunk)));
   const [code] = (await once(child, 'close')) as [number | null];
   assert.deepEqual([code, stderr], [0, '']);
 });

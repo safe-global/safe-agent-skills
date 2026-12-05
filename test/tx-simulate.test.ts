@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
-import type { IncomingHttpHeaders } from 'node:http';
+import type { IncomingHttpHeaders, IncomingMessage, ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { concat, encodeAbiParameters, parseAbiParameters, size, toHex } from 'viem';
@@ -121,22 +121,24 @@ function route(hit: Hit): Reply {
   return rpcReply(hit);
 }
 
-const server = createServer(async (req, res) => {
+async function handle(req: IncomingMessage, res: ServerResponse) {
   let text = '';
-  for await (const chunk of req) text += chunk;
+  for await (const chunk of req) text += String(chunk);
   const rpc: { method?: string; params?: unknown[] } = text ? JSON.parse(text) : {};
   const hit = { path: req.url ?? '', headers: req.headers, ...rpc };
   hits.push(hit);
   const reply = route(hit);
   res.writeHead(reply.status ?? 200, { 'content-type': 'application/json', ...reply.headers });
   res.end(reply.text ?? JSON.stringify(reply.body));
-}).listen(0, '127.0.0.1');
+}
+
+const server = createServer((req, res) => { void handle(req, res); }).listen(0, '127.0.0.1');
 await once(server, 'listening');
 const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 const host = new URL(origin).host;
 
 after(() => { server.closeAllConnections(); server.close(); });
-afterEach(() => mock.restoreAll());
+afterEach(() => { mock.restoreAll(); });
 beforeEach(() => {
   world = { chainId: '0xaa36a7', slot: slot(SAFE_L2_1_4_1), code: [SAFE, ...ACCESSORS],
     version: version('1.4.1'), simulation: reverted(S1) };
@@ -150,7 +152,7 @@ async function sim(over: Flags = {}) {
   const flags: Flags = { chain: 'sep', safe: SAFE, to: EOA, 'rpc-url': `${origin}/rpc`, ...over };
   const argv = Object.entries(flags).flatMap(([k, v]) => (v === true ? [`--${k}`] : [`--${k}`, v]));
   const io = { stdout: '', isTTY: false, out: (text: string) => { io.stdout += text; },
-    err: (text: string) => { io.stdout += text; }, confirm: async () => false };
+    err: (text: string) => { io.stdout += text; }, confirm: () => Promise.resolve(false) };
   const code = await main(['tx', 'simulate', ...argv], COMMANDS, io);
   return { code, lines: io.stdout.split('\n') };
 }
@@ -415,9 +417,10 @@ test('node src/cli.ts tx simulate --json prints one JSON line; a revert exits 0'
   const child = spawn(process.execPath, [CLI, 'tx', 'simulate', '--chain', 'sep', '--safe', SAFE,
     '--to', EOA, '--rpc-url', `${origin}/rpc`, '--json'], { stdio: ['ignore', 'pipe', 'pipe'] });
   let stdout = '';
-  child.stdout.on('data', (chunk: Buffer) => (stdout += chunk));
+  child.stdout.on('data', (chunk: Buffer) => (stdout += String(chunk)));
   assert.deepEqual(await once(child, 'close'), [0, null]);
   assert.equal(stdout, `{"ok":true,"data":{"chain":"sep","chainId":11155111,"safe":"${SAFE}",` +
-    `"version":"1.4.1","rpcHost":"${host}","accessor":"${ACCESSORS[0]}","targetHasCode":false,` +
+    `"version":"1.4.1","rpcHost":"${host}","accessor":"${String(ACCESSORS[0])}",` +
+    '"targetHasCode":false,' +
     `"success":false,"estimate":"18363","revert":{"reason":"${REASON}"}}}\n`);
 });

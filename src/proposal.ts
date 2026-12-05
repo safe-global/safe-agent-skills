@@ -6,8 +6,10 @@ const NOTE_MAX = 200;
 // (bidi, zero-width, tags), private-use and unassigned code points are refused.
 const CONTROL_RE = /(?![\t\n\r])[\p{Cc}\p{Cf}\p{Co}\p{Cn}]/u;
 // Variation selectors and characters that render blank: Hangul fillers, braille blank, CGJ.
+/* eslint-disable no-misleading-character-class -- each code point is a member on its own */
 const BLANK_RE = /[\uFE00-\uFE0F\u{E0100}-\u{E01EF}\u3164\u115F\u1160\u2800\u034F\uFFA0]/u;
 const INVISIBLE_RE = new RegExp(`${CONTROL_RE.source}|${BLANK_RE.source}`, 'u');
+/* eslint-enable no-misleading-character-class */
 const SERVICE_UNREADABLE = '(not shown: not an http(s) URL)';
 
 export type SafeTx = { to: Address; value: bigint; data: Hex; operation: 0 | 1; nonce: bigint };

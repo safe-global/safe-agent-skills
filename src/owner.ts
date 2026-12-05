@@ -283,8 +283,8 @@ export async function ownerTx(values: Values, configUrl = CONFIG_URL): Promise<R
       prevOwner: built.prevOwner, safeTx },
     text: [`Safe ${safe} ${state.version} on ${chain} (${chainId}) at block ${state.block}, ` +
       `RPC ${ep.host}`,
-      ...built.summary, `Safe transaction: to ${safe}, value 0 wei, operation 0 (call)`,
-      `Data: ${built.data}`],
+    ...built.summary, `Safe transaction: to ${safe}, value 0 wei, operation 0 (call)`,
+    `Data: ${built.data}`],
   };
 }
 

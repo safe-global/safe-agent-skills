@@ -186,8 +186,9 @@ async function readChain(at: OnRpc, safe: Address, signal: AbortSignal): Promise
     }
     read.push([item.safe, await readSetup(r, item, owners)]);
   }
-  const [[, setup], ...nested] = read;
-  return { chain: c.chain, chainId: c.chainId, block: BigInt(r.tag), setup,
+  const [first, ...nested] = read;
+  if (first === undefined) throw new Error('readChain: no Safe was read');
+  return { chain: c.chain, chainId: c.chainId, block: BigInt(r.tag), setup: first[1],
     nested: Object.fromEntries(nested.toSorted(([a], [b]) => byAddress(a, b))) };
 }
 

@@ -127,6 +127,7 @@ function labelOf(values: Values): string {
     throw new CliError('usage', `--label has a control or format character (U+${code}): ` +
       'write plain text');
   }
+  // eslint-disable-next-line @typescript-eslint/no-misused-spread -- counts code points
   if ([...label].length > LABEL_MAX_CHARS) {
     throw new CliError('usage', `--label has more than ${LABEL_MAX_CHARS} characters`);
   }
@@ -381,7 +382,7 @@ async function remove(values: Values, ctx: Context): Promise<Result> {
 }
 
 /** A new proposer key in a file that only its owner can read; it prints only the address. */
-async function newKey(values: Values): Promise<Result> {
+function newKey(values: Values): Promise<Result> {
   const out = String(values.out);
   const key = generatePrivateKey();
   try {
@@ -396,7 +397,7 @@ async function newKey(values: Values): Promise<Result> {
     throw new CliError('usage', `cannot create ${out}: ${message}`);
   }
   const { address } = privateKeyToAccount(key);
-  return { data: { address }, text: [address] };
+  return Promise.resolve({ data: { address }, text: [address] });
 }
 
 export const PROPOSER_COMMANDS: Command[] = [{

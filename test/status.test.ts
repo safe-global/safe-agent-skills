@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
-import type { IncomingHttpHeaders } from 'node:http';
+import type { IncomingHttpHeaders, IncomingMessage, ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
@@ -86,9 +86,7 @@ const METHODS: Record<string, (id: number, c: Chain, params: unknown[]) => Reply
   eth_call: (_, c, [call]) => VIEWS[callData(call)]?.(c) ?? REVERTED,
 };
 
-function answer(id: number, c: Chain, hit: Hit): Reply {
-  if (c.rpc !== undefined) return c.rpc;
-  const params = hit.params ?? [];
+function atBlock(c: Chain, params: unknown[]): Reply | undefined {
   // Each read after eth_blockNumber names its block: 'latest' could mix the states of 2 blocks.
   if (params.length > 0 && params.at(-1) !== toHex(BLOCK)) return FAILED;
   if (params.length > 0 && c.behind) {
@@ -96,32 +94,53 @@ function answer(id: number, c: Chain, hit: Hit): Reply {
     return { headers: { 'retry-after': '0' }, body: { jsonrpc: '2.0', id: 1,
       error: { code: -32001, message: `block not found: ${toHex(BLOCK)}` } } };
   }
-  return METHODS[hit.method ?? '']?.(id, c, params) ?? REVERTED;
+  return undefined;
 }
 
-async function route(hit: Hit): Promise<Reply> {
-  if (hit.path === ABOUT) return about;
-  const served = /^\/tx-service\/([a-z0-9-]+)\/api\/v1\/about\/$/.exec(hit.path)?.[1];
+function answer(id: number, c: Chain, hit: Hit): Reply {
+  if (c.rpc !== undefined) return c.rpc;
+  const params = hit.params ?? [];
+  return atBlock(c, params) ?? METHODS[hit.method ?? '']?.(id, c, params) ?? REVERTED;
+}
+
+const ABOUT_RE = /^\/tx-service\/([a-z0-9-]+)\/api\/v1\/about\/$/;
+const API_RE = new RegExp(`^/tx-service/([a-z0-9-]+)/api/v1/safes/${SAFE}/$`);
+
+function txService(path: string): Reply | undefined {
+  if (path === ABOUT) return about;
+  const served = ABOUT_RE.exec(path)?.[1];
   if (served !== undefined) return ABOUTS[served] ?? { body: {} };
-  const api = new RegExp(`^/tx-service/([a-z0-9-]+)/api/v1/safes/${SAFE}/$`).exec(hit.path)?.[1];
+  const api = API_RE.exec(path)?.[1];
   if (api !== undefined) return apis[api] ?? { status: 404, body: { detail: 'Not found.' } };
-  if (hit.path.startsWith('/api/')) return pages[hit.path] ?? { status: 404, body: {} };
-  const [, kind, digits] = /^\/(rpc|second)\/(\d+)$/.exec(hit.path) ?? [];
-  const id = Number(digits);
-  if (!Number.isInteger(id)) return { status: 403, body: { error: 'Blocked' } };
+  return undefined;
+}
+
+const delayOf = (c: Chain, method: string | undefined) =>
+  (c.slow && method === c.slow ? 1000 : c.delayMs ?? 0);
+
+async function rpcReply(hit: Hit, kind: string | undefined, id: number): Promise<Reply> {
   active.set(hit.path, (active.get(hit.path) ?? 0) + 1);
   maxActive = Math.max(maxActive, [...active.values()].filter((n) => n > 0).length);
   // Read once: a late request must not read the next test. A second RPC is off by default.
   const c = kind === 'rpc' ? chains[id] ?? ABSENT : seconds[id] ?? OFF;
-  await sleep(c.slow && hit.method === c.slow ? 1000 : c.delayMs ?? 0);
+  await sleep(delayOf(c, hit.method));
   active.set(hit.path, (active.get(hit.path) ?? 1) - 1);
   return answer(id, c, hit);
 }
 
-// rpc() sends one request at a time per host, so the chains get their RPCs on several ports.
-const servers = Array.from({ length: 16 }, () => createServer(async (req, res) => {
+async function route(hit: Hit): Promise<Reply> {
+  const service = txService(hit.path);
+  if (service !== undefined) return service;
+  if (hit.path.startsWith('/api/')) return pages[hit.path] ?? { status: 404, body: {} };
+  const [, kind, digits] = /^\/(rpc|second)\/(\d+)$/.exec(hit.path) ?? [];
+  const id = Number(digits);
+  if (!Number.isInteger(id)) return { status: 403, body: { error: 'Blocked' } };
+  return await rpcReply(hit, kind, id);
+}
+
+async function serve(req: IncomingMessage, res: ServerResponse) {
   let text = '';
-  for await (const chunk of req) text += chunk;
+  for await (const chunk of req) text += String(chunk);
   const rpc: { method?: string; params?: unknown[] } = text ? JSON.parse(text) : {};
   const hit = { path: req.url ?? '', headers: req.headers, text, ...rpc };
   hits.push(hit);
@@ -129,6 +148,11 @@ const servers = Array.from({ length: 16 }, () => createServer(async (req, res) =
   await sleep(reply.delayMs ?? 0);
   res.writeHead(reply.status ?? 200, { 'content-type': 'application/json', ...reply.headers });
   res.end(JSON.stringify(reply.body));
+}
+
+// rpc() sends one request at a time per host, so the chains get their RPCs on several ports.
+const servers = Array.from({ length: 16 }, () => createServer((req, res) => {
+  void serve(req, res);
 }).listen(0, '127.0.0.1'));
 await Promise.all(servers.map((s) => once(s, 'listening')));
 const origins = servers.map((s) => `http://127.0.0.1:${(s.address() as AddressInfo).port}`);
@@ -138,8 +162,8 @@ const hostOf = (id: number) => new URL(rpcOrigin(id) ?? '').host;
 const VIEM = viemRpcs();
 const SECONDS = new Map([...VIEM].flatMap(([id, ep]) => (ep ? [[ep.url, id] as const] : [])));
 /** What the second RPC of a chain adds to an error while the stub keeps it off. */
-const off = (id: number) => (VIEM.get(id) ? `; ${VIEM.get(id)?.host} eth_chainId -> HTTP 403: ` +
-  'not a JSON-RPC answer. Check the RPC URL.' : '');
+const off = (id: number) => (VIEM.get(id) ? `; ${String(VIEM.get(id)?.host)} eth_chainId -> ` +
+  'HTTP 403: not a JSON-RPC answer. Check the RPC URL.' : '');
 const broken = (id: number) =>
   `${hostOf(id)} eth_chainId -> HTTP 500: not a JSON-RPC answer. Check the RPC URL.${off(id)}`;
 const realFetch = globalThis.fetch;
@@ -149,15 +173,15 @@ function configPages(over: Record<number, unknown> = {}): Record<string, Reply> 
   const entries = Object.entries(CHAINS).flatMap(([slug, id]) => {
     const rpc = (url: string) => ({ authentication: 'NO_AUTHENTICATION', value: url });
     const entry = { chainId: String(id), shortName: `short-${slug}`,
-      rpcUri: rpc(`${origin}/blocked`), publicRpcUri: rpc(`${rpcOrigin(id)}/rpc/${id}`) };
+      rpcUri: rpc(`${origin}/blocked`), publicRpcUri: rpc(`${String(rpcOrigin(id))}/rpc/${id}`) };
     return Object.hasOwn(over, id) ? [over[id]].filter((e) => e !== null) : [entry];
   });
   return { [PAGE_1]: { body: { next: CONFIG + PAGE_2, results: entries.slice(0, 30) } },
     [PAGE_2]: { body: { next: null, results: entries.slice(30) } } };
 }
 
-after(() => servers.forEach((s) => { s.closeAllConnections(); s.close(); }));
-afterEach(() => mock.restoreAll());
+after(() => { servers.forEach((s) => { s.closeAllConnections(); s.close(); }); });
+afterEach(() => { mock.restoreAll(); });
 beforeEach(() => {
   [chains, pages, hits, active, maxActive, apis] = [{}, configPages(), [], new Map(), 0, {}];
   seconds = {};
@@ -169,7 +193,7 @@ beforeEach(() => {
   process.env.SAFE_AGENT_SKILL_TEST = '1';
   mock.method(process.stderr, 'write', () => true);
   mock.method(globalThis, 'fetch', (url: string, init: RequestInit) => {
-    const to = SECONDS.has(url) ? `${origin}/second/${SECONDS.get(url)}` :
+    const to = SECONDS.has(url) ? `${origin}/second/${String(SECONDS.get(url))}` :
       url.replace(CONFIG, origin).replace(API, origin);
     if (!to.startsWith('http://127.0.0.1:')) throw new Error(`a real request in a test: ${url}`);
     return realFetch(to, init);
@@ -180,7 +204,7 @@ async function run(args: string[]) {
   let out = '';
   const write = (text: string) => { out += text; };
   const code = await main(['status', ...args], COMMANDS,
-    { out: write, err: write, isTTY: false, confirm: async () => false });
+    { out: write, err: write, isTTY: false, confirm: () => Promise.resolve(false) });
   return { code, lines: out.split('\n') };
 }
 
@@ -339,7 +363,7 @@ test('an invalid or impossible Safe state is an error on both paths', async () =
   chains[43114] = { ...DEPLOYED, threshold: 3n };
   assert.deepEqual((await lookup(SAFE, ['oeth', 'gno', 'pol', 'avax'])).map((c) =>
     c.status === 'error' && c.error.split('; ')[0]),
-    [owners, owners, threshold(0, 2), threshold(3, 2)]);
+  [owners, owners, threshold(0, 2), threshold(3, 2)]);
   process.env.SAFE_API_KEY = SECRET;
   chains[8453] = { ...DEPLOYED, rpc: FAILED };
   const good = API_SAFE;
@@ -399,8 +423,9 @@ test('a wrong chain ID from the second RPC: the API answers, else both errors', 
   chains[10] = { ...DEPLOYED, rpc: FAILED };
   seconds = { 10: { ...DEPLOYED, chainId: '0x1' } };
   const [r] = await lookup(SAFE, ['oeth']);
-  assert.equal(r?.status === 'error' && r.error, `${broken(10).split('; ')[0]}; the RPC ` +
-    `${VIEM.get(10)?.host} serves chain 1, not oeth (10)`);
+  assert.equal(r?.status === 'error' && r.error,
+    `${String(broken(10).split('; ')[0])}; the RPC ` +
+    `${String(VIEM.get(10)?.host)} serves chain 1, not oeth (10)`);
   process.env.SAFE_API_KEY = SECRET;
   apis = { oeth: { body: API_SAFE } };
   const [api] = await lookup(SAFE, ['oeth']);
@@ -410,7 +435,8 @@ test('a wrong chain ID from the second RPC: the API answers, else both errors', 
 test('after the first RPC saw code at the Safe, the second cannot make the chain absent',
   async () => {
     seconds = { 10: ABSENT };
-    const disagree = `the RPCs disagree: ${hostOf(10)} saw code, ${VIEM.get(10)?.host} saw none`;
+    const disagree = `the RPCs disagree: ${hostOf(10)} saw code, ` +
+      `${String(VIEM.get(10)?.host)} saw none`;
     for (const first of [{ ...DEPLOYED, slow: 'eth_call' }, { ...DEPLOYED, version: null },
       { ...DEPLOYED, threshold: 0n }, { ...DEPLOYED, owners: [A, A] }]) {
       chains[10] = first;
@@ -527,19 +553,19 @@ test('bad input is a usage error, and nothing is sent', async () => {
 test('node src/cli.ts status --json prints one JSON line and exits 0', async () => {
   // next = 0x0 is the answer of a Safe whose module list was never set up: no more modules.
   chains[11155111] = { ...DEPLOYED, next: zeroAddress };
-  const redirect = `const f = globalThis.fetch; globalThis.fetch = (url, init) => ` +
+  const redirect = 'const f = globalThis.fetch; globalThis.fetch = (url, init) => ' +
     `f(String(url).replace(${JSON.stringify(CONFIG)}, ${JSON.stringify(origin)}), init);`;
   const child = spawn(process.execPath, ['--import',
     `data:text/javascript,${encodeURIComponent(redirect)}`, CLI, 'status', '--safe', SAFE,
     '--chains', 'sep,gno', '--json'], { stdio: ['ignore', 'pipe', 'pipe'] });
   let stdout = '';
-  child.stdout.on('data', (chunk: Buffer) => (stdout += chunk));
+  child.stdout.on('data', (chunk: Buffer) => (stdout += String(chunk)));
   assert.deepEqual(await once(child, 'close'), [0, null]);
   assert.equal(stdout, `{"ok":true,"data":{"safe":"${SAFE}","chains":[{"chain":"sep",` +
     `"chainId":11155111,"shortName":"short-sep","source":"rpc","rpcHost":"${hostOf(11155111)}",` +
     `"status":"deployed","block":"${BLOCK}","version":"1.4.1","flavour":"evm","owners":["${A}",` +
     `"${B}"],"threshold":"1","nonce":"0","guard":null,"modules":[],"moreModules":false},` +
-    `{"chain":"gno","chainId":100,"shortName":"short-gno","source":"rpc","rpcHost":` +
+    '{"chain":"gno","chainId":100,"shortName":"short-gno","source":"rpc","rpcHost":' +
     `"${hostOf(100)}","status":"absent"}],"deployedOn":["sep"],` +
     '"quota":null}}\n');
 });

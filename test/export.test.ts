@@ -23,8 +23,9 @@ const [SEP, GNO, BASESEP] = [11155111, 100, 84532];
 const BLOCK = toHex(4660);
 const SENTINEL = '0x0000000000000000000000000000000000000001';
 const fill = (byte: string) => getAddress(`0x${byte.repeat(20)}`);
-const [A, B, C, D, E, M1, N1, N2, N3, N4, K, L] =
-  ['aa', 'bb', 'cc', 'dd', 'ee', 'e1', '11', '22', '33', '44', '55', '66'].map(fill);
+const [A, B, C, D, E, M1, N1, N2, N3, N4, K, L] = [fill('aa'), fill('bb'), fill('cc'),
+  fill('dd'), fill('ee'), fill('e1'), fill('11'), fill('22'), fill('33'), fill('44'), fill('55'),
+  fill('66')];
 const SINGLETON = getAddress('0x29fcB43b46531BcA003ddC8FCB67FFE91900C762');
 const HANDLER = getAddress('0xfd0732Dc9E303f09fCEf3a7388Ad10A83459Ec99');
 const SAFE_141: Safe = { version: '1.4.1', owners: [B, A], threshold: 2, singleton: SINGLETON,
@@ -76,6 +77,26 @@ const VIEWS: Record<string, (s: Safe, data: Hex) => Reply> = {
   '0xcc2f8452': page,
 };
 
+function storage(account: Safe, at: unknown): Reply {
+  const field = SLOTS[String(at)];
+  const value = (field === undefined ? undefined : account[field]) ?? zeroAddress;
+  return ok(`0x${value.slice(2).padStart(64, '0')}`);
+}
+
+function view(account: Safe, call: string | { to: string; data: Hex }): Reply {
+  const data = typeof call === 'string' ? '0x' : call.data;
+  return VIEWS[data.slice(0, 10)]?.(account, data) ?? REVERT;
+}
+
+function readAccount(id: number, method: string, params: unknown[]): Reply {
+  const call = params[0] as string | { to: string; data: Hex };
+  const account = world[id]?.[getAddress(typeof call === 'string' ? call : call.to)];
+  if (method === 'eth_getCode') return ok(account === undefined ? '0x' : '0x60');
+  if (account === undefined || account === 'contract') return REVERT;
+  if (method === 'eth_getStorageAt') return storage(account, params[1]);
+  return view(account, call);
+}
+
 /** The JSON-RPC of /rpc/<chainId>: each read after eth_blockNumber must name its block. */
 function rpcRoute(request: Seen): Reply {
   const id = Number(/^\/rpc\/(\d+)$/.exec(request.url)?.[1]);
@@ -85,17 +106,7 @@ function rpcRoute(request: Seen): Reply {
   if (method === 'eth_chainId') return ok(toHex(id));
   if (method === 'eth_blockNumber') return ok(BLOCK);
   if (params.at(-1) !== BLOCK) return { status: 400, body: {} };
-  const call = params[0] as string | { to: string; data: Hex };
-  const account = world[id]?.[getAddress(typeof call === 'string' ? call : call.to)];
-  if (method === 'eth_getCode') return ok(account === undefined ? '0x' : '0x60');
-  if (account === undefined || account === 'contract') return REVERT;
-  if (method === 'eth_getStorageAt') {
-    const field = SLOTS[String(params[1])];
-    const value = (field === undefined ? undefined : account[field]) ?? zeroAddress;
-    return ok(`0x${value.slice(2).padStart(64, '0')}`);
-  }
-  const data = typeof call === 'string' ? '0x' : call.data;
-  return VIEWS[data.slice(0, 10)]?.(account, data) ?? REVERT;
+  return readAccount(id, method, params);
 }
 
 /** GET /api/v1/safes/<safe>/ of the hosted API: the chain state, or what apis gives. */
@@ -376,7 +387,7 @@ test('User-Agent: "; export" on each request of an export run only', async () =>
   world[SEP] = { [SAFE]: SAFE_141 };
   const run = await exportSetup([], HOSTED);
   assert.equal(run.code, 0, run.stderr);
-  assert.ok(run.stdout.includes(`\nread: "all"\n`), run.stdout);
+  assert.ok(run.stdout.includes('\nread: "all"\n'), run.stdout);
   assert.ok(seen.length > Object.keys(CHAINS).length * 3);
   assert.deepEqual([...new Set(seen.map((s) => s.userAgent))], [`${UA}; export)`]);
   assert.deepEqual(seen.filter((s) => s.method === 'GET' && s.url.includes('/safes/'))
@@ -414,7 +425,7 @@ test('in one process: no export comment after the command; the YAML before the A
   async () => {
     const out: string[] = [];
     const io = { out: (text: string) => void out.push(text), err: () => {}, isTTY: false,
-      confirm: async () => false };
+      confirm: () => Promise.resolve(false) };
     const args = ['export', 'setup', '--safe', SAFE, '--chains', 'sep'];
     await inProcess({}, async () => {
       world[SEP] = { [SAFE]: SAFE_141 };
@@ -444,7 +455,7 @@ test('the hosted API: one deadline for all chains; a late chain gives a warning 
       ({ chain, chainId: 0, block: 4660n, setup: SAME, nested: {} }));
     const lines: string[] = [];
     const io = { out: () => {}, err: (text: string) => void lines.push(text), isTTY: false,
-      confirm: async () => false };
+      confirm: () => Promise.resolve(false) };
     const late = () => mock.method(globalThis, 'fetch', async (url: string, init?: RequestInit) => {
       await sleep(delays[/\/tx-service\/([a-z]+)\//.exec(url)?.[1] ?? ''] ?? 0, undefined,
         { signal: init?.signal ?? undefined });
@@ -470,7 +481,7 @@ test('with SAFE_API_KEY: an API that differs is a warning; counted only on an an
     const rpcOnly = await json(['--chains', 'sep,gno']);
     assert.deepEqual([counted.out.data.counted, rpcOnly.out.data.counted], [true, false]);
     assert.deepEqual({ ...counted.out.data, counted: false }, rpcOnly.out.data);
-    assert.ok(counted.stderr.includes(`safe: WARNING gno: the hosted API gives threshold 1 and ` +
+    assert.ok(counted.stderr.includes('safe: WARNING gno: the hosted API gives threshold 1 and ' +
       `owners ${A}; block 4660 gives threshold 2 and owners ${A}, ${B}. The API can lag; the ` +
       'file holds the onchain state.\n'), counted.stderr);
     assert.ok(!counted.stderr.includes('WARNING sep') && !counted.stderr.includes('not counted'));

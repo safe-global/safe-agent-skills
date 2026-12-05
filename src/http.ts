@@ -32,11 +32,13 @@ const RETRY_ON_GET = new Set([502, 503, 504]);
 const LIMIT_HEADERS = ['Retry-After', 'X-RateLimit-Limit', 'X-RateLimit-Remaining',
   'X-RateLimit-Reset'];
 /** The lines of the missing key: SAFE_API_KEY is not set, and the config has no key. */
-const missingKey = () => ['SAFE_API_KEY is not set. The hosted Safe Transaction Service needs ' +
-  'an API key.', '  1. Create a key at https://developer.safe.global (API Keys section).',
+const missingKey = () => [
+  'SAFE_API_KEY is not set. The hosted Safe Transaction Service needs an API key.',
+  '  1. Create a key at https://developer.safe.global (API Keys section).',
   '  2. Export it in the environment, never as an argument: export SAFE_API_KEY=<your key>',
   `     Or save it with safe init: the config ${configPath()} has no API key.`,
-  '  For a self-hosted service, set SAFE_TX_SERVICE_URL instead.'];
+  '  For a self-hosted service, set SAFE_TX_SERVICE_URL instead.',
+];
 const STILL_WORKS = 'Still works: Safe{Wallet}, where owners review, confirm and execute. ' +
   'Do not retry in a loop.';
 
@@ -49,8 +51,11 @@ type Wait = { ms: number; text: string };
 type Rule = { code: ErrorCode; hint: string };
 
 const note = (line: string) => void process.stderr.write(`safe: ${escapeUnsafe(line, false)}\n`);
-/** The API key: SAFE_API_KEY when set, else the key of the config. */
-export const apiKey = (): string | undefined => process.env.SAFE_API_KEY || config().apiKey;
+/** The API key: SAFE_API_KEY when set and not empty, else the key of the config. */
+export function apiKey(): string | undefined {
+  const key = process.env.SAFE_API_KEY;
+  return key !== undefined && key !== '' ? key : config().apiKey;
+}
 const usage = (message: string | readonly string[]) => new CliError('usage', message);
 const aborted = (p: Prepared) =>
   new CliError('network_error', `${p.line} -> aborted: ${describe(p.signal?.reason)}`);

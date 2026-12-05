@@ -32,8 +32,9 @@ function quotaOf(reply: Reply): QuotaRead {
 }
 
 /** The quota from one call of the hosted API on a chain of the Safe; never invented. */
-export async function readQuota(chain: string | undefined, signal?: AbortSignal):
-  Promise<QuotaRead> {
+export async function readQuota(
+  chain: string | undefined, signal?: AbortSignal,
+): Promise<QuotaRead> {
   if (chain === undefined) return { quota: null, why: 'the Safe is on no chain' };
   if (process.env.SAFE_TX_SERVICE_URL) {
     return { quota: null, why: 'SAFE_TX_SERVICE_URL is set; the quota is of the hosted API' };
