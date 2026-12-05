@@ -8,10 +8,11 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { getAddress, zeroAddress } from 'viem';
+import { encodeAbiParameters, getAddress, parseAbiParameters, toHex, zeroAddress } from 'viem';
 import type { Address, Hex } from 'viem';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { CHAINS } from '../src/chains.ts';
+import { BATCH_CONTRACTS } from '../src/deployments.ts';
 import { safeTxHash } from '../src/proposal.ts';
 
 // The CLI runs from a copy whose path has a space and a non-ASCII letter.
@@ -37,6 +38,9 @@ export const AS_DELEGATE = { SAFE_DELEGATE_PRIVATE_KEY: DELEGATE_KEY };
 export const AS_OWNER = { TEST_OWNER_KEY: OWNER_KEY };
 const API = 'https://api.safe.global';
 const CONFIG = 'https://safe-config.safe.global';
+const SINGLETON = '0x29fcB43b46531BcA003ddC8FCB67FFE91900C762';
+const ACCESSOR = '0x3d4BA2E0884aa488718476ca2FB8Efc291A46199';
+const RPC_PATH_RE = /^\/(rpc|viem)\/(\d+)$/;
 
 /** cut: send the status line and headers, then drop the connection before the body; hang:
  * never answer, until the client gives up. */
@@ -60,6 +64,65 @@ export function stored(posted: string) {
     proposedVia: 'DELEGATE', proposedBy: DELEGATE, confirmations: [] };
 }
 
+/** A chain where the Safe is deployed; down: its public RPC fails; hang: its public RPC never
+ * answers; hangViem: the default RPC of viem never answers; hangCall: on both RPCs, the calls it
+ * selects never answer; revert: the simulation reverts; owners and threshold: of the Safe, by
+ * default the owner and 1; version: of the Safe, by default 1.4.1; api: what the Transaction
+ * Service says in place of the chain state. */
+export type Chain = { nonce: number; revert?: boolean; down?: boolean; hang?: boolean;
+  hangViem?: boolean; hangCall?: (method: string, params: unknown[]) => boolean;
+  owners?: Address[]; threshold?: number; version?: string;
+  api?: { nonce?: number; threshold?: number; owners?: Address[]; modules?: Address[] } };
+
+const VIEWS: Record<string, (c: Chain) => Hex> = {
+  '0xffa1ad74': (c) => encodeAbiParameters(parseAbiParameters('string'), [c.version ?? '1.4.1']),
+  '0xa0e67e2b': (c) => encodeAbiParameters(parseAbiParameters('address[]'),
+    [c.owners ?? [OWNER.address]]),
+  '0xe75235b8': (c) => encodeAbiParameters(parseAbiParameters('uint256'),
+    [BigInt(c.threshold ?? 1)]),
+  '0xaffed0e0': (c) => encodeAbiParameters(parseAbiParameters('uint256'), [BigInt(c.nonce)]),
+  '0xcc2f8452': () => encodeAbiParameters(parseAbiParameters('address[], address'),
+    [[], '0x0000000000000000000000000000000000000001']),
+};
+
+const word = (n: bigint) => n.toString(16).padStart(64, '0');
+const ok = (result: unknown): Reply => ({ status: 200, body: { jsonrpc: '2.0', id: 1, result } });
+/** The revert data of simulateAndRevert: 3365 gas, and success or a revert without data. */
+const simulated = (success: boolean) =>
+  `0x${[1n, 0x80n, 0xd25n, success ? 1n : 0n, 0x60n, 0n].map(word).join('')}`;
+
+function ethCall(c: Chain | undefined, call: unknown): Reply {
+  const data = typeof call === 'object' && call !== null && 'data' in call ? String(call.data) : '';
+  if (!data.startsWith('0xb4faba09')) return ok(VIEWS[data.slice(0, 10)]?.(c ?? { nonce: 0 }));
+  return { status: 200, body: { jsonrpc: '2.0', id: 1,
+    error: { code: 3, message: 'execution reverted', data: simulated(!c?.revert) } } };
+}
+
+const METHODS: Record<string, (c: Chain | undefined, id: number, params: unknown[]) => Reply> = {
+  eth_chainId: (_c, id) => ok(toHex(id)),
+  eth_blockNumber: (_c, id) => ok(toHex(id)),
+  eth_getCode: (c, _id, [address]) => ok(c !== undefined && [SAFE, ACCESSOR,
+    ...BATCH_CONTRACTS.keys()].some((a) => a.toLowerCase() === String(address).toLowerCase())
+    ? '0x60' : '0x'),
+  eth_getStorageAt: (_c, _id, [, slot]) =>
+    ok(`0x${'0'.repeat(24)}${(slot === '0x0' ? SINGLETON : zeroAddress).slice(2)}`),
+  eth_call: (c, _id, [call]) => ethCall(c, call),
+};
+
+/** The JSON-RPC of /rpc/<chainId> (the public RPC) and /viem/<chainId> (the default RPC of viem,
+ * which only a test sends here): the Safe exists on the chains that chainsOf gives only. */
+export const rpcRoute = (chainsOf: () => Record<number, Chain>) => (request: Seen): Reply => {
+  const [, kind, digits] = RPC_PATH_RE.exec(request.url) ?? [];
+  const id = Number(digits);
+  const c = chainsOf()[id];
+  if (kind === 'rpc' && c?.down) return { status: 500, body: {} };
+  if (kind === 'rpc' ? c?.hang : c?.hangViem) return { status: 200, hang: true };
+  const { method, params = [] } = JSON.parse(request.body) as
+    { method: string; params?: unknown[] };
+  if (c?.hangCall?.(method, params)) return { status: 200, hang: true };
+  return METHODS[method]?.(c, id, params) ?? { status: 404, body: {} };
+};
+
 function defaults(): Map<string, Route> {
   const row = { safe: SAFE, delegate: DELEGATE, delegator: OWNER.address,
     chainId: String(CHAIN_ID), label: 'test' };
@@ -78,6 +141,8 @@ function defaults(): Map<string, Route> {
         guard: zeroAddress, fallbackHandler: zeroAddress } },
     [`GET ${MULTISIG}/queue`]: none,
     [`GET ${PENDING}`]: none,
+    [`GET /api/v1/safes/${SAFE}/multisig-transactions/`]: none,
+    [`POST /rpc/${CHAIN_ID}`]: rpcRoute(() => ({ [CHAIN_ID]: { nonce: 5 } })),
     [`GET ${DELEGATES}`]: { status: 200, body: { results: [row] } },
     [`POST ${MULTISIG}`]: (request: Seen) => ({ status: 201, body: stored(request.body) }),
     [`POST ${DELEGATES}`]: { status: 201 },
@@ -186,4 +251,5 @@ export async function run(file: string, args: string[], env: Record<string, stri
 export const runCli = (args: string[], env: Record<string, string> = {}) =>
   run(join(ROOT, 'src', 'cli.ts'), args, env);
 
-export const posts = () => seen.filter((s) => s.method === 'POST');
+/** The POSTs to the services: a JSON-RPC call is not one. */
+export const posts = () => seen.filter((s) => s.method === 'POST' && !RPC_PATH_RE.test(s.url));

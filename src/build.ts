@@ -353,19 +353,22 @@ export type Built = { chain: string; chainId: number; safe: Address; calls: Call
 /** find: the MultiSendCallOnly of the Safe on the chain, asked only for several calls. */
 type On = { chain: string; chainId: number; safe: Address; find: () => Promise<Msco> };
 
-/** The MultiSendCallOnly of the Safe's VERSION() and singleton flavour: the first with code. */
+/** The MultiSendCallOnly of the Safe's VERSION() and singleton flavour: the first with code.
+ * signal: as for rpc(). */
 export async function findMultiSend(ep: RpcEndpoint, chain: string, chainId: number,
-  safe: Address): Promise<Msco> {
-  const id = BigInt(resultOf(ep, 'eth_chainId', await rpc(ep, 'eth_chainId', []), QUANTITY_RE));
+  safe: Address, signal?: AbortSignal): Promise<Msco> {
+  const id = BigInt(resultOf(ep, 'eth_chainId', await rpc(ep, 'eth_chainId', [], signal),
+    QUANTITY_RE));
   if (id !== BigInt(chainId)) {
     throw refused(`the RPC ${ep.host} serves chain ${id}, not ${chain} (${chainId})`);
   }
-  const flavour = isZksyncSingleton(await readSingleton(ep, safe)) ? 'zksync' : 'evm';
-  const answer = await rpc(ep, 'eth_call', [{ to: safe, data: VERSION_CALL }, 'latest']);
+  const flavour = isZksyncSingleton(await readSingleton(ep, safe, { signal })) ? 'zksync' : 'evm';
+  const answer = await rpc(ep, 'eth_call', [{ to: safe, data: VERSION_CALL }, 'latest'], signal);
   const version = versionOf(answer) ?? '';
   const candidates = MULTISEND_CALL_ONLY[flavour].get(version) ?? [];
   for (const candidate of candidates) {
-    const code = resultOf(ep, 'eth_getCode', await rpc(ep, 'eth_getCode', [candidate, 'latest']));
+    const code = resultOf(ep, 'eth_getCode',
+      await rpc(ep, 'eth_getCode', [candidate, 'latest'], signal));
     if (code !== '0x') return { address: candidate, version, flavour };
   }
   const why = candidates.length === 0
