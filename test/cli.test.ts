@@ -5,11 +5,13 @@ import { once } from 'node:events';
 import { readFileSync } from 'node:fs';
 import { PassThrough } from 'node:stream';
 import { fileURLToPath } from 'node:url';
-import { COMMANDS, ask, help, main, manifest, processIo } from '../src/cli.ts';
+import { stripVTControlCharacters } from 'node:util';
+import { COMMANDS, ask, help, main, manifest, processIo, prompt } from '../src/cli.ts';
 import type { Command, Context, Io, Values } from '../src/cli.ts';
 import { CliError, EXIT } from '../src/errors.ts';
 import type { ErrorCode } from '../src/errors.ts';
 import { VERSION } from '../src/version.ts';
+import './home.ts';
 
 type Captured = Io & { stdout: string; stderr: string };
 type Shape = { globalOptions: { name: string }[];
@@ -251,6 +253,31 @@ test('Ctrl-C at a terminal prompt means no', async () => {
   assert.equal(await answer, false);
 });
 
+test('a hidden answer: raw mode, not echoed; shown: echoed; Ctrl-C or the end give null',
+  async () => {
+    for (const hidden of [true, false]) {
+      const modes: boolean[] = [];
+      const output = Object.assign(new PassThrough(), { isTTY: true, columns: 80 });
+      let screen = '';
+      output.on('data', (chunk: Buffer) => (screen += chunk));
+      const input: PassThrough = Object.assign(new PassThrough(), { isTTY: true,
+        setRawMode: (mode: boolean) => modes.push(mode) && input });
+      const answer = prompt('Key: ', input, output, hidden);
+      input.end(' s3cr3t-key \r');
+      assert.equal(await answer, 's3cr3t-key');
+      const text = stripVTControlCharacters(screen);
+      assert.deepEqual([text.slice(0, 5), text.includes('s3cr3t')], ['Key: ', !hidden], screen);
+      // Raw mode; readline echoes into the muted screen. The raw output must not hold the key.
+      if (hidden) assert.deepEqual([modes, screen.includes('s3cr3t')], [[true, false], false]);
+    }
+    for (const typed of ['abc\x03', '']) {
+      const input = new PassThrough();
+      const answer = prompt('Key: ', input, new PassThrough(), true);
+      input.end(typed);
+      assert.equal(await answer, null, JSON.stringify(typed));
+    }
+  });
+
 test('text that a command writes through its Io gets the escapes of main()', async () => {
   const echo: Command = { name: 'echo', summary: 'Echo.', writes: false, options: {},
     async run(_values, ctx) {
@@ -447,6 +474,8 @@ test('safe manifest describes the commands, options and codes', async () => {
   const scope = ['chain', 'safe'];
   assert.deepEqual(contract(r.stdout), { ...HEAD, commands: [
     { name: 'manifest', summary: 'string', writes: false, preview: null, options: [] },
+    { name: 'init', summary: 'string', writes: false, preview: null,
+      options: [option('api-key-stdin', 'boolean'), option('safe', 'string')] },
     { name: 'tx propose', summary: 'string', writes: true, preview: 'dry-run', options: propose },
     { name: 'proposer new-key', summary: 'string', writes: false, preview: null,
       options: [option('out', 'string', true)] },
@@ -506,9 +535,9 @@ test('node src/cli.ts sets the exit code and prints one JSON line', () => {
   assert.equal(ok.status, 0);
   const bad = run(['nope', '--json']);
   assert.equal(bad.stdout, '{"ok":false,"error":{"code":"usage",' +
-    '"message":"unknown command: \\"nope\\". Known commands: manifest, tx propose, proposer ' +
-    'new-key, proposer typed-data, proposer add, proposer list, proposer remove, tx build, ' +
-    'tx owner, tx simulate, status, export setup."}}\n');
+    '"message":"unknown command: \\"nope\\". Known commands: manifest, init, tx propose, ' +
+    'proposer new-key, proposer typed-data, proposer add, proposer list, proposer remove, ' +
+    'tx build, tx owner, tx simulate, status, export setup."}}\n');
   assert.equal(bad.status, 2);
 });
 

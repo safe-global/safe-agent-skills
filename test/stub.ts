@@ -13,6 +13,7 @@ import type { Address, Hex } from 'viem';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { CHAINS } from '../src/chains.ts';
 import { safeTxHash } from '../src/proposal.ts';
+import { CONFIG_HOME } from './home.ts';
 
 // The CLI runs from a copy whose path has a space and a non-ASCII letter.
 const REPO = fileURLToPath(new URL('..', import.meta.url));
@@ -37,15 +38,20 @@ export const AS_DELEGATE = { SAFE_DELEGATE_PRIVATE_KEY: DELEGATE_KEY };
 export const AS_OWNER = { TEST_OWNER_KEY: OWNER_KEY };
 const API = 'https://api.safe.global';
 const CONFIG = 'https://safe-config.safe.global';
+const OPEN_STDIN_MAX_MS = 20_000;
 
 /** cut: send the status line and headers, then drop the connection before the body; hang:
  * never answer, until the client gives up. */
 export type Reply = { status: number; body?: unknown; headers?: Record<string, string>;
   cut?: boolean; hang?: boolean };
-export type Seen = { method: string; url: string; body: string; userAgent: string };
+/** authorization: the Authorization header, '' without one. */
+export type Seen = { method: string; url: string; body: string; userAgent: string;
+  authorization: string };
 /** A fixed reply, or one computed from the request (for example from what was POSTed). */
 export type Route = Reply | ((request: Seen) => Reply);
-export type Result = { code: number | null; stdout: string; stderr: string };
+/** outMs: the time from the start to the first output on stdout. */
+export type Result = { code: number | null; stdout: string; stderr: string;
+  outMs: number | null };
 
 type Posted = { safe: Address; chainId: number; to: Address; value: string; data: Hex | null;
   operation: 0 | 1; nonce: number; signatures?: Hex[] };
@@ -107,7 +113,8 @@ const server = createServer((req, res) => {
     const { method = '' } = req;
     // A service URL with a query (?token=…) puts that query before every path; drop it.
     const url = (req.url ?? '').replace(/\/?\?[^/?]*(?=\/)/, '');
-    const request = { method, url, body, userAgent: req.headers['user-agent'] ?? '' };
+    const request = { method, url, body, userAgent: req.headers['user-agent'] ?? '',
+      authorization: req.headers.authorization ?? '' };
     seen.push(request);
     const reply = replyTo(request);
     // Status 0: the connection drops after the request, with no response.
@@ -163,27 +170,34 @@ export function stubFetch() {
   });
 }
 
-/** Runs a file of the CLI with node; stdin 'pipe' is an empty pipe, 'ignore' is /dev/null. */
+/** Runs a file of the CLI with node; stdin 'pipe' is a pipe that gets input, then its end,
+ * 'open' one left open (its child is killed after OPEN_STDIN_MAX_MS), 'ignore' /dev/null. */
 export async function run(file: string, args: string[], env: Record<string, string> = {},
-  stdin: 'pipe' | 'ignore' = 'pipe') {
+  stdin: 'pipe' | 'open' | 'ignore' = 'pipe', input = '') {
+  const started = performance.now();
   const child = spawn(process.execPath, ['--import', preload(), file, ...args], {
-    env: { PATH: process.env.PATH ?? '', HOME: DIR, ...serviceEnv(), ...env },
-    stdio: [stdin, 'pipe', 'pipe'],
+    env: { PATH: process.env.PATH ?? '', HOME: DIR, XDG_CONFIG_HOME: CONFIG_HOME,
+      ...serviceEnv(), ...env },
+    stdio: [stdin === 'ignore' ? 'ignore' : 'pipe', 'pipe', 'pipe'],
   });
-  child.stdin?.end();
+  if (stdin === 'open') setTimeout(() => child.kill(), OPEN_STDIN_MAX_MS).unref();
+  if (stdin === 'open') child.stdin?.write(input);
+  else child.stdin?.end(input);
   let stdout = '';
   let stderr = '';
+  let outMs: number | null = null;
+  child.stdout?.once('data', () => (outMs = performance.now() - started));
   child.stdout?.on('data', (chunk: Buffer) => (stdout += chunk));
   child.stderr?.on('data', (chunk: Buffer) => (stderr += chunk));
   const [code] = (await once(child, 'close')) as [number | null];
   for (const key of [OWNER_KEY, DELEGATE_KEY]) {
     assert.ok(!(stdout + stderr).includes(key.slice(2)), 'a private key appears in the output');
   }
-  return { code, stdout, stderr } as Result;
+  return { code, stdout, stderr, outMs } as Result;
 }
 
-/** Runs node src/cli.ts of the copy; its stdin is an empty pipe, not a terminal. */
-export const runCli = (args: string[], env: Record<string, string> = {}) =>
-  run(join(ROOT, 'src', 'cli.ts'), args, env);
+/** Runs node src/cli.ts of the copy; its stdin is a pipe with input, not a terminal. */
+export const runCli = (args: string[], env: Record<string, string> = {}, input = '',
+  stdin: 'pipe' | 'open' = 'pipe') => run(join(ROOT, 'src', 'cli.ts'), args, env, stdin, input);
 
 export const posts = () => seen.filter((s) => s.method === 'POST');

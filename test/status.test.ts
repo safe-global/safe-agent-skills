@@ -14,6 +14,7 @@ import { CHAINS } from '../src/chains.ts';
 import { COMMANDS, main } from '../src/cli.ts';
 import { MAX_PARALLEL_CHAINS, lookup, viemRpcs } from '../src/lookup.ts';
 import { rpc } from '../src/rpc.ts';
+import { CONFIG_HOME } from './home.ts';
 
 type Hit = { path: string; headers: IncomingHttpHeaders; text: string; method?: string;
   params?: unknown[] };
@@ -216,7 +217,9 @@ test('a Safe on 2 of 3 chains: its state on each, owners in the contract order',
   assert.deepEqual(text, { code: 0, lines: [`Safe ${SAFE}: deployed on 2 of 3 chains.`,
     `sep: "1.4.1" evm, threshold 2/3, nonce 7, guard ${GUARD}, modules: 2`,
     'base: "1.3.0" zksync, threshold 1/1, nonce 0, modules: 1+', 'Absent: gno',
-    'Quota: unknown: SAFE_API_KEY is not set', ''] });
+    `Quota: unknown: SAFE_API_KEY is not set, and the config ${CONFIG_HOME}/safe-cli/` +
+    'config.json has no API key',
+    ''] });
 });
 
 test('a Safe 1.0.0: its modules from getModules(), as it has no getModulesPaginated()',

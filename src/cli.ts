@@ -1,11 +1,14 @@
 import { createInterface } from 'node:readline';
+import { Writable } from 'node:stream';
 import { inspect, parseArgs } from 'node:util';
 import type { ParseArgsOptionsConfig } from 'node:util';
 import { isEntry } from './lib.ts';
+import { config, configPath } from './config.ts';
 import { CliError, EXIT } from './errors.ts';
 import { escapeLine, escapeUnsafe } from './escape.ts';
 import { BUILD } from './build.ts';
 import { EXPORT_SETUP } from './export.ts';
+import { INIT } from './init.ts';
 import { OWNER } from './owner.ts';
 import { TX_PROPOSE } from './propose.ts';
 import { PROPOSER_COMMANDS } from './proposer.ts';
@@ -15,15 +18,20 @@ import { VERSION } from './version.ts';
 
 export type Option = { type: 'string' | 'boolean'; description: string;
   required?: boolean; multiple?: boolean };
+/** answer: a typed line, not echoed when hidden, or null after Ctrl-C or the end of the input;
+ * only the Io of a process has it. */
 export type Io = { out(text: string): void; err(text: string): void; isTTY: boolean;
-  confirm(question: string): Promise<boolean> };
+  confirm(question: string): Promise<boolean>;
+  answer?(question: string, hidden: boolean): Promise<string | null> };
 export type Context = { io: Io; json: boolean; yes: boolean };
 export type Values = { [name: string]: string | boolean | string[] | boolean[] | undefined };
 /** text: one element per line; in an element main() shows \n and \t as escapes. */
 export type Result = { data: unknown; text: string[] };
-/** preview: a boolean option under which the command writes nothing and needs no --yes. */
+/** preview: a boolean option under which the command writes nothing and needs no --yes;
+ * secretArgs: an unexpected argument is not shown, as it can be a key. */
 export type Command = { name: string; summary: string; writes: boolean; preview?: string;
-  options: Record<string, Option>; run(values: Values, ctx: Context): Promise<Result> };
+  secretArgs?: boolean; options: Record<string, Option>;
+  run(values: Values, ctx: Context): Promise<Result> };
 
 const GLOBALS = {
   json: { type: 'boolean', description: 'Print exactly one JSON object on stdout.' },
@@ -43,6 +51,7 @@ const EXIT_TEXT = {
   5: 'Server or network error. For a write, the outcome is unknown.',
 };
 const WRITE_RULE = 'A run with --json or without a terminal needs --yes.';
+const NO_DEFAULT_SAFE = '. A command that writes never uses the default Safe of safe init.';
 const YES_RE = /^y(es)?$/i;
 
 const stringify = (value: unknown) => escapeUnsafe(
@@ -191,13 +200,23 @@ function topLevel(argv: string[], commands: Command[]): Result {
   throw new CliError('usage', ['missing command', '', ...help(commands).split('\n')]);
 }
 
+/** A command that needs --safe and does not write takes the default Safe of the config. */
+function defaultSafe(command: Command, values: Values, io: Io): void {
+  const missing = command.options.safe?.required === true && values.safe === undefined;
+  if (!missing || command.writes) return;
+  const { safe } = config();
+  if (safe === undefined) return;
+  values.safe = safe;
+  io.err(`safe: no --safe: using the default Safe ${safe} of ${configPath()}\n`);
+}
+
 function checkRequired(command: Command, values: Values): void {
   const missing = Object.entries(command.options)
     .filter(([name, o]) => o.required === true && values[name] === undefined)
     .map(([name]) => `--${name}`);
-  if (missing.length > 0) {
-    throw new CliError('usage', `missing required option: ${missing.join(', ')}`);
-  }
+  if (missing.length === 0) return;
+  const note = command.writes && missing.includes('--safe') ? NO_DEFAULT_SAFE : '';
+  throw new CliError('usage', `missing required option: ${missing.join(', ')}${note}`);
 }
 
 /** Refuses a write with --json or without a terminal, unless --yes or the preview option. */
@@ -213,9 +232,11 @@ const escapeWrite = (text: string) =>
 
 /** The Io of a command: a write ends at most one line, and a question is one line. */
 function escapedIo(io: Io): Io {
+  const { answer } = io;
   return { isTTY: io.isTTY, out: (text) => io.out(escapeWrite(text)),
     err: (text) => io.err(escapeWrite(text)),
-    confirm: (question) => io.confirm(escapeLine(question)) };
+    confirm: (question) => io.confirm(escapeLine(question)),
+    answer: answer && ((question, hidden) => answer(escapeLine(question), hidden)) };
 }
 
 async function dispatch(argv: string[], commands: Command[], io: Io, json: boolean) {
@@ -225,15 +246,18 @@ async function dispatch(argv: string[], commands: Command[], io: Io, json: boole
   const { values, positionals } = parse(argv, parseTable(command), true);
   const extra = positionals.slice(command.name.split(' ').length);
   if (extra.length > 0) {
-    throw usage(`unexpected argument "${extra.join(' ')}" after "${command.name}"`, commands);
+    const shown = command.secretArgs ? '(not shown, as it can be a key)' : `"${extra.join(' ')}"`;
+    throw usage(`unexpected argument ${shown} after "${command.name}"`, commands);
   }
   if (values.help === true) {
     const text = help(commands, command);
     return { data: { help: text }, text: text.split('\n') };
   }
+  const commandIo = escapedIo(io);
+  defaultSafe(command, values, commandIo);
   checkRequired(command, values);
   checkWrite(command, values, io, json);
-  return command.run(values, { io: escapedIo(io), json, yes: values.yes === true });
+  return command.run(values, { io: commandIo, json, yes: values.yes === true });
 }
 
 /**
@@ -278,23 +302,40 @@ export const COMMANDS: Command[] = [{
     const data = manifest(COMMANDS);
     return { data, text: JSON.stringify(data, null, 2).split('\n') };
   },
-}, TX_PROPOSE, ...PROPOSER_COMMANDS, BUILD, OWNER, SIMULATE, STATUS, EXPORT_SETUP];
+}, INIT, TX_PROPOSE, ...PROPOSER_COMMANDS, BUILD, OWNER, SIMULATE, STATUS, EXPORT_SETUP];
+
+/** Asks on output and reads one line; hidden: the typed text is not echoed. The end of the
+ * input and Ctrl-C give null. */
+export async function prompt(question: string, input: NodeJS.ReadableStream,
+  output: NodeJS.WritableStream, hidden: boolean): Promise<string | null> {
+  // Hidden: readline echoes the keys itself in terminal mode, into a screen muted after the
+  // question.
+  let muted = false;
+  const screen = new Writable({ write(chunk, _encoding, done) {
+    if (!muted) output.write(chunk);
+    done();
+  } });
+  const rl = createInterface({ input, output: hidden ? screen : output,
+    terminal: hidden || undefined, historySize: 0 });
+  const { promise, resolve } = Promise.withResolvers<string | null>();
+  rl.once('close', () => resolve(null));
+  rl.once('SIGINT', () => rl.close());
+  // ponytail: Node has no tcflush, so a line typed before the question counts as the answer.
+  rl.question(question, resolve);
+  muted = true;
+  try {
+    return (await promise)?.trim() ?? null;
+  } finally {
+    rl.close();
+    if (hidden) output.write('\n');
+  }
+}
 
 /** Asks on output and reads one line: true only for y or yes in any case. The end of the input
  * and Ctrl-C mean no. */
 export async function ask(question: string, input: NodeJS.ReadableStream,
   output: NodeJS.WritableStream): Promise<boolean> {
-  const rl = createInterface({ input, output });
-  const { promise, resolve } = Promise.withResolvers<string>();
-  rl.once('close', () => resolve(''));
-  rl.once('SIGINT', () => rl.close());
-  // ponytail: Node has no tcflush, so a line typed before the question counts as the answer.
-  rl.question(question, resolve);
-  try {
-    return YES_RE.test((await promise).trim());
-  } finally {
-    rl.close();
-  }
+  return YES_RE.test(await prompt(question, input, output, false) ?? '');
 }
 
 /** The Io of this process: a run is interactive when stdin and stderr are terminals. */
@@ -302,7 +343,8 @@ export function processIo(): Io {
   return { out: (text) => { process.stdout.write(text); },
     err: (text) => { process.stderr.write(text); },
     isTTY: Boolean(process.stdin.isTTY && process.stderr.isTTY),
-    confirm: (question) => ask(question, process.stdin, process.stderr) };
+    confirm: (question) => ask(question, process.stdin, process.stderr),
+    answer: (question, hidden) => prompt(question, process.stdin, process.stderr, hidden) };
 }
 
 if (isEntry(import.meta.url)) {

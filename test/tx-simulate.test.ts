@@ -14,6 +14,7 @@ import type { ErrorCode } from '../src/errors.ts';
 import { rpc } from '../src/rpc.ts';
 import { simulate } from '../src/simulate.ts';
 import { VERSION } from '../src/version.ts';
+import './home.ts';
 
 type Reply = { status?: number; body?: unknown; text?: string; headers?: Record<string, string> };
 type Hit = { path: string; headers: IncomingHttpHeaders; method?: string; params?: unknown[] };

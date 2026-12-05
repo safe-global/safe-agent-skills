@@ -1,4 +1,5 @@
 import { setTimeout as sleep } from 'node:timers/promises';
+import { TOKEN_RE, config, configPath } from './config.ts';
 import { CliError } from './errors.ts';
 import type { ErrorCode } from './errors.ts';
 import { escapeUnsafe } from './escape.ts';
@@ -6,7 +7,7 @@ import { APP, identity } from './identity.ts';
 import { raceAbort } from './rpc.ts';
 
 export type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
-/** keySent: the request carried SAFE_API_KEY, so a quota body comes from the hosted API. */
+/** keySent: the request carried the API key, so a quota body comes from the hosted API. */
 export type Reply = { status: number; headers: Headers; body: unknown; attempts: number;
   keySent: boolean };
 
@@ -20,7 +21,6 @@ const TIMEOUT_MS = 60_000;
 const MAX_BODY_BYTES = 10 * 1024 * 1024;
 const METHODS = new Set<string>(['GET', 'POST', 'PUT', 'PATCH', 'DELETE']);
 const CHAIN_RE = /^[a-z0-9_-]+$/;
-const TOKEN_RE = /^[A-Za-z0-9._~+/=-]+$/;
 const PATH_RE = /^(\/decoder|\/queue)?\/api\/v[0-9]+\/[^\s\p{Cc}]*$/u;
 const DOT_SEGMENT_RE = /\/(\.|%2[eE]){1,2}\//;
 const ENCODED_SEPARATOR_RE = /%2[fF]|%5[cC]|\\/;
@@ -31,9 +31,11 @@ const MONTHLY_QUOTA_RE = /monthly quota/i;
 const RETRY_ON_GET = new Set([502, 503, 504]);
 const LIMIT_HEADERS = ['Retry-After', 'X-RateLimit-Limit', 'X-RateLimit-Remaining',
   'X-RateLimit-Reset'];
-const MISSING_KEY = ['SAFE_API_KEY is not set. The hosted Safe Transaction Service needs an ' +
-  'API key.', '  1. Create a key at https://developer.safe.global (API Keys section).',
+/** The lines of the missing key: SAFE_API_KEY is not set, and the config has no key. */
+const missingKey = () => ['SAFE_API_KEY is not set. The hosted Safe Transaction Service needs ' +
+  'an API key.', '  1. Create a key at https://developer.safe.global (API Keys section).',
   '  2. Export it in the environment, never as an argument: export SAFE_API_KEY=<your key>',
+  `     Or save it with safe init: the config ${configPath()} has no API key.`,
   '  For a self-hosted service, set SAFE_TX_SERVICE_URL instead.'];
 const STILL_WORKS = 'Still works: Safe{Wallet}, where owners review, confirm and execute. ' +
   'Do not retry in a loop.';
@@ -47,6 +49,8 @@ type Wait = { ms: number; text: string };
 type Rule = { code: ErrorCode; hint: string };
 
 const note = (line: string) => void process.stderr.write(`safe: ${escapeUnsafe(line, false)}\n`);
+/** The API key: SAFE_API_KEY when set, else the key of the config. */
+export const apiKey = (): string | undefined => process.env.SAFE_API_KEY || config().apiKey;
 const usage = (message: string | readonly string[]) => new CliError('usage', message);
 const aborted = (p: Prepared) =>
   new CliError('network_error', `${p.line} -> aborted: ${describe(p.signal?.reason)}`);
@@ -82,22 +86,23 @@ function serviceUrl(name: string, value: string): string {
   return value.replace(/\/$/, '');
 }
 
-function hosted(chain: string, path: string, queueUrl?: string, key?: string) {
+function hosted(chain: string, path: string, queueUrl?: string) {
   if (queueUrl) {
     throw usage('SAFE_QUEUE_SERVICE_URL works only together with SAFE_TX_SERVICE_URL: set both ' +
       'or neither.');
   }
-  if (!key) throw usage(MISSING_KEY);
+  const key = apiKey();
+  if (!key) throw usage(missingKey());
   if (!TOKEN_RE.test(key)) throw usage('SAFE_API_KEY is not a valid bearer token');
   const service = /^\/(decoder|queue)\//.test(path) ? '' : `/tx-service/${chain}`;
   return { url: `${API}${service}${path}`, key };
 }
 
-/** The URL and the key to send (null: none), from the environment at call time. */
+/** The URL and the key to send (null: none), from the environment at call time; the key of the
+ * config only when the hosted API needs a key and SAFE_API_KEY is not set. */
 function target(chain: string, path: string): { url: string; key: string | null } {
-  const { SAFE_TX_SERVICE_URL: txUrl, SAFE_QUEUE_SERVICE_URL: queueUrl, SAFE_API_KEY: key } =
-    process.env;
-  if (!txUrl) return hosted(chain, path, queueUrl, key);
+  const { SAFE_TX_SERVICE_URL: txUrl, SAFE_QUEUE_SERVICE_URL: queueUrl } = process.env;
+  if (!txUrl) return hosted(chain, path, queueUrl);
   if (path.startsWith('/decoder/')) {
     throw usage('The decoder is hosted only: unset SAFE_TX_SERVICE_URL.');
   }
@@ -109,7 +114,7 @@ function target(chain: string, path: string): { url: string; key: string | null 
     }
     url = `${serviceUrl('SAFE_QUEUE_SERVICE_URL', queueUrl)}${path.slice('/queue'.length)}`;
   }
-  if (key) note('SAFE_TX_SERVICE_URL is set: SAFE_API_KEY is not sent.');
+  if (process.env.SAFE_API_KEY) note('SAFE_TX_SERVICE_URL is set: SAFE_API_KEY is not sent.');
   return { url, key: null };
 }
 
@@ -334,5 +339,12 @@ export function failure(reply: Reply): CliError | null {
   if (status >= 200 && status < 300) return null;
   if (status === 429) return tooManyRequests(reply);
   const rule = BY_STATUS[status] ?? BY_CLASS[Math.floor(status / 100)] ?? SERVER_ERROR;
-  return new CliError(rule.code, `HTTP ${status} after ${reply.attempts} attempt(s). ${rule.hint}`);
+  return new CliError(rule.code, `HTTP ${status} after ${reply.attempts} attempt(s). ${
+    hintOf(rule, reply)}`);
+}
+
+/** The hint of a rule; a refused key that came from the config names the config. */
+function hintOf(rule: Rule, reply: Reply): string {
+  if (rule !== KEY_OR_CHAIN || !reply.keySent || process.env.SAFE_API_KEY) return rule.hint;
+  return `Check the API key of the config ${configPath()} (safe init) and the chain slug.`;
 }

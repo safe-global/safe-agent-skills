@@ -13,6 +13,8 @@ import { call, failure } from './http.ts';
 import type { Reply } from './http.ts';
 import { APP, identity } from './identity.ts';
 import { addressArg, loadKey } from './lib.ts';
+import { lookup } from './lookup.ts';
+import type { ChainState } from './lookup.ts';
 import { ownerOptions, ownerPlan } from './owner-propose.ts';
 import type { OwnerChange } from './owner.ts';
 import {
@@ -38,6 +40,10 @@ export const READ_BACK_EXITS = new Set<number>([EXIT.rate_limited, EXIT.server_e
 // The message of loadKey(): the error of privateKeyToAccount() shows a key out of range.
 export const BAD_KEY = 'set SAFE_DELEGATE_PRIVATE_KEY or pass --key-file <path> (from ' +
   'safe proposer new-key)';
+const NO_CHAIN = 'missing --chain or --chains. There is no default chain: a Safe can have the ' +
+  'same address on several chains.';
+const CHOOSE = 'Choose one chain with --chain <slug>, or several with --chains <slug,slug> or ' +
+  '--chains all.';
 
 const OPTIONS = {
   chain: { type: 'string', description: 'The chain slug, for example sep. Or use --chains.' },
@@ -414,9 +420,30 @@ export async function planChain(o: Draft, delegate: { address: Address }): Promi
     changes: safeChanges(tx, o.safe, trusted), risks: warned, trusted, info };
 }
 
+/** The chains where the Safe is deployed, as far as the lookup knows. */
+function deployedLine(safe: Address, states: ChainState[]): string {
+  const deployed = states.filter((c) => c.status === 'deployed').map((c) => c.chain);
+  const failed = states.filter((c) => c.status === 'error').length;
+  const where = deployed.length > 0 ? `on ${deployed.join(', ')}` : 'on no chain that answered';
+  return `${safe} is deployed ${where}${failed > 0 ? ` (${failed} chain(s) did not answer)` : ''}.`;
+}
+
+/** Refuses a run with no chain; the message lists the chains where the Safe is deployed. */
+async function missingChain(values: Values): Promise<never> {
+  const safe = guard('usage', () => addressArg('safe', String(values.safe)));
+  let found: string;
+  try {
+    found = deployedLine(safe, await lookup(safe));
+  } catch (error) {
+    found = `The chains of ${safe} could not be read: ${messageOf(error)}`;
+  }
+  throw new CliError('usage', [NO_CHAIN, found, CHOOSE]);
+}
+
 /** --chain or --chains, each with the options that it takes. */
-function checkMode(values: Values): void {
+async function checkMode(values: Values): Promise<void> {
   const many = values.chains !== undefined;
+  if (!many && values.chain === undefined) await missingChain(values);
   if (many === (values.chain !== undefined)) {
     throw new CliError('usage', 'give either --chain <slug> or --chains <slugs|all>');
   }
@@ -435,7 +462,7 @@ function onePlan(io: Io, d: Draft, s: { change: OwnerChange | null; batches: Bat
 }
 
 async function propose(values: Values, ctx: Context): Promise<Result> {
-  checkMode(values);
+  await checkMode(values);
   const batches = await readBatches(values);
   const change = batches === null ? ownerOptions(values) : null;
   const o = input(values);
