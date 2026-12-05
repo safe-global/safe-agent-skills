@@ -12,6 +12,7 @@ import { EXIT } from '../src/errors.ts';
 import type { ErrorCode } from '../src/errors.ts';
 import { ownerChange, ownerTx, readOwners } from '../src/owner.ts';
 import type { OwnerChange, OwnerState } from '../src/owner.ts';
+import './home.ts';
 
 type Reply = { status?: number; body: unknown };
 type Hit = { path: string; method?: string; params?: unknown[] };

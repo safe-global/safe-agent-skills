@@ -15,6 +15,7 @@ import { build, encodeCall, multiSendData, parseBatch, toSafeTx } from '../src/b
 import type { Call } from '../src/build.ts';
 import { COMMANDS, main } from '../src/cli.ts';
 import { EXIT } from '../src/errors.ts';
+import './home.ts';
 
 type Tx = Record<string, unknown>;
 type Out = { data?: { multiSend: string | null; safeTx: { data: string } };

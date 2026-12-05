@@ -64,6 +64,24 @@ ends with the license text of each bundled package. To install it as the command
 `npm pack` and `npm install --global <the .tgz file>`. This build sends the User-Agent
 `safe-cli/<version> (+https://github.com/safe-global/safe-agent-skills)`.
 
+### safe init
+
+`safe init` saves the API key and an optional default Safe in
+`$XDG_CONFIG_HOME/safe-cli/config.json` (else `~/.config/safe-cli/config.json`), with mode 0600.
+In a terminal it asks for the key, hidden (empty keeps the saved key), and for the Safe. Without
+prompts, each flag sets one field and the other field keeps its saved value. `--api-key-stdin`
+reads the first line of stdin, and waits for it at most 10 seconds:
+
+```sh
+printf '%s\n' "$KEY" | safe init --api-key-stdin --safe <address>
+```
+
+`SAFE_API_KEY` overrides the saved key. The CLI stores no default chain, because a Safe can have
+the same address on several chains: each command that writes needs `--chain` or `--chains`, and
+its `--safe`. Only the commands that do not write use the default Safe. A saved config changes
+only after a confirmation or with `--yes`; both show what changes. A saved config that other
+users can open keeps its fields and gets mode 0600; a saved config that is not valid is replaced.
+
 ## Skills
 
 | Skill | Use it to |

@@ -10,6 +10,7 @@ import { inspect } from 'node:util';
 import { call, failure } from '../src/http.ts';
 import type { Method, Reply } from '../src/http.ts';
 import { VERSION } from '../src/version.ts';
+import { CONFIG_HOME } from './home.ts';
 
 const KEY = 'test-key-not-real';
 const API = 'https://api.safe.global';
@@ -176,9 +177,12 @@ test('a bad argument or setting is refused before any request', async (t) => {
   const missingKey = /missing_key\(\) \{\n {2}die "([^"]+)"/.exec(readFileSync(
     new URL('../scripts/safe-api.sh', import.meta.url), 'utf8'))?.[1];
   assert.ok(missingKey);
+  // The CLI adds one way to the steps of the script: the config that safe init saves.
+  const lines = missingKey.split('\n').toSpliced(3, 0, '     Or save it with safe init: the ' +
+    `config ${CONFIG_HOME}/safe-cli/config.json has no API key.`);
   setEnv({ SAFE_API_KEY: '', SAFE_TX_SERVICE_URL: '' });
   await assert.rejects(call('sep', 'GET', ABOUT),
-    { code: 'usage', message: missingKey, lines: missingKey.split('\n') });
+    { code: 'usage', message: lines.join('\n'), lines });
   assert.deepEqual([sent.length, hits.length], [0, 0]);
   process.env.SAFE_API_KEY = KEY;
   await call('sep', 'GET', `${ABOUT}?ordering=a..b`);
@@ -240,6 +244,7 @@ test('failure maps each status to a code and a hint', (t) => {
     ({ status: code, headers: new Headers(headers), body, attempts: 2, keySent });
   assert.deepEqual([failure(reply(200)), failure(reply(204))], [null, null]);
   const key = /^HTTP 40[13] after 2 attempt\(s\)\. Check SAFE_API_KEY and the chain slug\.$/;
+  process.env.SAFE_API_KEY = KEY;
   const cases: [number, string, RegExp][] = [
     [301, 'rejected', /^HTTP 301 after 2 attempt\(s\)\. Redirected: check the trailing slash/],
     [401, 'rejected', key],
@@ -254,6 +259,9 @@ test('failure maps each status to a code and a hint', (t) => {
     assert.deepEqual([error?.code, error?.exit], [name, name === 'rejected' ? 4 : 5], `${code}`);
     assert.match(error?.message ?? '', message, `${code}`);
   }
+  delete process.env.SAFE_API_KEY;
+  assert.equal(failure(reply(401))?.message, 'HTTP 401 after 2 attempt(s). Check the API key ' +
+    `of the config ${CONFIG_HOME}/safe-cli/config.json (safe init) and the chain slug.`);
   const selfHosted = failure(reply(429, {}, JSON.parse(MONTHLY), false));
   assert.equal(selfHosted?.code, 'rate_limited');
   assert.match(selfHosted?.message ?? '', /\nThe response gives no reset time\.\n/);
