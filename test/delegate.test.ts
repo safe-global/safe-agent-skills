@@ -1,14 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
-import { once } from 'node:events';
-import { createServer } from 'node:http';
-import type { AddressInfo } from 'node:net';
 import { hashTypedData, recoverTypedDataAddress } from 'viem';
 import type { Hex } from 'viem';
 import {
   checkDelegateSignature, deadlineOf, delegateTypedData, normaliseV, totpAt,
-} from '../scripts/sign-delegate.ts';
+} from '../src/delegate.ts';
 
 // Vectors from cast: keccak/abi-encode for the digests, `cast wallet sign --no-hash` by anvil
 // account 1 for the signature.
@@ -60,66 +56,4 @@ test('a signature with v = 0 or 1 gets v = 27 or 28, and 27 or 28 stays', () => 
   const rs = SIGNATURE.slice(0, -2);
   const pairs = [['00', '1b'], ['01', '1c'], ['1b', '1b'], ['1c', '1c']];
   for (const [v, want] of pairs) assert.equal(normaliseV(`${rs}${v}` as Hex), `${rs}${want}`, v);
-});
-
-test('api() starts each safe-api.sh run at least 200 ms after the previous one', async () => {
-  const arrivals: number[] = [];
-  const server = createServer((_req, res) => {
-    arrivals.push(performance.now());
-    res.end('{}');
-  });
-  server.listen(0, '127.0.0.1');
-  await once(server, 'listening');
-  const { port } = server.address() as AddressInfo;
-  // api() blocks its process (spawnSync), so it runs in a child while this process serves.
-  const module = new URL('../scripts/lib.ts', import.meta.url).href;
-  const code = `import { api } from ${JSON.stringify(module)};\n` +
-    "for (let i = 0; i < 3; i++) api('local', 'GET', '/api/v1/about/');";
-  const env = { PATH: process.env.PATH ?? '', SAFE_TX_SERVICE_URL: `http://127.0.0.1:${port}` };
-  const child = spawn(process.execPath, ['--input-type=module', '-e', code], { env });
-  const [exit] = (await once(child, 'close')) as [number | null];
-  server.close();
-  assert.equal(exit, 0);
-  assert.equal(arrivals.length, 3);
-  for (let i = 1; i < 3; i++) {
-    const gap = arrivals[i] - arrivals[i - 1];
-    assert.ok(gap >= 200, `run ${i} started ${gap.toFixed(0)} ms after the previous one`);
-  }
-});
-
-test('api() returns the final HTTP status, and null without a response', async () => {
-  const replies: [number, string][] = [[201, '{"a":1}'], [409, '{"detail":"exists"}'],
-    [422, '{"detail":"no"}'], [0, '']];
-  const server = createServer((req, res) => {
-    req.resume();
-    req.on('end', () => {
-      const [status, body] = replies.shift() ?? [200, '{}'];
-      if (status === 0) return void req.socket.destroy();
-      res.writeHead(status, { 'content-type': 'application/json' });
-      res.end(body);
-    });
-  });
-  server.listen(0, '127.0.0.1');
-  await once(server, 'listening');
-  const { port } = server.address() as AddressInfo;
-  const module = new URL('../scripts/lib.ts', import.meta.url).href;
-  const code = `import { api } from ${JSON.stringify(module)};\n` +
-    "const post = ['POST', '/api/v1/x/', {}];\n" +
-    "const calls = [post, post, post, post, ['GET', '/api/v1/../x/']];\n" +
-    "console.log(JSON.stringify(calls.map(([m, p, b]) => api('local', m, p, b))));";
-  const env = { PATH: process.env.PATH ?? '', SAFE_TX_SERVICE_URL: `http://127.0.0.1:${port}` };
-  const child = spawn(process.execPath, ['--input-type=module', '-e', code], { env });
-  let stdout = '';
-  child.stdout.on('data', (chunk: Buffer) => (stdout += chunk));
-  child.stderr.resume();
-  const [exit] = (await once(child, 'close')) as [number | null];
-  server.close();
-  assert.equal(exit, 0);
-  assert.deepEqual(JSON.parse(stdout), [
-    { exit: 0, status: 201, body: { a: 1 } },
-    { exit: 4, status: 409, body: { detail: 'exists' } },
-    { exit: 4, status: 422, body: { detail: 'no' } },
-    { exit: 5, status: null, body: null },
-    { exit: 2, status: null, body: null },
-  ]);
 });

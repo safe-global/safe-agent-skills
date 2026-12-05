@@ -9,7 +9,6 @@ import { concat, encodeAbiParameters, encodeFunctionData, encodePacked, getAddre
   from 'viem';
 import type { Address, Hex } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
-import { safeTxHash } from '../scripts/propose.ts';
 import { MULTISEND_ABI } from '../src/build.ts';
 import { CHAINS } from '../src/chains.ts';
 import { proposeOnChains } from '../src/chains-propose.ts';
@@ -20,6 +19,7 @@ import { CliError } from '../src/errors.ts';
 import type { Tx } from '../src/guard.ts';
 import { viemRpcs } from '../src/lookup.ts';
 import { ownerItems } from '../src/owner-propose.ts';
+import { safeTxHash } from '../src/proposal.ts';
 import {
   AS_DELEGATE, DELEGATE, DELEGATE_KEY, DELEGATES, DIR, MULTISIG, OWNER, SAFE, TO, clearSeen,
   routes, runCli, seen, serviceEnv, stored, stubFetch,

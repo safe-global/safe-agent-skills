@@ -12,14 +12,15 @@ An agent reads Safe state, explains calldata and proposes transactions.
 - The API holds no keys. Your API key stays in an environment variable. The delegate key stays
   on your machine.
 - A leaked delegate key lets someone post spam proposals. Nobody has to approve them.
-- A delegate registration has no expiry. Remove it with `node scripts/sign-delegate.ts remove`
-  when the agent no longer needs it, and at once when the key leaks.
+- A delegate registration has no expiry. Remove it with `safe proposer remove` when the agent no
+  longer needs it. After a leak, remove at once each row for this Safe that `safe proposer list`
+  shows on each chain, with its owner as `--delegator` and `--all-chains` for an every-chain row.
 
 ## Setup
 
-1. Install Node.js 24 or later (CI runs the latest 24.x and 26.x), bash, curl and jq. The specs
-   (`npm test`) also need openssl.
-2. Run `npm ci` in this directory.
+1. Install Node.js 24 or later (CI runs the latest 24.x and 26.x). `scripts/safe-api.sh` also
+   needs bash, curl and jq. The specs (`npm test`) also need openssl.
+2. For the CLI from a checkout, see "The safe CLI". The skill archives need no install.
 3. Create an API key in the [Safe developer dashboard](https://developer.safe.global) and
    export it:
 
@@ -27,14 +28,14 @@ An agent reads Safe state, explains calldata and proposes transactions.
    export SAFE_API_KEY=<your key>
    ```
 
-   Never pass the key as an argument and never write it to a file in this repository. The
-   script sends the key only to `https://api.safe.global`.
+   Never pass the key as an argument and never write it to a file in this repository. The CLI
+   and the script send the key only to `https://api.safe.global`.
 
 For a self-hosted Transaction Service, set `SAFE_TX_SERVICE_URL` to its base URL, including any
 chain path (for example `http://127.0.0.1:8000`). Paths that start with `/queue/` then need
 `SAFE_QUEUE_SERVICE_URL`, the base URL of a self-hosted Safe Queue Service (for example
-`http://127.0.0.1:8001`); the script removes the `/queue` prefix from the path. The script then
-never sends `SAFE_API_KEY`, because these URLs can point at any host. The chain argument then
+`http://127.0.0.1:8001`); the `/queue` prefix is removed from the path. The CLI and the script
+then never send `SAFE_API_KEY`, because these URLs can point at any host. The chain argument then
 names the chain only in messages. `SAFE_QUEUE_SERVICE_URL` works only together with
 `SAFE_TX_SERVICE_URL`: set both or neither.
 
@@ -44,8 +45,24 @@ Version 1.0.0 of the skills read the pending queue, proposed and registered dele
 Safe Transaction Service. The skills now use the Safe Queue Service for these
 ([migration guide](https://docs.safe.global/core-api/safe-queue-service-migration)). Version 1.0.0
 always registered a delegate with an expiry date, and the Safe Queue Service did not copy these
-registrations. Register your delegate again with `node scripts/sign-delegate.ts submit` (the
-register-delegate skill). The new registration has no expiry.
+registrations. Register your delegate again with `safe proposer add` (the register-delegate
+skill). The new registration has no expiry.
+
+## The safe CLI
+
+`safe` proposes transactions, registers delegates and reads the state of a Safe on each chain.
+`safe --help` lists its commands, and `safe manifest` prints them as JSON. Its npm package is not
+published yet. From a checkout:
+
+```sh
+npm ci && npm run build
+node dist/safe.mjs --help
+```
+
+`npm run build` bundles the CLI and its dependencies into one file, `dist/safe.mjs`. The file
+ends with the license text of each bundled package. To install it as the command `safe`, run
+`npm pack` and `npm install --global <the .tgz file>`. This build sends the User-Agent
+`safe-cli/<version> (+https://github.com/safe-global/safe-agent-skills)`.
 
 ## Skills
 
@@ -53,7 +70,7 @@ register-delegate skill). The new registration has no expiry.
 |---|---|
 | [read-safe-state](skills/read-safe-state.md) | Read owners, threshold, nonce, balances, history, the pending queue and the Safes of an owner. |
 | [decode-and-explain](skills/decode-and-explain.md) | Decode calldata, explain its effect and estimate `safeTxGas`. |
-| [register-delegate](skills/register-delegate.md) | Create a local delegate key, have an owner register it for one Safe on one chain, and remove it. |
+| [register-delegate](skills/register-delegate.md) | Create a local delegate key, have an owner register it for one Safe, on one chain or on every chain, and remove it. |
 | [propose-transaction](skills/propose-transaction.md) | Propose a transaction as the delegate, with a summary of what is proposed (`--dry-run` proposes nothing); owners confirm and execute it in Safe{Wallet}. |
 
 Every release has an `index.json` that lists the skills in the
@@ -61,14 +78,16 @@ Every release has an `index.json` that lists the skills in the
 (v0.2.0, the format of `https://agents.ramp.com/.well-known/agent-skills/index.json`). The one
 of the latest release is at
 `https://github.com/safe-global/safe-agent-skills/releases/latest/download/index.json`. Each
-skill ships as a `.tar.gz` archive with its file as `SKILL.md`, the scripts, `package.json`,
-`package-lock.json`, this README and the license. The `url` values are absolute links to the
+skill ships as a `.tar.gz` archive with its file as `SKILL.md`, the CLI as `safe.mjs`,
+`scripts/safe-api.sh`, this README and the license. Its `safe.mjs` is the same bundle, built to
+send the User-Agent `safe-agent-skill/1.0`, and it runs with `node safe.mjs` with no install. The
+digest in the index covers all the code of a skill. The `url` values are absolute links to the
 archives of the same release, so the index stays valid when it is hosted elsewhere, for example
 at `/.well-known/agent-skills/index.json`.
 
-`node scripts/pack.ts` builds the archives and the index into `dist/`, with the same bytes on
-every run. The index is not a file in this repository: it is built from the skills and from
-`version` in `package.json`, so it always matches the archives next to it.
+After `npm ci`, `node scripts/pack.ts` builds the archives and the index into `dist/`, with the
+same bytes on every run. The index is not a file in this repository: it is built from the skills
+and from `version` in `package.json`, so it always matches the archives next to it.
 
 To release:
 
@@ -81,9 +100,10 @@ Do not push a release tag by hand.
 
 ## Calling the API
 
-`scripts/safe-api.sh` is the single entry point for API calls. Every request sends the
-User-Agent `safe-agent-skill/1.0 (+https://github.com/safe-global/safe-agent-skills)`. Safe
-counts agent adoption by this string: do not change it, and do not rename this repository.
+`scripts/safe-api.sh` makes the API calls of the read skills. Every request sends the User-Agent
+`safe-agent-skill/1.0 (+https://github.com/safe-global/safe-agent-skills)`, as the CLI of the
+skill archives does. Safe counts agent adoption by these strings: do not change them, and do not
+rename this repository.
 
 ```sh
 scripts/safe-api.sh <chain> <METHOD> <path> [body] [--each <address>...]
@@ -117,16 +137,18 @@ scripts/safe-api.sh sep GET '/queue/api/v1/multisig-transactions/queue?safes=0xS
 - `--each` replaces `{safe}` in the path and prints one JSON line per Safe:
   `{"safe": ..., "status": ..., "body": ...}`.
 - Within one process, requests are serial and never faster than 5 per second. Separate
-  processes do not share this pacing, and parallel `propose.ts` runs can pick the same nonce.
+  processes do not share this pacing, and parallel `safe tx propose` runs can pick the same
+  nonce.
 - GET retries on 429, 502, 503, 504 and connection errors. Other methods retry only on 429.
   A 429 whose body names the monthly quota is never retried: the quota resets only on the date
   in the body. A request makes at most 3 attempts, with exponential backoff and jitter. The
   script waits for `Retry-After` up to 30 seconds. A longer one ends the retries: a 429 then
   exits 3, and a 502, 503 or 504 exits 5.
-- `SAFE_AGENT_SKILL_TEST=1` marks test traffic. The User-Agent then ends with a `test` comment:
-  `safe-agent-skill/1.0 (+https://github.com/safe-global/safe-agent-skills; test)`. `propose.ts`
-  also adds `-test` to `originName` and to `declared.appName`. Set it for every test request, so
-  that Safe can leave test traffic out of the adoption counts. Never set it for real use.
+- `SAFE_AGENT_SKILL_TEST=1` marks test traffic, for the script and for the CLI. The User-Agent
+  then ends with a `test` comment:
+  `safe-agent-skill/1.0 (+https://github.com/safe-global/safe-agent-skills; test)`. The CLI also
+  adds `-test` to `originName` and to `declared.appName`. Set it for every test request, so that
+  Safe can leave test traffic out of the adoption counts. Never set it for real use.
 
 | Exit code | Meaning |
 |---|---|
@@ -177,8 +199,9 @@ has the header `X-RateLimit-Warning`, the script prints it on stderr, also for a
 
 - The gateway log field `http_origin` is the browser `Origin` request header.
 - `originName`, `originUrl` and `notes` are fields in the body of a proposed transaction. They
-  replace the `origin` JSON of the Transaction Service. `propose.ts` sets `originName` to
-  `safe-agent-skill/1.0`, `originUrl` to the URL of this repository and `notes` to the note.
+  replace the `origin` JSON of the Transaction Service. The CLI sets `originName` to its name
+  (`safe-agent-skill/1.0` in the skill archives, `safe-cli/<version>` in the npm build),
+  `originUrl` to the URL of this repository and `notes` to the note.
   Safe{Wallet} shows the note to the owners. The fields are public: anyone who knows the Safe
   address can read them through the API, also after the transaction is executed.
 

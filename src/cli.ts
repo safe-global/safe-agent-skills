@@ -1,7 +1,7 @@
 import { createInterface } from 'node:readline';
 import { inspect, parseArgs } from 'node:util';
 import type { ParseArgsOptionsConfig } from 'node:util';
-import { isEntry } from '../scripts/lib.ts';
+import { isEntry } from './lib.ts';
 import { CliError, EXIT } from './errors.ts';
 import { escapeLine, escapeUnsafe } from './escape.ts';
 import { BUILD } from './build.ts';

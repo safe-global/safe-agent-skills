@@ -11,15 +11,15 @@ import { fileURLToPath } from 'node:url';
 import { getAddress, zeroAddress } from 'viem';
 import type { Address, Hex } from 'viem';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
-import { safeTxHash } from '../scripts/propose.ts';
 import { CHAINS } from '../src/chains.ts';
+import { safeTxHash } from '../src/proposal.ts';
 
-// The scripts and the CLI run from a copy whose path has a space and a non-ASCII letter.
+// The CLI runs from a copy whose path has a space and a non-ASCII letter.
 const REPO = fileURLToPath(new URL('..', import.meta.url));
 export const DIR = mkdtempSync(join(tmpdir(), 'scripts-'));
 const ROOT = join(DIR, 'safe agent é');
 mkdirSync(ROOT);
-for (const dir of ['scripts', 'src']) cpSync(join(REPO, dir), join(ROOT, dir), { recursive: true });
+cpSync(join(REPO, 'src'), join(ROOT, 'src'), { recursive: true });
 cpSync(join(REPO, 'package.json'), join(ROOT, 'package.json'));
 symlinkSync(join(REPO, 'node_modules'), join(ROOT, 'node_modules'));
 
@@ -42,7 +42,7 @@ const CONFIG = 'https://safe-config.safe.global';
  * never answer, until the client gives up. */
 export type Reply = { status: number; body?: unknown; headers?: Record<string, string>;
   cut?: boolean; hang?: boolean };
-export type Seen = { method: string; url: string; body: string };
+export type Seen = { method: string; url: string; body: string; userAgent: string };
 /** A fixed reply, or one computed from the request (for example from what was POSTed). */
 export type Route = Reply | ((request: Seen) => Reply);
 export type Result = { code: number | null; stdout: string; stderr: string };
@@ -107,7 +107,7 @@ const server = createServer((req, res) => {
     const { method = '' } = req;
     // A service URL with a query (?token=…) puts that query before every path; drop it.
     const url = (req.url ?? '').replace(/\/?\?[^/?]*(?=\/)/, '');
-    const request = { method, url, body };
+    const request = { method, url, body, userAgent: req.headers['user-agent'] ?? '' };
     seen.push(request);
     const reply = replyTo(request);
     // Status 0: the connection drops after the request, with no response.
@@ -163,16 +163,18 @@ export function stubFetch() {
   });
 }
 
-export async function run(script: string, args: string[], env: Record<string, string> = {}) {
-  const child = spawn(process.execPath, ['--import', preload(),
-    join(ROOT, 'scripts', script), ...args], {
+/** Runs a file of the CLI with node; stdin 'pipe' is an empty pipe, 'ignore' is /dev/null. */
+export async function run(file: string, args: string[], env: Record<string, string> = {},
+  stdin: 'pipe' | 'ignore' = 'pipe') {
+  const child = spawn(process.execPath, ['--import', preload(), file, ...args], {
     env: { PATH: process.env.PATH ?? '', HOME: DIR, ...serviceEnv(), ...env },
+    stdio: [stdin, 'pipe', 'pipe'],
   });
-  child.stdin.end();
+  child.stdin?.end();
   let stdout = '';
   let stderr = '';
-  child.stdout.on('data', (chunk: Buffer) => (stdout += chunk));
-  child.stderr.on('data', (chunk: Buffer) => (stderr += chunk));
+  child.stdout?.on('data', (chunk: Buffer) => (stdout += chunk));
+  child.stderr?.on('data', (chunk: Buffer) => (stderr += chunk));
   const [code] = (await once(child, 'close')) as [number | null];
   for (const key of [OWNER_KEY, DELEGATE_KEY]) {
     assert.ok(!(stdout + stderr).includes(key.slice(2)), 'a private key appears in the output');
@@ -182,6 +184,6 @@ export async function run(script: string, args: string[], env: Record<string, st
 
 /** Runs node src/cli.ts of the copy; its stdin is an empty pipe, not a terminal. */
 export const runCli = (args: string[], env: Record<string, string> = {}) =>
-  run(join('..', 'src', 'cli.ts'), args, env);
+  run(join(ROOT, 'src', 'cli.ts'), args, env);
 
 export const posts = () => seen.filter((s) => s.method === 'POST');

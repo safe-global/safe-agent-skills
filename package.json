@@ -5,20 +5,27 @@
   "license": "MIT",
   "private": true,
   "type": "module",
+  "bin": {
+    "safe": "dist/safe.mjs"
+  },
+  "files": [
+    "dist/safe.mjs"
+  ],
   "engines": {
     "node": ">=24.0.0"
   },
   "scripts": {
+    "build": "node scripts/build.ts",
+    "prepack": "npm run build",
     "test": "node --test test/*.test.ts",
     "typecheck": "tsc --noEmit",
     "lint": "shellcheck scripts/*.sh"
   },
-  "dependencies": {
-    "viem": "2.58.6"
-  },
   "devDependencies": {
     "@noble/curves": "1.9.1",
     "@types/node": "24.19.4",
-    "typescript": "6.0.3"
+    "esbuild": "0.28.2",
+    "typescript": "6.0.3",
+    "viem": "2.58.6"
   }
 }
