@@ -48,6 +48,13 @@ always registered a delegate with an expiry date, and the Safe Queue Service did
 registrations. Register your delegate again with `safe proposer add` (the register-delegate
 skill). The new registration has no expiry.
 
+## CLI documentation
+
+- [Quickstart](docs/quickstart.md): install the CLI and send a first proposal.
+- [Commands](docs/cli/README.md): a page for each command, with its `--help` and examples.
+- [Examples](examples/): a contract upgrade, the same change on several chains, and an
+  approve-and-deposit batch, as Transaction Builder files.
+
 ## The safe CLI
 
 `safe` proposes transactions, registers delegates and reads the state of a Safe on each chain.

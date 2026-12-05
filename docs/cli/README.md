@@ -1,0 +1,59 @@
+# The safe commands
+
+Each page tells what a command does, shows its `--help`, and gives examples. To install the CLI
+and send a first proposal, see the [quickstart](../quickstart.md). For complete cases with
+Transaction Builder files, see the [examples](../../examples/).
+
+## Commands
+
+<!-- generated: do not edit -->
+
+| Command | What it does | Writes |
+|---|---|---|
+| [`safe manifest`](manifest.md) | Print the commands, options, exit codes and error codes as JSON. | no |
+| [`safe init`](init.md) | Save the API key and a default Safe for the commands that do not write. There is no default chain. A saved config changes only after a confirmation or with --yes. | no |
+| [`safe tx propose`](tx-propose.md) | Propose a transaction as a registered delegate; owners confirm and execute it in Safe{Wallet}. | yes |
+| [`safe proposer new-key`](proposer-new-key.md) | Create a proposer key in a new file and print its address, never the key. | no |
+| [`safe proposer typed-data`](proposer-typed-data.md) | Print the typed data that an owner signs in a wallet to register a proposer. | no |
+| [`safe proposer add`](proposer-add.md) | Register a proposer of a Safe with the typed-data signature of an owner. | yes |
+| [`safe proposer list`](proposer-list.md) | List the proposers of a Safe on this chain and on every chain, also those for every Safe. | no |
+| [`safe proposer remove`](proposer-remove.md) | Remove a proposer of a Safe; the proposer key signs its own removal. | yes |
+| [`safe tx build`](tx-build.md) | Build one Safe transaction from a Transaction Builder JSON file; several calls become a MultiSendCallOnly batch. | no |
+| [`safe tx owner`](tx-owner.md) | Build a Safe transaction that changes the owners or the threshold, from the state of the Safe on the chain. | no |
+| [`safe tx simulate`](tx-simulate.md) | Simulate a Safe transaction on the current chain state; no signature needed. | no |
+| [`safe status`](status.md) | Show the chains where a Safe is deployed, its state on each, and the API quota. | no |
+| [`safe queue`](queue.md) | Show the pending queue of a Safe, or one transaction, decoded: calls, batches, nested Safes and token amounts. Read only. | no |
+| [`safe export setup`](export-setup.md) | Write the onchain setup of a Safe on each chain, and where the chains differ, as YAML. | no |
+
+| Exit code | Meaning |
+|---|---|
+| 0 | Success |
+| 2 | Bad input, or a local rule refused the command. Nothing was sent. |
+| 3 | Rate limit or monthly quota reached. |
+| 4 | The service refused the request. |
+| 5 | Server or network error. For a write, the outcome is unknown. |
+
+<!-- end of generated part -->
+
+## Commands that write
+
+`tx propose`, `proposer add` and `proposer remove` send a request that changes the state of the
+service. In a terminal, they show a summary and ask for a yes. With `--json` or without a
+terminal, they need `--yes`: give it only after you check the values. `safe tx propose
+--dry-run` writes nothing and needs no `--yes`.
+
+## About the examples
+
+- The examples ran on Sepolia (`sep`) and Base Sepolia (`basesep`), with a test Safe that has
+  one owner.
+- The commands use shell variables: `SAFE=0x…` is the Safe, `OWNER=0x…` is an owner of the
+  Safe, and `OTHER_SAFE=0x…` is another address. `./proposer.key` is a proposer key file from
+  `safe proposer new-key`.
+- The excerpts leave out the status lines on stderr, such as
+  `safe: sep GET /api/v1/safes/… -> 200 (rate limit: …)`. `…` marks other text that is left
+  out. A config path shows as `~/.config/safe-cli/config.json`.
+- `tx propose` shows its `--dry-run` form. `proposer add` and `proposer remove` show their
+  refusal without `--yes`. The [quickstart](../quickstart.md) run and the removal of its proposer
+  sent the requests that the pages quote.
+- The generated parts come from the CLI: `npm run docs` writes them, and `npm test` fails when a
+  page and the CLI differ.

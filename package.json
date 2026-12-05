@@ -15,6 +15,7 @@
     "node": ">=24.0.0"
   },
   "scripts": {
+    "docs": "node scripts/docs.ts",
     "build": "node scripts/build.ts",
     "prepack": "npm run build",
     "prepare": "sh scripts/hooks.sh",
