@@ -6,7 +6,7 @@ import { CHAINS, chainIdOf } from './chains.ts';
 import { isZksyncSingleton, readSingleton, slotAddress } from './deployments.ts';
 import type { Flavour } from './deployments.ts';
 import { CliError } from './errors.ts';
-import { call, failure } from './http.ts';
+import { apiKey, call, failure } from './http.ts';
 import { brokenOwnerRule } from './owner.ts';
 import { configChains, endpoint, isObject, quote, rpc } from './rpc.ts';
 import type { RpcEndpoint } from './rpc.ts';
@@ -284,10 +284,11 @@ export function viemRpcs(): Map<number, RpcEndpoint | null> {
  * The state of a Safe on each chain, in the order of the slugs. MAX_PARALLEL_CHAINS chains run
  * at a time, all within LOOKUP_DEADLINE_MS. The public RPC of a chain, then the default RPC of
  * its viem chain, get CHAIN_DEADLINE_MS. When they fail, the hosted Transaction Service gets
- * CHAIN_DEADLINE_MS more if SAFE_API_KEY is set and SAFE_TX_SERVICE_URL is not. A chain that
- * still fails is a result with status 'error'. Throws CliError 'usage' for an unknown slug or
- * an address with a bad checksum before any request, and 'network_error' when the Safe Config
- * Service gives no chain list.
+ * CHAIN_DEADLINE_MS more if an API key is set (SAFE_API_KEY or the config) and
+ * SAFE_TX_SERVICE_URL is not; a config that is not valid is refused here, before any request.
+ * A chain that still fails is a result with status 'error'. Throws CliError 'usage' for an
+ * unknown slug or an address with a bad checksum before any request, and 'network_error' when
+ * the Safe Config Service gives no chain list.
  */
 export async function lookup(address: Address, chains: readonly string[] = Object.keys(CHAINS),
   opts: LookupOptions = {}): Promise<ChainState[]> {
@@ -299,7 +300,7 @@ export async function lookup(address: Address, chains: readonly string[] = Objec
   const lookupMs = opts.lookupDeadlineMs ?? LOOKUP_DEADLINE_MS;
   const run = { lookup: AbortSignal.timeout(lookupMs), lookupMs,
     chainMs: opts.chainDeadlineMs ?? CHAIN_DEADLINE_MS,
-    api: !process.env.SAFE_TX_SERVICE_URL && Boolean(process.env.SAFE_API_KEY) };
+    api: !process.env.SAFE_TX_SERVICE_URL && Boolean(apiKey()) };
   const config = await configChains(run.lookup);
   const viem = viemRpcs();
   return pool(slugs, ({ chain, chainId }) => {

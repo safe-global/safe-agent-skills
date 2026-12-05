@@ -1,6 +1,7 @@
 import type { Command, Result, Values } from './cli.ts';
+import { configPath } from './config.ts';
 import { CliError } from './errors.ts';
-import { call, failure } from './http.ts';
+import { apiKey, call, failure } from './http.ts';
 import type { Reply } from './http.ts';
 import { lookup } from './lookup.ts';
 import type { ChainState } from './lookup.ts';
@@ -31,14 +32,18 @@ function quotaOf(reply: Reply): QuotaRead {
 }
 
 /** The quota from one call of the hosted API on a chain of the Safe; never invented. */
-async function readQuota(chain: string | undefined): Promise<QuotaRead> {
+export async function readQuota(chain: string | undefined, signal?: AbortSignal):
+  Promise<QuotaRead> {
   if (chain === undefined) return { quota: null, why: 'the Safe is on no chain' };
   if (process.env.SAFE_TX_SERVICE_URL) {
     return { quota: null, why: 'SAFE_TX_SERVICE_URL is set; the quota is of the hosted API' };
   }
-  if (!process.env.SAFE_API_KEY) return { quota: null, why: 'SAFE_API_KEY is not set' };
+  if (!apiKey()) {
+    return { quota: null, why: `SAFE_API_KEY is not set, and the config ${configPath()} has ` +
+      'no API key' };
+  }
   try {
-    return quotaOf(await call(chain, 'GET', ABOUT));
+    return quotaOf(await call(chain, 'GET', ABOUT, undefined, signal));
   } catch (error) {
     if (error instanceof CliError) return { quota: null, why: error.message };
     throw error;
@@ -55,7 +60,7 @@ function chainLine(c: Extract<ChainState, { status: 'deployed' }>): string {
   return parts.join(', ') + (c.source === 'api' ? FROM_API : '');
 }
 
-function quotaLine(read: QuotaRead): string {
+export function quotaLine(read: QuotaRead): string {
   if (read.quota === null) return `Quota: unknown: ${read.why}`;
   const { limit, remaining, resetInSeconds } = read.quota;
   const reset = resetInSeconds === null ? '' : `, resets in ${resetInSeconds} s`;

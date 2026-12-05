@@ -165,7 +165,7 @@ test('each refusal comes before any signature or POST, and names its chains', as
     { safe: SAFE, delegate: DELEGATE, delegator: OWNER.address, chainId: String(SEP) }] } });
   const cases: [string[], () => unknown, string, string][] = [
     [[...BOTH, '--chain', 'sep'], () => 0, 'usage', 'give either --chain <slug> or --chains'],
-    [ARGS, () => 0, 'usage', 'give either --chain <slug> or --chains'],
+    [ARGS, () => 0, 'usage', 'missing --chain or --chains. There is no default chain'],
     [[...BOTH, '--nonce', '5'], () => 0, 'usage', '--chains takes no --nonce: each chain'],
     [[...BOTH, '--expect-hash', `0x${'ab'.repeat(32)}`], () => 0, 'usage',
       '--chains takes no --expect-hash'],
@@ -202,6 +202,23 @@ test('each refusal comes before any signature or POST, and names its chains', as
   assert.deepEqual([self.code, self.out.error.code, seen.length], [2, 'usage', 0]);
   assert.match(self.out.error.message, /^--chains needs the hosted Safe API/);
 });
+
+test('no --chain and no --chains: the chains of the Safe in the error; nothing is sent',
+  async () => {
+    const head = 'missing --chain or --chains. There is no default chain: a Safe can have the ' +
+      'same address on several chains.';
+    const choose = 'Choose one chain with --chain <slug>, or several with --chains ' +
+      '<slug,slug> or --chains all.';
+    const r = await cli([...ARGS, '--dry-run', '--json']);
+    assert.deepEqual([r.code, r.out.error], [2, { code: 'usage',
+      message: [head, `${SAFE} is deployed on gno, sep.`, choose].join('\n') }]);
+    routes.set('GET /config/api/v1/chains/', { status: 500, body: {} });
+    const failed = await cli([...ARGS, ...SEND]);
+    assert.deepEqual([failed.code, failed.out.error.message.split('\n')], [2, [head,
+      `The chains of ${SAFE} could not be read: no chain list from the Safe Config Service ` +
+      '(safe-config.safe.global): HTTP 500', choose]]);
+    assert.deepEqual(seen.filter((s) => s.method !== 'GET' && !s.url.startsWith('/rpc/')), []);
+  });
 
 test('a dry run prints every row and the plan digest; --expect-plan sends only that plan',
   async () => {
