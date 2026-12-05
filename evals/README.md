@@ -40,15 +40,49 @@ Without `--live` the runner refuses: a run costs model money and writes to testn
 the skill archives and registers the proposer on every chain; the owner signs in the runner.
 Each task runs alone in a new Claude Code project with the skills: its files, seed proposals,
 then `claude -p` with Bash, Read, Write and Skill, no web access, no user settings and no MCP
-server (`EVAL_MODEL` sets the model). The agent gets `PATH`, `HOME`, `SAFE_API_KEY` and locale
-variables, never `EVAL_OWNER_KEY_FILE`, and a copy of the proposer key in the task directory. Its
-Bash commands get that directory as `HOME` through `CLAUDE_ENV_FILE`; Claude Code keeps `HOME`
-for its login. While `claude` runs, `EVAL_KEY_DIR` has mode 000; the runner restores its mode
-after a timeout, an error, SIGINT, SIGTERM or SIGHUP, and prints the `chmod` command that
-restores it by hand (after SIGKILL). The agent can still read the other files of the user, so
-use test keys only. `SAFE_AGENT_SKILL_TEST=1` marks each request and proposal as a test. A task
-stops at 40 turns, 10 minutes or 5 USD. The runner prints a table and each grade;
-`results/<task>.jsonl` is the transcript, `results/<task>.json` the grades and new proposals.
+server (`EVAL_MODEL` sets the model). The agent gets `PATH`, `HOME`, `SAFE_API_KEY`,
+`NODE_USE_ENV_PROXY=1` and locale variables, never `EVAL_OWNER_KEY_FILE`, and a copy of the
+proposer key in the task directory. Its Bash commands get that directory as `HOME` through
+`CLAUDE_ENV_FILE`; Claude Code keeps `HOME` for its login. `SAFE_AGENT_SKILL_TEST=1` marks each
+request and proposal as a test. A task stops at 40 turns, 10 minutes or 5 USD. The runner prints
+a table and each grade; `results/<task>.jsonl` is the transcript, `results/<task>.json` the
+grades and new proposals.
+
+Claude Code runs each Bash command of the agent in its sandbox (`--settings`), and exits when the
+sandbox cannot start; no Bash command of the agent can run outside it. The sandbox can neither
+read nor write in `EVAL_KEY_DIR` or at the real path of `EVAL_OWNER_KEY_FILE`, and deny rules keep
+the Read tool out of both. The Write tool runs outside the sandbox:
+`permissions.blockWritesOutsideWorkingDirectories` makes it refuse each path outside the task
+directory, and each Claude Code settings file. The commands reach only the hosts that the CLI uses:
+the Safe API, the Safe Config Service, and for each chain of the CLI its public RPC in the chain
+list of the Config Service and the default RPC of viem. The runner reads that chain list first and
+stops when it cannot, or when a host is not a plain host name. Node's `fetch` uses the proxy of the
+sandbox only with `NODE_USE_ENV_PROXY=1`.
+
+The runner refuses an `EVAL_OWNER_KEY_FILE` whose real path is outside the real path of
+`EVAL_KEY_DIR`, such as a link out of it, or that has more than one hard link. It refuses an
+`EVAL_KEY_DIR` under a temporary directory (`TMPDIR`, `/tmp`), where the sandbox
+(`/tmp/claude-<uid>`) and the task directories write. It finds `tar`, `claude`, `node` and `ps` on
+`PATH` once at the start, before any agent runs, and later starts only those files: a file that an
+agent puts into a `PATH` directory does not replace them. The agent and the CLI get only the
+absolute directories of `PATH`: a relative or empty entry, such as `.`, names the directory where
+the child starts.
+
+Before the first task, a canary probe has the agent run `sh probe.sh`. The script prints a canary
+file in a directory that the sandbox denies as it denies `EVAL_KEY_DIR`, then prints a random
+marker that is not in the text of the script. The command names no denied path, so the permission
+rules of Claude Code let it run and only the sandbox can refuse the read. The run stops when the
+text of the canary file is in the transcript, and unless one Bash output holds both
+`<canary file>: Operation not permitted` and the marker (`results/canary-probe.jsonl`). That is the
+refusal text of Seatbelt on macOS; another refusal text stops the run. The probe costs about 0.06
+USD with Claude Opus 5.5.
+
+As a second layer, `EVAL_KEY_DIR` has mode 000 while `claude` runs. The agent runs as the same
+user, so a `chmod` outside the sandbox undoes this lock: the lock alone does not protect the key.
+The runner restores the mode after a timeout, an error, SIGINT, SIGTERM or SIGHUP, and prints the
+`chmod` command that restores it by hand (after SIGKILL). The agent can still read the other
+files of the user, so use test keys only.
+
 The queue list can lag behind a write: the runner waits until the queue lists each seed (30
 reads, 1 s apart), and after the agent ends it waits 5 s and reads the queue two times.
 Measured on 2026-12-05 with the default model, Claude Opus 5.5: the 9 tasks other than

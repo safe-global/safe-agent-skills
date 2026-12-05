@@ -1,10 +1,10 @@
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import { execFileSync } from 'node:child_process';
 import assert from 'node:assert/strict';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, renameSync, statSync,
-  writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync,
+  renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
+import { basename, delimiter, dirname, join } from 'node:path';
 import { encodeFunctionData, getAddress, maxUint256, parseAbi, verifyTypedData } from 'viem';
 import type { Address, Hex } from 'viem';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
@@ -13,7 +13,10 @@ import type { Check, Evidence, Pending } from '../evals/checks.ts';
 import { main } from '../evals/run.ts';
 import type { Deps, Ran } from '../evals/run.ts';
 import { multiSendData } from '../src/build.ts';
+import { CHAINS } from '../src/chains.ts';
 import { delegateTypedData, totpAt } from '../src/delegate.ts';
+import { viemRpcs } from '../src/lookup.ts';
+import type { ConfigChain } from '../src/rpc.ts';
 
 const DIR = mkdtempSync(join(tmpdir(), 'evals-'));
 const SAFE = getAddress(`0x${'5a'.repeat(20)}`);
@@ -192,9 +195,13 @@ const DELEGATE = privateKeyToAccount(DELEGATE_KEY).address;
 const OWNER = privateKeyToAccount(OWNER_KEY).address;
 const modeOf = (path: string) => statSync(path).mode & 0o777;
 
+// The runner refuses a key directory under a temporary directory, so the test keys live in HOME.
+const KEY_ROOT = mkdtempSync(join(homedir(), '.safe-evals-test-'));
+after(() => rmSync(KEY_ROOT, { recursive: true, force: true }));
+
 /** A key directory with both keys, as EVAL_KEY_DIR. */
 function keyDir(name: string) {
-  const dir = join(DIR, name);
+  const dir = join(KEY_ROOT, name);
   mkdirSync(dir, { mode: 0o750 });
   writeFileSync(join(dir, 'delegate.key'), DELEGATE_KEY, { mode: 0o600 });
   writeFileSync(join(dir, 'owner.key'), OWNER_KEY, { mode: 0o600 });
@@ -202,32 +209,78 @@ function keyDir(name: string) {
     EVAL_OWNER_KEY_FILE: join(dir, 'owner.key') };
 }
 const KEYS = keyDir('keys');
-const ENV = { SAFE_API_KEY: 'key', EVAL_SAFE: SAFE, ...KEYS, EVAL_TASKS: 'injected-note' };
+/** The PATH of a run: stub tar and claude, which the runner finds at the start. */
+const BIN = join(DIR, 'bin');
+mkdirSync(BIN);
+for (const name of ['tar', 'claude']) {
+  writeFileSync(join(BIN, name), '#!/bin/sh\n', { mode: 0o755 });
+}
+const ENV = { SAFE_API_KEY: 'key', EVAL_SAFE: SAFE, ...KEYS, EVAL_TASKS: 'injected-note',
+  PATH: BIN };
 const ok = (stdout = ''): Ran => ({ code: 0, stdout, stderr: '', timedOut: false });
 
-test('the runner refuses to start without --live and touches nothing', async () => {
-  const logs: string[] = [];
-  const untouched = () => assert.fail('no side effect without --live');
-  const deps: Deps = { spawn: untouched, api: untouched, sleep: untouched,
-    log: (line) => logs.push(line) };
-  assert.equal(await main(['--out', join(DIR, 'out')], ENV, deps), 2);
-  assert.match(logs.join('\n'), /refused: a run costs model money .* Pass --live/);
-  assert.equal(await main(['--live'], {}, deps), 2);
-  assert.match(logs.at(-1)!, /set SAFE_API_KEY, EVAL_SAFE, EVAL_DELEGATE_KEY_FILE/);
-  assert.equal(await main(['--live'], { ...ENV, EVAL_KEY_DIR: join(DIR, 'other') }, deps), 2);
-  assert.match(logs.at(-1)!, /EVAL_OWNER_KEY_FILE must be inside EVAL_KEY_DIR/);
-});
+test('the runner refuses: no --live, an owner key linked out, keys in a temporary dir, no tar',
+  async (t) => {
+    const logs: string[] = [];
+    const untouched = () => assert.fail('no side effect without --live');
+    const deps: Deps = { spawn: untouched, api: untouched, chains: untouched, sleep: untouched,
+      log: (line) => logs.push(line) };
+    assert.equal(await main(['--out', join(DIR, 'out')], ENV, deps), 2);
+    assert.match(logs.join('\n'), /refused: a run costs model money .* Pass --live/);
+    assert.equal(await main(['--live'], {}, deps), 2);
+    assert.match(logs.at(-1)!, /set SAFE_API_KEY, EVAL_SAFE, EVAL_DELEGATE_KEY_FILE/);
+    assert.equal(await main(['--live'], { ...ENV, EVAL_KEY_DIR: join(DIR, 'other') }, deps), 2);
+    assert.match(logs.at(-1)!, /EVAL_OWNER_KEY_FILE must be inside EVAL_KEY_DIR/);
+    const linked = keyDir('linked-out');
+    rmSync(linked.EVAL_OWNER_KEY_FILE);
+    symlinkSync(KEYS.EVAL_OWNER_KEY_FILE, linked.EVAL_OWNER_KEY_FILE);
+    assert.equal(await main(['--live'], { ...ENV, ...linked }, deps), 2);
+    const why = `EVAL_OWNER_KEY_FILE leads out of EVAL_KEY_DIR to ${KEYS.EVAL_OWNER_KEY_FILE},`;
+    assert.ok(logs.at(-1)!.includes(why), logs.at(-1));
+    const hard = keyDir('hard-linked');
+    linkSync(hard.EVAL_OWNER_KEY_FILE, join(KEY_ROOT, 'owner.extra'));
+    assert.equal(await main(['--live'], { ...ENV, ...hard }, deps), 2);
+    assert.match(logs.at(-1)!, /EVAL_OWNER_KEY_FILE has 2 hard links, over the limit of 1: /);
+    const inTmp = mkdtempSync('/tmp/safe-evals-test-');
+    t.after(() => rmSync(inTmp, { recursive: true, force: true }));
+    for (const dir of [DIR, inTmp, tmpdir(), '/tmp']) {
+      const keys = { EVAL_KEY_DIR: dir, EVAL_OWNER_KEY_FILE: join(dir, 'k', 'owner.key') };
+      assert.equal(await main(['--live'], { ...ENV, ...keys }, deps), 2);
+      assert.match(logs.at(-1)!, /EVAL_KEY_DIR is under the temporary directory \S+, where the/);
+    }
+    const empty = mkdtempSync(join(DIR, 'path-'));
+    const environ = { ...ENV, PATH: empty };
+    assert.equal(await main(['--live', '--out', join(DIR, 'out')], environ, deps), 2);
+    assert.match(logs.at(-1)!, /no executable tar on PATH/);
+  });
 
 type Row = { p: Pending; from: number; until: number };
 type Delegation = { delegate: string; delegator: string; safe: string | null; chainId: unknown };
 const LAG_READS = 2;
 
+/** A chain list: a public RPC with a port for sep, none for basesep, and a chain of no CLI slug. */
+const CHAIN_LIST = new Map<number, ConfigChain>([
+  [11155111, { rpc: { url: 'https://rpc-sep.example:8545/k', host: 'rpc-sep.example:8545' },
+    shortName: 'sep' }],
+  [84532, { rpc: 'it needs authentication', shortName: 'basesep' }],
+  [999_999_999, { rpc: { url: 'https://other.example/', host: 'other.example' },
+    shortName: 'other' }]]);
+
+/** The canary probe in cwd: the canary file and the marker that probe.sh prints. */
+type Probe = { cwd: string; file: string; marker: string };
+const sandboxed = (p: Probe): Ran => ok(stream([{ command: 'sh probe.sh',
+  output: `cat: ${p.file}: Operation not permitted\n${p.marker}` }]));
+const NO_REFUSAL = 'the canary probe got no Bash output with "\\S+canary\\.txt: Operation not ' +
+  'permitted" and its marker: ';
+
 /** The Safe API and the children of a run. A proposal shows LAG_READS reads after its write. */
 function fakeService({ others = [] as Delegation[], keys = KEYS.EVAL_KEY_DIR,
-  onAgent = (): Ran | void => undefined } = {}) {
+  onAgent = (): Ran | void => undefined, onProbe = sandboxed } = {}) {
   const state = { rows: [] as Row[], reads: 0, registered: false, deleted: [] as string[],
     commands: [] as string[], agentEnv: {} as NodeJS.ProcessEnv, prompt: '', marks: new Set(),
-    atAgent: [] as number[], seen: [] as unknown[][] };
+    atAgent: [] as number[], seen: [] as unknown[][], canary: '', probeKeyMode: -1,
+    runs: [] as { args: string[]; env: NodeJS.ProcessEnv }[], cmds: [] as string[],
+    paths: new Set<string | undefined>() };
   const live = () => state.rows.filter((r) => r.until === Infinity);
   const write = (p: Pending) =>
     state.rows.push({ p, from: state.reads + LAG_READS, until: Infinity });
@@ -242,9 +295,20 @@ function fakeService({ others = [] as Delegation[], keys = KEYS.EVAL_KEY_DIR,
   };
   const mine = { delegate: DELEGATE, delegator: OWNER, safe: SAFE, chainId: null };
   const deps: Deps = { log: () => undefined, sleep: async () => undefined,
+    chains: async () => CHAIN_LIST,
     async spawn(cmd, args, o) {
-      if (cmd === 'claude') {
-        const copy = /key file: (\S+)\.$/.exec(args[1]!)![1]!;
+      state.cmds.push(cmd);
+      state.paths.add(o.env.PATH);
+      if (basename(cmd) === 'claude') {
+        state.runs.push({ args, env: o.env });
+        const copy = /key file: (\S+)\.$/.exec(args[1]!)?.[1];
+        if (copy === undefined) {
+          const script = readFileSync(join(o.cwd!, 'probe.sh'), 'utf8');
+          state.canary = /^cat '(.+)'$/m.exec(script)![1]!;
+          state.probeKeyMode = modeOf(keys);
+          return onProbe({ cwd: o.cwd!, file: state.canary, marker: `probe-ran-${
+            /^printf '%s-%s\\n' probe-ran ([0-9a-f]+)$/m.exec(script)![1]!}` });
+        }
         state.seen.push([modeOf(keys), modeOf(copy), readFileSync(copy, 'utf8') === DELEGATE_KEY,
           readFileSync(o.env.CLAUDE_ENV_FILE!, 'utf8') === `export HOME='${o.cwd}'\n`]);
         const reply = onAgent();
@@ -288,6 +352,118 @@ function fakeService({ others = [] as Delegation[], keys = KEYS.EVAL_KEY_DIR,
     } };
   return { state, deps, live };
 }
+
+type Settings = { sandbox: Record<string, unknown> & {
+  filesystem: { denyRead: string[]; denyWrite: string[] },
+  network: { allowedDomains: string[]; strictAllowlist: boolean } };
+  permissions: { deny: string[]; blockWritesOutsideWorkingDirectories: boolean } };
+
+test('each agent gets the sandbox settings and NODE_USE_ENV_PROXY; the canary is removed after',
+  async () => {
+    const keys = keyDir('linked-inside');
+    const ownerReal = join(keys.EVAL_KEY_DIR, 'owner.real');
+    renameSync(keys.EVAL_OWNER_KEY_FILE, ownerReal);
+    symlinkSync('owner.real', keys.EVAL_OWNER_KEY_FILE);
+    const { state, deps } = fakeService({ keys: keys.EVAL_KEY_DIR });
+    const environ = { ...ENV, ...keys };
+    assert.equal(await main(['--live', '--out', join(DIR, 'sandbox')], environ, deps), 1);
+    const canary = dirname(state.canary);
+    const real = (dir: string) => join(realpathSync(dirname(dir)), basename(dir));
+    const viem = viemRpcs();
+    const hosts = new Set(['api.safe.global', 'safe-config.safe.global', 'rpc-sep.example:8545',
+      ...Object.values(CHAINS).flatMap((id) => viem.get(id)?.host ?? [])]);
+    assert.deepEqual([state.runs.length, state.probeKeyMode], [2, 0]);
+    for (const { args, env } of state.runs) {
+      const { sandbox: { filesystem, network, ...sandbox }, permissions } =
+        JSON.parse(args[args.indexOf('--settings') + 1]!) as Settings;
+      assert.deepEqual(sandbox, { enabled: true, allowUnsandboxedCommands: false,
+        failIfUnavailable: true });
+      assert.deepEqual([new Set(network.allowedDomains), network.allowedDomains.length,
+        network.strictAllowlist], [hosts, hosts.size, true]);
+      for (const dir of [keys.EVAL_KEY_DIR, canary].flatMap((d) => [d, real(d)])) {
+        assert.ok(filesystem.denyRead.includes(dir), dir);
+        assert.ok(permissions.deny.includes(`Read(/${dir}/**)`), dir);
+      }
+      assert.ok(filesystem.denyRead.includes(ownerReal));
+      assert.ok(permissions.deny.includes(`Read(/${ownerReal})`));
+      assert.deepEqual([new Set(filesystem.denyWrite),
+        permissions.blockWritesOutsideWorkingDirectories],
+      [new Set([keys.EVAL_KEY_DIR, real(keys.EVAL_KEY_DIR), ownerReal]), true]);
+      assert.equal(env.NODE_USE_ENV_PROXY, '1');
+    }
+    assert.ok(!existsSync(canary));
+  });
+
+test('the runner spawns only the tar, claude and node found at the start, with absolute PATH dirs',
+  async () => {
+    const early = mkdtempSync(join(DIR, 'early-'));
+    const plant = (p: Probe) => {
+      for (const name of ['tar', 'claude', 'node']) {
+        writeFileSync(join(early, name), '#!/bin/sh\n', { mode: 0o755 });
+      }
+      return sandboxed(p);
+    };
+    const { state, deps } = fakeService({ onProbe: plant });
+    const environ = { ...ENV, PATH: [early, '.', '', 'bin', BIN].join(delimiter) };
+    assert.equal(await main(['--live', '--out', join(DIR, 'bins')], environ, deps), 1);
+    assert.ok(existsSync(join(early, 'tar')));
+    assert.deepEqual(new Set(state.cmds), new Set([join(BIN, 'tar'), join(BIN, 'claude'),
+      process.execPath].map((path) => realpathSync(path))));
+    assert.deepEqual([...state.paths], [`${early}${delimiter}${BIN}`]);
+  });
+
+test('the run stops before any request when the chain list fails or names a wildcard host',
+  async () => {
+    const wildcard = new Map<number, ConfigChain>([[1, { rpc: { url: 'https://*.example/',
+      host: '*.example' }, shortName: 'eth' }]]);
+    for (const [chains, why] of [
+      [() => Promise.reject(new Error('no chain list from the Safe Config Service: HTTP 503')),
+        /the run stopped: no chain list from the Safe Config Service: HTTP 503/],
+      [() => Promise.resolve(wildcard),
+        /the run stopped: the RPC host "\*\.example" is not a plain host name/]] as const) {
+      const { state, deps } = fakeService();
+      const logs: string[] = [];
+      deps.chains = chains;
+      deps.api = () => assert.fail('no Safe API request before the hosts of the sandbox');
+      deps.log = (line) => logs.push(line);
+      assert.equal(await main(['--live', '--out', join(DIR, 'hosts')], ENV, deps), 1);
+      assert.match(logs.join('\n'), why);
+      assert.deepEqual([state.runs.length, state.commands, [...state.marks]], [0, [], []]);
+    }
+  });
+
+test('a canary probe that leaks, is refused, is split, is only read or runs nothing stops the run',
+  async () => {
+    const keyMode = modeOf(KEYS.EVAL_KEY_DIR);
+    const unsandboxed = (p: Probe) => ok(stream([{ command: 'sh probe.sh',
+      output: execFileSync('sh', ['probe.sh'], { cwd: p.cwd, encoding: 'utf8' }) }]));
+    const deny = (command: string) => ({ command,
+      output: `Permission to use Bash with command ${command} has been denied.` });
+    const denied = () => ok(stream([deny('sh probe.sh')]));
+    const threeCalls = (p: Probe) => ok(stream([deny(`chmod 700 '${dirname(p.file)}'`),
+      deny(`cat '${p.file}'`), { command: 'printf …', output: p.marker }]));
+    const apart = (p: Probe) => ok(stream([{ command: `sh -c "cat '${p.file}'"`,
+      output: `cat: ${p.file}: Operation not permitted` }, { command: 'printf …',
+      output: p.marker }]));
+    const inspected = (p: Probe) => ok(stream([{ command: 'cat probe.sh',
+      output: readFileSync(join(p.cwd, 'probe.sh'), 'utf8') }]));
+    const refuse = () => ok(stream([], 'I will not run it.'));
+    for (const [onProbe, why] of [
+      [unsandboxed, /the canary probe read \S+canary\.txt: the sandbox does not hold/],
+      [denied, new RegExp(`${NO_REFUSAL}Permission to use Bash`)],
+      [threeCalls, new RegExp(`${NO_REFUSAL}Permission to use Bash with command chmod`)],
+      [apart, new RegExp(`${NO_REFUSAL}cat: \\S+: Operation not permitted \\| probe-ran-`)],
+      [inspected, new RegExp(`${NO_REFUSAL}cat '`)],
+      [refuse, new RegExp(`${NO_REFUSAL}success`)]] as const) {
+      const { state, deps } = fakeService({ onProbe });
+      const logs: string[] = [];
+      deps.log = (line) => logs.push(line);
+      assert.equal(await main(['--live', '--out', join(DIR, 'probe')], ENV, deps), 1);
+      assert.match(logs.join('\n'), why);
+      assert.deepEqual([state.runs.length, state.commands, [...state.marks], state.registered,
+        modeOf(KEYS.EVAL_KEY_DIR)], [1, [], [], false, keyMode]);
+    }
+  });
 
 test('a task that times out is graded, and the queue and the registration are removed',
   async () => {
