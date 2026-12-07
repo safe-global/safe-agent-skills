@@ -14,7 +14,7 @@
     "lint": "shellcheck scripts/*.sh"
   },
   "dependencies": {
-    "viem": "2.58.6"
+    "viem": "2.58.8"
   },
   "devDependencies": {
     "@types/node": "24.19.4",
