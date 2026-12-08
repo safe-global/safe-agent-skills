@@ -375,7 +375,7 @@ test('text output: a file key or a file path with a newline stays on one line', 
     err: (text: string) => { io.stderr += text; } };
   const missing = join(DIR, 'x\nResult.json');
   const code = await main(['tx', 'build', ...ARGV, '--from-file', missing], COMMANDS, io);
-  const shown = missing.replace('\n', '\\n');
+  const shown = missing.replaceAll('\n', '\\n');
   assert.deepEqual([code, io.stderr],
     [2, `safe: --from-file: ENOENT: no such file or directory, open '${shown}'\n`]);
 });
