@@ -104,61 +104,139 @@ export const MCP_PROMPTS: McpPrompt[] = [
   },
 ];
 
-function renderAppScript(): string {
+function renderAppScriptHelpers(): string {
   return [
-    '<script>',
-    'let rpcId = 1, lastInput = {}, lastData = null;',
     'const post = (m) => window.parent.postMessage(m, "*");',
-    'const req = (method, params) => post({ jsonrpc: "2.0", id: rpcId++, method, params });',
+    'let rpcId = 1, lastInput = {}, lastRows = [], activeRow = 0, pendingCalls = new Map();',
+    'function callRpc(method, params) {',
+    '  const id = rpcId++;',
+    '  post({ jsonrpc: "2.0", id, method, params });',
+    '  return new Promise((res) => pendingCalls.set(id, res));',
+    '}',
     'const notify = (method, params) => post({ jsonrpc: "2.0", method, params });',
+    'const esc = (s) => String(s ?? "").replaceAll("&","&amp;").replaceAll("<","&lt;")',
+    '  .replaceAll(">","&gt;").replaceAll("\\"","&quot;");',
     'function applyVars(vars) {',
     '  if (!vars) return;',
     '  for (const [k, v] of Object.entries(vars)) {',
     '    document.documentElement.style.setProperty(k, v);',
     '  }',
     '}',
-    'function copyHash(val, btn) {',
+    'function copyVal(val, btn) {',
     '  if (navigator.clipboard) navigator.clipboard.writeText(val).catch(() => {});',
     '  btn.textContent = "Copied"; setTimeout(() => { btn.textContent = "Copy"; }, 1200);',
     '}',
     'function riskOf(d) {',
-    '  if (!d) return ["info", "WAITING"];',
-    '  if (d.error || d.verified === false || (d.safeChanges && d.safeChanges.length))',
-    '    return ["danger", "HIGH RISK"];',
-    '  if (d.warnings && d.warnings.length) return ["warning", "REVIEW WARNINGS"];',
+    '  if (!d) return ["info", "READY"];',
+    '  const bad = d.error || d.verified === false || (d.safeChanges && d.safeChanges.length);',
+    '  if (bad) return ["danger", "HIGH RISK"];',
+    '  if ((d.warnings && d.warnings.length) || (d.risks && d.risks.length))',
+    '    return ["warning", "WARNINGS"];',
     '  return ["success", "LOW RISK"];',
     '}',
-    'function render(d) {',
-    '  lastData = d; const root = document.getElementById("root");',
-    '  const [tone, label] = riskOf(d);',
-    '  const hashes = ["domainHash", "messageHash", "safeTxHash"]',
+  ].join('\n');
+}
+
+function renderAppScriptViews(): string {
+  return [
+    'function hashBoxes(d) {',
+    '  return ["domainHash", "messageHash", "safeTxHash"]',
     '    .filter((k) => d && typeof d[k] === "string")',
-    '    .map((k) => `<div class="hrow"><span>${k}</span><code>${d[k]}</code>` +',
-    '      `<button data-copy="${d[k]}">Copy</button></div>`).join("");',
-    '  const calls = Array.isArray(d && d.calls) ? d.calls.length : (d && d.to ? 1 : 0);',
-    '  root.innerHTML = `<div class="hdr"><strong>Safe Review</strong>` +',
-    '    `<span class="badge ${tone}">${label}</span></div>` +',
-    '    `<div class="meta">Calls: ${calls} | ` +',
-    '    `Nonce: ${d && d.nonce != null ? d.nonce : "-"}</div>` +',
-    '    (hashes ? `<div class="hashes">${hashes}</div>` : "") +',
-    '    `<pre class="raw">${JSON.stringify(d, null, 2).slice(0, 1400)}</pre>` +',
-    '    `<div class="acts"><button id="proposeBtn">Confirm &amp; Propose</button>` +',
-    '    `<button id="walletBtn">Open in Safe{Wallet}</button></div>`;',
-    '  root.querySelectorAll("[data-copy]").forEach((b) => {',
-    '    b.addEventListener("click", () => copyHash(b.getAttribute("data-copy"), b));',
+    '    .map((k) => `<div class="hrow"><span>${k}</span><code>${esc(d[k])}</code>` +',
+    '      `<button data-copy="${esc(d[k])}">Copy</button></div>`).join("");',
+    '}',
+    'function renderFleet(d) {',
+    '  const defSafe = (d && d.defaultSafe) || "";',
+    '  const profs = (d && d.profiles && d.profiles.data && d.profiles.data.profiles) || {};',
+    '  const chips = Object.entries(profs).map(([n, p]) =>',
+    '    `<button class="chip" data-pick="${esc(p.safe)}">${esc(n)}: ${esc(p.safe.slice(0,10))}` +',
+    '    `…</button>`).join("");',
+    '  return `<div class="hdr"><strong>Safe Review Dashboard</strong>` +',
+    '    `<span class="badge success">MCP APP LIVE</span></div>` +',
+    '    `<div class="bar"><input id="qChain" value="eth" placeholder="chain" />` +',
+    '    `<input id="qSafe" value="${esc(defSafe)}" placeholder="0x Safe" />` +',
+    '    `<button id="qLoad">Inspect Queue</button></div>` +',
+    '    (chips ? `<div class="chips">${chips}</div>` : "") +',
+    '    `<div id="qStatus" class="meta">Enter chain + Safe to inspect queue.</div>`;',
+    '}',
+    'function renderQueue(rows) {',
+    '  lastRows = rows; const cur = rows[activeRow] || rows[0];',
+    '  if (!cur) return `<div class="hdr"><strong>Safe Queue</strong>` +',
+    '    `<span class="badge success">EMPTY</span></div><div class="meta">No pending txs.</div>`;',
+    '  const list = rows.map((r, i) => `<button class="qitem ${i===activeRow?"sel":""}" ` +',
+    '    `data-idx="${i}">#${esc(r.nonce)} · ${(r.confirmations||[]).length}/${esc(r.threshold)}`+',
+    '    ` · ${esc(r.state)}</button>`).join("");',
+    '  const [tone, lbl] = riskOf(cur);',
+    '  return `<div class="hdr"><strong>Safe Queue (${rows.length})</strong>` +',
+    '    `<span class="badge ${tone}">${lbl}</span></div><div class="qlist">${list}</div>` +',
+    '    `<div class="meta">To: ${esc(cur.to)} | Value: ${esc(cur.value)} | ` +',
+    '    `Op: ${cur.operation===1?"DELEGATECALL":"CALL"}</div>` + hashBoxes(cur) +',
+    '    `<div class="acts"><button id="walletBtn">Open in Safe{Wallet}</button></div>`;',
+    '}',
+    'function renderSingle(d) {',
+    '  const [tone, lbl] = riskOf(d);',
+    '  const warn = [].concat(d.warnings||[], d.safeChanges||[], d.risks||[])',
+    '    .map((w) => `<div class="warn">• ${esc(w)}</div>`).join("");',
+    '  return `<div class="hdr"><strong>Safe Transaction Review</strong>` +',
+    '    `<span class="badge ${tone}">${lbl}</span></div>` + warn +',
+    '    `<div class="meta">Nonce: ${esc(d.nonce ?? "-")} | To: ${esc(d.to ?? "-")}</div>` +',
+    '    hashBoxes(d) + `<div class="acts"><button id="proposeBtn">Confirm &amp; Propose</button>`',
+    '    + `<button id="walletBtn">Open in Safe{Wallet}</button></div>`;',
+    '}',
+  ].join('\n');
+}
+
+function renderAppScriptMain(): string {
+  return [
+    'function wireDom(d) {',
+    '  const root = document.getElementById("root");',
+    '  root.querySelectorAll("[data-copy]").forEach((b) =>',
+    '    b.addEventListener("click", () => copyVal(b.getAttribute("data-copy"), b)));',
+    '  root.querySelectorAll("[data-idx]").forEach((b) => b.addEventListener("click", () => {',
+    '    activeRow = Number(b.getAttribute("data-idx")); render(d);',
+    '  }));',
+    '  root.querySelectorAll("[data-pick]").forEach((b) => b.addEventListener("click", () => {',
+    '    const el = document.getElementById("qSafe");',
+    '    if (el) el.value = b.getAttribute("data-pick");',
+    '  }));',
+    '  const loadBtn = document.getElementById("qLoad");',
+    '  if (loadBtn) loadBtn.addEventListener("click", async () => {',
+    '    const chain = document.getElementById("qChain").value.trim();',
+    '    const safe = document.getElementById("qSafe").value.trim();',
+    '    const st = document.getElementById("qStatus");',
+    '    if (st) st.textContent = "Loading queue...";',
+    '    const r = await callRpc("tools/call", {',
+    '      name: "safe_queue", arguments: { chain, safe },',
+    '    });',
+    '    const body = r && r.result && r.result.structuredContent;',
+    '    render(body && body.data ? body.data : (body || { error: "Queue load failed" }));',
     '  });',
-    '  document.getElementById("proposeBtn").addEventListener("click", () => {',
+    '  const propBtn = document.getElementById("proposeBtn");',
+    '  if (propBtn) propBtn.addEventListener("click", () => {',
     '    const args = Object.assign({}, lastInput, { "dry-run": false, yes: true });',
-    '    req("tools/call", { name: "safe_tx_propose", arguments: args });',
+    '    callRpc("tools/call", { name: "safe_tx_propose_confirm", arguments: args });',
     '  });',
-    '  document.getElementById("walletBtn").addEventListener("click", () => {',
-    '    const url = (d && d.safeWalletUrl) || "https://app.safe.global";',
-    '    req("ui/open-link", { url });',
+    '  const wBtn = document.getElementById("walletBtn");',
+    '  if (wBtn) wBtn.addEventListener("click", () => {',
+    '    const cur = lastRows[activeRow] || d;',
+    '    const url = (cur && (cur.link || cur.safeWalletUrl)) || "https://app.safe.global";',
+    '    callRpc("ui/open-link", { url });',
     '  });',
-    '  notify("ui/notifications/size-changed", { height: document.body.scrollHeight + 12 });',
+    '}',
+    'function render(d) {',
+    '  const root = document.getElementById("root");',
+    '  const rows = Array.isArray(d && d.rows) ? d.rows : null;',
+    '  const isFleet = d && Object.prototype.hasOwnProperty.call(d, "defaultSafe");',
+    '  root.innerHTML = rows ? renderQueue(rows)',
+    '    : isFleet ? renderFleet(d) : renderSingle(d || {});',
+    '  wireDom(d);',
+    '  notify("ui/notifications/size-changed", { height: document.body.scrollHeight + 14 });',
     '}',
     'window.addEventListener("message", (ev) => {',
     '  const m = ev.data; if (!m || m.jsonrpc !== "2.0") return;',
+    '  if (m.id && pendingCalls.has(m.id)) {',
+    '    pendingCalls.get(m.id)(m); pendingCalls.delete(m.id);',
+    '  }',
     '  if (m.result && m.result.hostContext) {',
     '    applyVars(m.result.hostContext.styles && m.result.hostContext.styles.variables);',
     '    notify("ui/notifications/initialized", {});',
@@ -170,17 +248,21 @@ function renderAppScript(): string {
     '    lastInput = m.params.arguments || {};',
     '  }',
     '  if (m.method === "ui/notifications/tool-result" && m.params) {',
-    '    let payload = m.params.structuredContent || null;',
-    '    if (!payload && Array.isArray(m.params.content) && m.params.content[0]) {',
-    '      try { payload = JSON.parse(m.params.content[0].text); } catch {}',
+    '    let p = m.params.structuredContent || null;',
+    '    if (!p && Array.isArray(m.params.content) && m.params.content[0]) {',
+    '      try { p = JSON.parse(m.params.content[0].text); } catch {}',
     '    }',
-    '    render(payload && payload.data ? payload.data : payload);',
+    '    render(p && p.data ? p.data : p);',
     '  }',
     '});',
-    'req("ui/initialize", { appInfo: { name: "safe-cli-review", version: "1.0.0" },',
+    'callRpc("ui/initialize", { appInfo: { name: "safe-cli-review", version: "1.1.0" },',
     '  appCapabilities: {}, protocolVersion: "2026-01-26" });',
-    '</script>',
   ].join('\n');
+}
+
+function renderAppScript(): string {
+  return `<script>\n${renderAppScriptHelpers()}\n${renderAppScriptViews()}\n` +
+    `${renderAppScriptMain()}\n</script>`;
 }
 
 /** Renders the self-contained SEP-1865 MCP App HTML document for Safe transaction review. */
@@ -191,22 +273,27 @@ function renderReviewAppHtml(): string {
     'body{margin:0;padding:12px;font-family:var(--font-sans,system-ui,sans-serif);',
     '  background:var(--color-background-primary,#0f172a);',
     '  color:var(--color-text-primary,#e2e8f0);font-size:13px}',
-    '.hdr{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}',
+    '.hdr{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px}',
     '.badge{padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700}',
     '.success{color:var(--color-text-success,#22c55e);border:1px solid currentColor}',
     '.warning{color:var(--color-text-warning,#eab308);border:1px solid currentColor}',
     '.danger{color:var(--color-text-danger,#ef4444);border:1px solid currentColor}',
     '.info{color:var(--color-text-secondary,#94a3b8);border:1px solid currentColor}',
-    '.meta{color:var(--color-text-secondary,#94a3b8);margin-bottom:8px}',
+    '.meta{color:var(--color-text-secondary,#94a3b8);margin:6px 0}',
+    '.bar{display:flex;gap:6px;margin:8px 0}.bar input{padding:6px 8px;border-radius:6px;',
+    '  border:1px solid var(--color-border-primary,#334155);',
+    '  background:var(--color-background-secondary,#1e293b);color:inherit}',
+    '#qChain{width:64px}#qSafe{flex:1;min-width:0}',
+    '.chips,.qlist{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}',
+    '.qitem.sel{border-color:var(--color-text-success,#22c55e)}',
+    '.warn{color:var(--color-text-warning,#eab308);margin:4px 0}',
     '.hrow{display:flex;gap:8px;align-items:center;margin:4px 0;font-family:monospace}',
     '.hrow code{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
-    '.raw{background:var(--color-background-secondary,#1e293b);padding:8px;border-radius:8px;',
-    '  overflow:auto;max-height:200px;font-size:12px}',
     '.acts{display:flex;gap:8px;margin-top:10px}',
     'button{padding:6px 10px;border-radius:6px;cursor:pointer;font-weight:600;',
     '  border:1px solid var(--color-border-primary,#334155);',
     '  background:var(--color-background-secondary,#1e293b);color:inherit}',
-    '</style></head><body><div id="root">Waiting for Safe tool result...</div>',
+    '</style></head><body><div id="root">Loading Safe Review App...</div>',
     renderAppScript(),
     '</body></html>',
   ].join('\n');
@@ -220,7 +307,8 @@ function tryParseJson(raw: string): unknown {
   }
 }
 
-async function readFleetResource(runner: McpRunner): Promise<string> {
+/** Aggregates local Safe profiles, labels, and default Safe (never includes API keys). */
+export async function readFleetJson(runner: McpRunner): Promise<string> {
   const [prof, lab] = await Promise.all([
     runner(['profile', 'list', '--json']),
     runner(['label', 'list', '--json']),
@@ -262,15 +350,21 @@ async function readSafeTemplateResource(
   return { contents: [{ uri, mimeType: 'application/json', text }] };
 }
 
+function loadReviewHtml(): string {
+  const override = process.env.SAFE_MCP_APP_HTML;
+  if (override && existsSync(override)) return readFileSync(override, 'utf8');
+  return renderReviewAppHtml();
+}
+
 /** Reads an MCP resource (`ui://...` or `safe://...`). */
 export async function readMcpResource(
   uri: string, runner: McpRunner,
 ): Promise<{ contents: { uri: string; mimeType: string; text: string }[] } | { error: string }> {
   if (uri === REVIEW_APP_URI) {
-    return { contents: [{ uri, mimeType: REVIEW_APP_MIME, text: renderReviewAppHtml() }] };
+    return { contents: [{ uri, mimeType: REVIEW_APP_MIME, text: loadReviewHtml() }] };
   }
   if (uri === 'safe://fleet') {
-    const text = await readFleetResource(runner);
+    const text = await readFleetJson(runner);
     return { contents: [{ uri, mimeType: 'application/json', text }] };
   }
   if (uri === 'safe://policy') {

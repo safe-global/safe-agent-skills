@@ -1,7 +1,7 @@
 import { createInterface } from 'node:readline';
 import type { Command, Option, Result, Values } from './cli.ts';
 import { MCP_PROMPTS, MCP_RESOURCES, MCP_RESOURCE_TEMPLATES, REVIEW_APP_URI, UI_TOOLS,
-  getMcpPrompt, readMcpResource } from './mcp-app.ts';
+  getMcpPrompt, readFleetJson, readMcpResource } from './mcp-app.ts';
 import type { McpRunner } from './mcp-app.ts';
 import { isObject } from './rpc.ts';
 import { VERSION } from './version.ts';
@@ -40,6 +40,49 @@ const AUTH_SETUP_TOOL: McpTool = {
   },
 };
 
+const REVIEW_DASHBOARD_TOOL: McpTool = {
+  name: 'safe_review_dashboard',
+  description: 'Open the interactive Safe Review MCP App in the side pane or inline to inspect ' +
+    'your Safe fleet, pending queue, and transaction hashes.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      chain: { type: 'string', description: 'Optional chain slug to open directly on a queue.' },
+      safe: { type: 'string', description: 'Optional Safe address to open directly on a queue.' },
+    },
+    required: [],
+    additionalProperties: false,
+  },
+  _meta: {
+    ui: { resourceUri: REVIEW_APP_URI },
+    'com.google.antigravity/ui': {
+      entrypoints: [
+        { type: 'aux_pane', title: 'Safe Review' },
+        { type: 'global', title: 'Safe Review' },
+      ],
+    },
+  },
+};
+
+const PROPOSE_CONFIRM_TOOL: McpTool = {
+  name: 'safe_tx_propose_confirm',
+  description: 'App-only human-confirmed proposal submission (hidden from LLM).',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      chain: { type: 'string', description: 'Chain slug.' },
+      safe: { type: 'string', description: 'Safe address.' },
+      to: { type: 'string', description: 'Target address.' },
+      value: { type: 'string', description: 'Value in wei.' },
+      data: { type: 'string', description: 'Calldata hex.' },
+      note: { type: 'string', description: 'Proposal note.' },
+    },
+    required: [],
+    additionalProperties: false,
+  },
+  _meta: { ui: { visibility: ['app'] } },
+};
+
 const toolNameOf = (cmdName: string) => `safe_${cmdName.replaceAll(' ', '_').replaceAll('-', '_')}`;
 
 function optionSchema(opt: Option): Record<string, unknown> {
@@ -72,8 +115,13 @@ function commandTool(c: Command): McpTool {
 
 /** Builds MCP tool definitions from the CLI command registry. */
 export function mcpTools(commands: Command[], allowWrites: boolean): McpTool[] {
-  return [
+  const custom = [
+    REVIEW_DASHBOARD_TOOL,
     AUTH_SETUP_TOOL,
+    ...(allowWrites ? [PROPOSE_CONFIRM_TOOL] : []),
+  ];
+  return [
+    ...custom,
     ...commands
       .filter((c) => !EXCLUDED.has(c.name) && (allowWrites || !c.writes))
       .map(commandTool),
@@ -130,11 +178,46 @@ async function runMcpArgv(id: unknown, argv: string[], runner: McpRunner) {
   });
 }
 
+async function runDashboardTool(id: unknown, rawArgs: Record<string, unknown>, runner: McpRunner) {
+  const chain = typeof rawArgs.chain === 'string' ? rawArgs.chain.trim() : '';
+  const safe = typeof rawArgs.safe === 'string' ? rawArgs.safe.trim() : '';
+  if (chain !== '' && safe !== '') {
+    return runMcpArgv(id, ['queue', '--chain', chain, '--safe', safe, '--json'], runner);
+  }
+  const text = await readFleetJson(runner);
+  return jsonRpcOk(id, {
+    content: [{ type: 'text', text }],
+    structuredContent: parseStructured(text),
+    isError: false,
+  });
+}
+
+function proposeConfirmArgv(rawArgs: Record<string, unknown>): string[] {
+  const argv = ['tx', 'propose', '--json', '--yes'];
+  for (const [key, val] of Object.entries(rawArgs)) {
+    if (key !== 'dry-run' && key !== 'yes') pushArg(argv, key, val);
+  }
+  return argv;
+}
+
+async function callCustomTool(
+  id: unknown, name: string, rawArgs: Record<string, unknown>, allowWrites: boolean,
+  runner: McpRunner,
+) {
+  if (name === AUTH_SETUP_TOOL.name) return runMcpArgv(id, authSetupArgv(rawArgs), runner);
+  if (name === REVIEW_DASHBOARD_TOOL.name) return runDashboardTool(id, rawArgs, runner);
+  if (name === PROPOSE_CONFIRM_TOOL.name && allowWrites) {
+    return runMcpArgv(id, proposeConfirmArgv(rawArgs), runner);
+  }
+  return null;
+}
+
 async function callTool(id: unknown, params: Record<string, unknown>, commands: Command[],
   allowWrites: boolean, runner: McpRunner) {
   const name = typeof params.name === 'string' ? params.name : '';
   const rawArgs = isObject(params.arguments) ? params.arguments : {};
-  if (name === AUTH_SETUP_TOOL.name) return runMcpArgv(id, authSetupArgv(rawArgs), runner);
+  const custom = await callCustomTool(id, name, rawArgs, allowWrites, runner);
+  if (custom !== null) return custom;
   const allowed = commands.filter((c) => !EXCLUDED.has(c.name) && (allowWrites || !c.writes));
   const cmd = allowed.find((c) => toolNameOf(c.name) === name);
   if (cmd === undefined) {

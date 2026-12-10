@@ -98,6 +98,26 @@ test('MCP 2.0 advertises resources/prompts and attaches UI _meta', async () => {
   }
 });
 
+test('MCP 2.0 exposes safe_review_dashboard entrypoint and app-only confirm tool', async () => {
+  const rw = mcpTools(COMMANDS, true);
+  const dash = rw.find((t) => t.name === 'safe_review_dashboard');
+  assert.ok(dash?._meta !== undefined && 'com.google.antigravity/ui' in dash._meta);
+  const confirm = rw.find((t) => t.name === 'safe_tx_propose_confirm');
+  assert.deepEqual(confirm?._meta, { ui: { visibility: ['app'] } });
+  assert.equal(mcpTools(COMMANDS, false).some((t) => t.name === 'safe_tx_propose_confirm'), false);
+
+  const dashReply = await handleMcpMessage({
+    jsonrpc: '2.0', id: 101, method: 'tools/call',
+    params: { name: 'safe_review_dashboard', arguments: {} },
+  }, COMMANDS, false, runner);
+  const dashRes = dashReply?.result as {
+    isError: boolean;
+    structuredContent?: { defaultSafe: unknown };
+  };
+  assert.equal(dashRes.isError, false);
+  assert.ok(dashRes.structuredContent !== undefined && 'defaultSafe' in dashRes.structuredContent);
+});
+
 test('MCP 2.0 serves ui:// review app and safe:// resources', async () => {
   const resList = await handleMcpMessage(
     { jsonrpc: '2.0', id: 11, method: 'resources/list', params: {} }, COMMANDS, false, runner);
