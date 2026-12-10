@@ -19,6 +19,7 @@ const DEADLINE_MS = 30_000;
 
 export type BriefChainSnapshot = {
   chain: string;
+  shortName: string;
   chainId: number;
   version: string | null;
   threshold: string;
@@ -133,9 +134,9 @@ async function fetchChainSnapshot(
   const proposers = isObject(propBody) && Array.isArray(propBody.results)
     ? propBody.results.length : 0;
   return {
-    chain: c.chain, chainId: c.chainId, version: c.version, threshold: String(c.threshold),
-    ownerCount: c.owners.length, nonce: String(c.nonce), guard: c.guard,
-    moduleCount: c.modules.length, pendingCount: pendingNotes.length,
+    chain: c.chain, shortName: c.shortName ?? c.chain, chainId: c.chainId, version: c.version,
+    threshold: String(c.threshold), ownerCount: c.owners.length, nonce: String(c.nonce),
+    guard: c.guard, moduleCount: c.modules.length, pendingCount: pendingNotes.length,
     proposerCount: proposers, topBalances, pendingNotes,
   };
 }
@@ -168,9 +169,9 @@ export function buildBriefEnvelope(opts: {
   }
   const securitySignals = collectSecuritySignals(entries);
   const chains = opts.snapshots.map((s) => ({
-    chain: s.chain, chainId: s.chainId, version: s.version, threshold: s.threshold,
-    ownerCount: s.ownerCount, nonce: s.nonce, guard: s.guard, moduleCount: s.moduleCount,
-    pendingCount: s.pendingCount, proposerCount: s.proposerCount,
+    chain: s.chain, shortName: s.shortName, chainId: s.chainId, version: s.version,
+    threshold: s.threshold, ownerCount: s.ownerCount, nonce: s.nonce, guard: s.guard,
+    moduleCount: s.moduleCount, pendingCount: s.pendingCount, proposerCount: s.proposerCount,
   }));
   return {
     trusted: {
