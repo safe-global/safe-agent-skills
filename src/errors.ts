@@ -20,14 +20,18 @@ export class CliError extends Error {
   readonly code: ErrorCode;
   readonly lines: readonly string[];
   readonly data: unknown;
+  readonly retryable?: boolean;
+  readonly fixCommand?: string;
 
   constructor(code: ErrorCode, message: string | readonly string[],
-    opts: { data?: unknown } = {}) {
+    opts: { data?: unknown; retryable?: boolean; fixCommand?: string } = {}) {
     const lines = typeof message === 'string' ? [message] : [...message];
     super(lines.join('\n'));
     this.code = code;
     this.lines = lines;
     this.data = opts.data;
+    this.retryable = opts.retryable;
+    this.fixCommand = opts.fixCommand;
   }
 
   get exit(): number {

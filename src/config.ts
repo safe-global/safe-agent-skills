@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { chmodSync, closeSync, constants, fchmodSync, fstatSync, fsyncSync, lstatSync, mkdirSync,
-  openSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+  openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import type { Stats } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
@@ -17,7 +17,7 @@ const DIR_MODE = 0o700;
 const FILE_MODE = 0o600;
 const OPEN_TO_OTHERS = 0o077;
 
-let loaded: Config | undefined;
+let loaded: { path: string; mtimeMs: number; config: Config } | undefined;
 
 /** $XDG_CONFIG_HOME/safe-cli/config.json; ~/.config when XDG_CONFIG_HOME is unset or relative. */
 export function configPath(): string {
@@ -98,10 +98,31 @@ function readFile(path: string, strict: boolean): { config: Config; mode?: numbe
   }
 }
 
-/** The config of this process, read once, on first use. */
+function currentMtime(path: string): number | null {
+  try {
+    return statSync(path).mtimeMs;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    return -1;
+  }
+}
+
+/** The config of this process, refreshed automatically when path or mtime changes. */
 export function config(): Config {
-  loaded ??= readFile(configPath(), true).config;
-  return loaded;
+  const path = configPath();
+  const mtimeMs = currentMtime(path);
+  if (mtimeMs === null) {
+    loaded = undefined;
+    return {};
+  }
+  if (loaded?.path === path && mtimeMs >= 0 && loaded.mtimeMs === mtimeMs) {
+    return loaded.config;
+  }
+  const next = readFile(path, true).config;
+  const freshMtime = currentMtime(path);
+  loaded = freshMtime !== null && freshMtime >= 0 ? { path, mtimeMs: freshMtime, config: next }
+    : undefined;
+  return next;
 }
 
 /** The config for safe init. open: the mode of a file that others can open; init keeps its
@@ -160,6 +181,6 @@ export function saveConfig(next: Config): string {
     if (!(error instanceof Error && 'syscall' in error)) throw error;
     throw new CliError('usage', `cannot write ${path}: ${error.message}`);
   }
-  loaded = next;
+  loaded = undefined;
   return path;
 }

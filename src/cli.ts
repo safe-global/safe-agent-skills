@@ -312,7 +312,13 @@ export async function main(argv: string[], commands: Command[], io: Io): Promise
     return 0;
   } catch (error) {
     const e = asCliError(error);
-    const failed = { ok: false, error: { code: e.code, message: e.message }, data: e.data };
+    const errObj = {
+      code: e.code,
+      message: e.message,
+      ...(e.retryable === undefined ? {} : { retryable: e.retryable }),
+      ...(e.fixCommand === undefined ? {} : { fixCommand: e.fixCommand }),
+    };
+    const failed = { ok: false, error: errObj, data: e.data };
     if (json) io.out(`${stringify(failed)}\n`);
     else io.err(`safe: ${e.lines.map(escapeLine).join('\n')}\n`);
     return e.exit;
