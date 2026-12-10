@@ -6,7 +6,7 @@ import { decodeTx, nameText, newFound, newRun, treeLines } from './decode.ts';
 import type { Reader } from './decode.ts';
 import { MULTISEND_CALL_ONLY } from './deployments.ts';
 import { CliError } from './errors.ts';
-import { risks, safeChanges } from './guard.ts';
+import { adminRisks, risks, safeChanges } from './guard.ts';
 import type { Trusted, Tx } from './guard.ts';
 import { call, failure } from './http.ts';
 import { dataLine, valueLine } from './proposal.ts';
@@ -108,7 +108,7 @@ async function txDecode(values: Values): Promise<Result> {
   const found = newFound();
   const decoded = await decodeTx(reader, tx, found);
   const allChanges = [...safeChanges(tx, targetSafe, trusted), ...found.safeChanges];
-  const allRisks = [...risks(tx), ...found.risks];
+  const allRisks = [...risks(tx), ...adminRisks(tx), ...found.risks];
   const shown = { names: found.names, tokens: found.tokens };
   const text = [
     `Chain: ${chain} (${chainId})`,

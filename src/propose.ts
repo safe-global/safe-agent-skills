@@ -19,6 +19,7 @@ import type { ChainState } from './lookup.ts';
 import { chainListOnce, ownerOptions, ownerPlan } from './owner-propose.ts';
 import type { ChainList, ChainListRead } from './owner-propose.ts';
 import type { OwnerChange } from './owner.ts';
+import { activePolicy, evaluatePolicy } from './policy.ts';
 import {
   buildNote, delegateStatus, explainRefusal, nextNonce, rowsByOwners, rowsForChain, rowsForSafe,
   safeTxHash, serviceLines, summaryLines, wantedNonce,
@@ -77,6 +78,8 @@ const OPTIONS = {
   'expect-hash': { type: 'string', description: 'Send only when this is the safeTxHash.' },
   'expect-plan': { type: 'string',
     description: 'With --chains: send only when this is the plan digest of the dry run.' },
+  policy: { type: 'string',
+    description: 'Path to a local policy YAML file enforced before signing.' },
 } satisfies Record<string, Option>;
 
 type Input = { chain: string; safe: Address; to: Address; value: bigint; data: Hex; note: string;
@@ -469,6 +472,17 @@ function onePlan(io: Io, d: Draft, s: { change: OwnerChange | null; batches: Bat
     ownerPlan(io, d, s.change, delegate, s.list);
 }
 
+function enforcePolicy(flagPath: string | undefined, plan: Plan): void {
+  const policy = activePolicy(flagPath);
+  if (policy === null) return;
+  const violations = evaluatePolicy(policy, { chain: plan.t.chain, safe: plan.t.safe,
+    tx: plan.tx, trusted: plan.trusted });
+  if (violations.length > 0) {
+    throw new CliError('refused', [`Policy violation (${policy.path}):`,
+      ...violations.map((v) => `  - ${v}`)], { data: { policy: policy.path, violations } });
+  }
+}
+
 async function propose(values: Values, ctx: Context): Promise<Result> {
   await checkMode(values);
   const batches = await readBatches(values);
@@ -483,6 +497,7 @@ async function propose(values: Values, ctx: Context): Promise<Result> {
   const list = chainListOnce(CHAIN_LIST_DEADLINE_MS);
   const plan = await checkOne(ctx.io, await onePlan(ctx.io, { ...o, tx },
     { change, batches, list }, delegate), change !== null, list);
+  enforcePolicy(given(values, 'policy'), plan);
   const { t, hash, body, status } = plan;
   checkExpectedHash(o.expectHash, hash, plan.nonce);
   if (o.dryRun) return dryRun(ctx.io, plan, o.allowSafeChanges);

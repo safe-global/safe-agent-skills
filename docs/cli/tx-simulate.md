@@ -31,6 +31,8 @@ Options:
   --value <value>    The value in wei, a whole number (default 0).
   --data <value>     The calldata as hex (default 0x).
   --delegatecall     Run the transaction as a delegatecall.
+  --check-guard      Also call guard.checkTransaction(...) if a transaction guard is installed.
+  --pinpoint-batch   When a MultiSend batch reverts, simulate each inner call to locate it.
   --rpc-url <value>  The JSON-RPC URL (default: the public RPC of the chain in the Safe Config Service).
 
 Global options:

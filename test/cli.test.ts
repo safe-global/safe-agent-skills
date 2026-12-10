@@ -459,15 +459,12 @@ test('the Io of the process takes isTTY from stdin, not from stdout', () => {
   }
 });
 
-test('safe manifest describes the commands, options and codes', async () => {
-  const r = await call(['manifest'], false, COMMANDS);
-  assert.deepEqual([r.code, r.stderr], [0, '']);
-  assert.equal(r.stdout, `${JSON.stringify(manifest(COMMANDS), null, 2)}\n`);
+function expectedCommands() {
   const option = (name: string, type: string, required = false, multiple = false) =>
     ({ name, type, required, multiple, description: 'string' });
   const propose = ['chain', 'chains', 'safe', 'to', 'value', 'data', 'swap-owner', 'add-owner',
     'remove-owner', 'threshold', 'from-file', 'note', 'nonce', 'key-file', 'delegatecall',
-    'allow-safe-changes', 'dry-run', 'expect-hash', 'expect-plan'].map((name) =>
+    'allow-safe-changes', 'dry-run', 'expect-hash', 'expect-plan', 'policy'].map((name) =>
     option(name, ['delegatecall', 'allow-safe-changes', 'dry-run'].includes(name) ? 'boolean'
       : 'string', ['safe', 'note'].includes(name), name === 'from-file'));
   const proposer = (name: string, writes: boolean, names: string[]) => ({ name: `proposer ${name}`,
@@ -475,7 +472,7 @@ test('safe manifest describes the commands, options and codes', async () => {
       o === 'all-chains' ? 'boolean' : 'string',
       ['chain', 'safe', 'delegator', 'signature'].includes(o))) });
   const scope = ['chain', 'safe'];
-  assert.deepEqual(contract(r.stdout), { ...HEAD, commands: [
+  return [
     { name: 'manifest', summary: 'string', writes: false, preview: null, options: [] },
     { name: 'init', summary: 'string', writes: false, preview: null,
       options: [option('api-key-stdin', 'boolean'), option('safe', 'string')] },
@@ -497,11 +494,16 @@ test('safe manifest describes the commands, options and codes', async () => {
     { name: 'tx simulate', summary: 'string', writes: false, preview: null, options: [
       option('chain', 'string', true), option('safe', 'string', true),
       option('to', 'string', true), option('value', 'string'), option('data', 'string'),
-      option('delegatecall', 'boolean'), option('rpc-url', 'string')] },
+      option('delegatecall', 'boolean'), option('check-guard', 'boolean'),
+      option('pinpoint-batch', 'boolean'), option('rpc-url', 'string')] },
     { name: 'tx decode', summary: 'string', writes: false, preview: null, options: [
       option('chain', 'string', true), option('to', 'string'), option('value', 'string'),
       option('data', 'string'), option('delegatecall', 'boolean'), option('from-file', 'string'),
       option('safe', 'string')] },
+    { name: 'tx verify', summary: 'string', writes: false, preview: null, options: [
+      option('url', 'string'), option('chain', 'string'), option('safe', 'string'),
+      option('hash', 'string'), option('expect-to', 'string'), option('expect-value', 'string'),
+      option('expect-data', 'string'), option('expect-nonce', 'string')] },
     { name: 'tx reject', summary: 'string', writes: false, preview: null, options: [
       option('chain', 'string', true), option('safe', 'string', true),
       option('nonce', 'string', true)] },
@@ -522,11 +524,15 @@ test('safe manifest describes the commands, options and codes', async () => {
     { name: 'tx approve-hash', summary: 'string', writes: false, preview: null, options: [
       option('chain', 'string', true), option('safe', 'string', true),
       option('owner-safe', 'string', true), option('hash', 'string', true)] },
+    { name: 'policy check', summary: 'string', writes: false, preview: null, options: [
+      option('policy', 'string', true), option('chain', 'string', true),
+      option('safe', 'string', true), option('to', 'string'), option('value', 'string'),
+      option('data', 'string'), option('delegatecall', 'boolean'), option('from-file', 'string')] },
     { name: 'status', summary: 'string', writes: false, preview: null, options: [
       option('safe', 'string', true), option('chains', 'string')] },
     { name: 'queue', summary: 'string', writes: false, preview: null, options: [
       option('safe', 'string', true), option('chain', 'string'), option('chains', 'string'),
-      option('hash', 'string')] },
+      option('hash', 'string'), option('simulate', 'boolean'), option('rpc-url', 'string')] },
     { name: 'balances', summary: 'string', writes: false, preview: null, options: [
       option('safe', 'string', true), option('chain', 'string'), option('chains', 'string'),
       option('trusted', 'boolean'), option('include-spam', 'boolean'), option('limit', 'string')] },
@@ -545,7 +551,16 @@ test('safe manifest describes the commands, options and codes', async () => {
     { name: 'setup sync', summary: 'string', writes: false, preview: null, options: [
       option('spec', 'string'), option('safe', 'string'), option('from-chain', 'string'),
       option('chains', 'string'), option('out-dir', 'string')] },
-  ] });
+  ];
+}
+
+test('safe manifest describes the commands, options and codes', async () => {
+  const r = await call(['manifest'], false, COMMANDS);
+  assert.deepEqual([r.code, r.stderr], [0, '']);
+  assert.equal(r.stdout, `${JSON.stringify(manifest(COMMANDS), null, 2)}\n`);
+  const option = (name: string, type: string, required = false, multiple = false) =>
+    ({ name, type, required, multiple, description: 'string' });
+  assert.deepEqual(contract(r.stdout), { ...HEAD, commands: expectedCommands() });
   const j = await call(['manifest', '--json'], false, COMMANDS);
   assert.deepEqual(JSON.parse(j.stdout), { ok: true, data: manifest(COMMANDS) });
   assert.deepEqual(contract(JSON.stringify(manifest(REGISTRY))), { ...HEAD, commands: [
@@ -583,9 +598,9 @@ test('node src/cli.ts sets the exit code and prints one JSON line', () => {
   assert.equal(bad.stdout, '{"ok":false,"error":{"code":"usage",' +
     '"message":"unknown command: \\"nope\\". Known commands: manifest, init, tx propose, ' +
     'proposer new-key, proposer typed-data, proposer add, proposer list, proposer remove, ' +
-    'tx build, tx owner, tx simulate, tx decode, tx reject, tx transfer, tx module, tx guard, ' +
-    'tx fallback, tx approve-hash, status, queue, balances, history, owner safes, messages, ' +
-    'export setup, setup verify, setup sync."}}\n');
+    'tx build, tx owner, tx simulate, tx decode, tx verify, tx reject, tx transfer, tx module, ' +
+    'tx guard, tx fallback, tx approve-hash, policy check, status, queue, balances, history, ' +
+    'owner safes, messages, export setup, setup verify, setup sync."}}\n');
   assert.equal(bad.status, 2);
 });
 

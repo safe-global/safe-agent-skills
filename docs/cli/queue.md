@@ -18,10 +18,12 @@ usage: safe queue [options]
 Show the pending queue of a Safe, or one transaction, decoded: calls, batches, nested Safes and token amounts. Read only.
 
 Options:
-  --safe <value>    The address of the Safe. (required)
-  --chain <value>   The chain slug, for example sep. Or use --chains.
-  --chains <value>  The chain slugs separated by commas, or all.
-  --hash <value>    With --chain: only this safeTxHash, pending or not.
+  --safe <value>     The address of the Safe. (required)
+  --chain <value>    The chain slug, for example sep. Or use --chains.
+  --chains <value>   The chain slugs separated by commas, or all.
+  --hash <value>     With --chain: only this safeTxHash, pending or not.
+  --simulate         Simulate each pending transaction on the current chain state.
+  --rpc-url <value>  With --chain and --simulate: the JSON-RPC URL to simulate on.
 
 Global options:
   --json  Print exactly one JSON object on stdout.

@@ -14,6 +14,7 @@ import { INIT } from './init.ts';
 import { MESSAGES } from './messages.ts';
 import { OWNER_SAFES } from './owner-safes.ts';
 import { OWNER } from './owner.ts';
+import { POLICY_CHECK } from './policy.ts';
 import { TX_PROPOSE } from './propose.ts';
 import { PROPOSER_COMMANDS } from './proposer.ts';
 import { QUEUE } from './queue.ts';
@@ -26,6 +27,7 @@ import { TX_CONFIG_COMMANDS } from './tx-config.ts';
 import { TX_DECODE } from './tx-decode.ts';
 import { TX_REJECT } from './tx-reject.ts';
 import { TX_TRANSFER } from './tx-transfer.ts';
+import { TX_VERIFY } from './tx-verify.ts';
 import { VERSION } from './version.ts';
 
 export type Option = { type: 'string' | 'boolean'; description: string;
@@ -315,9 +317,9 @@ export const COMMANDS: Command[] = [{
     const data = manifest(COMMANDS);
     return Promise.resolve({ data, text: JSON.stringify(data, null, 2).split('\n') });
   },
-}, INIT, TX_PROPOSE, ...PROPOSER_COMMANDS, BUILD, OWNER, SIMULATE, TX_DECODE, TX_REJECT,
-TX_TRANSFER, ...TX_CONFIG_COMMANDS, TX_APPROVE_HASH, STATUS, QUEUE, BALANCES, HISTORY,
-OWNER_SAFES, MESSAGES, EXPORT_SETUP, SETUP_VERIFY, SETUP_SYNC];
+}, INIT, TX_PROPOSE, ...PROPOSER_COMMANDS, BUILD, OWNER, SIMULATE, TX_DECODE, TX_VERIFY,
+TX_REJECT, TX_TRANSFER, ...TX_CONFIG_COMMANDS, TX_APPROVE_HASH, POLICY_CHECK, STATUS, QUEUE,
+BALANCES, HISTORY, OWNER_SAFES, MESSAGES, EXPORT_SETUP, SETUP_VERIFY, SETUP_SYNC];
 
 /** Asks on output and reads one line; hidden: the typed text is not echoed. The end of the
  * input and Ctrl-C give null. */

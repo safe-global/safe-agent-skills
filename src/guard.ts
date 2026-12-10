@@ -1,7 +1,6 @@
-import { decodeFunctionData, encodeFunctionData, getAddress, toFunctionSelector, zeroAddress }
-  from 'viem';
+import { decodeFunctionData, encodeFunctionData, getAddress, parseAbi, toFunctionSelector,
+  zeroAddress } from 'viem';
 import type { Address, Hex } from 'viem';
-import { MULTISEND_ABI } from './build.ts';
 import { BATCH_CONTRACTS } from './deployments.ts';
 
 export type Tx = { to: Address; value: bigint; data: Hex; operation: 0 | 1 };
@@ -16,6 +15,7 @@ type Risk = { bytes: number; text: (to: Address, hex: string) => string | null }
 const BATCH_CALLS_MAX = 1000;
 /** operation 1 byte | to 20 bytes | value 32 bytes | data length 32 bytes */
 const CALL_HEAD_BYTES = 85;
+const MULTISEND_ABI = parseAbi(['function multiSend(bytes transactions) payable']);
 const SELECTOR = toFunctionSelector(MULTISEND_ABI[0]);
 const NOT_EXACT = 'the calldata is not the exact ABI encoding of multiSend(bytes)';
 /** Half the range or more counts as unlimited: 2^255 of uint256, 2^159 of uint160 (Permit2). */
@@ -168,4 +168,92 @@ export function risks(tx: Tx): string[] {
     const risk = call.operation === 0 ? riskOf(call.to, call.data) : null;
     return risk === null ? [] : [`call ${i + 1} ${risk}`];
   });
+}
+
+const wordHex = (hex: string, i: number) => `0x${field(hex, 4 + 32 * i, 32)}`;
+
+const ADMIN_RISKS: Record<string, Risk> = {
+  [selector('function upgradeTo(address newImplementation)')]: { bytes: 36,
+    text: (to, hex) => `upgrades proxy ${to} to implementation ${wordAddress(hex, 0)}` },
+  [selector('function upgradeToAndCall(address newImplementation, bytes data)')]: { bytes: 68,
+    text: (to, hex) => `upgrades proxy ${to} to implementation ${wordAddress(hex, 0)} ` +
+      'and executes init calldata' },
+  [selector('function transferOwnership(address newOwner)')]: { bytes: 36,
+    text: (to, hex) => `transfers ownership of ${to} to ${wordAddress(hex, 0)}` },
+  [selector('function renounceOwnership()')]: { bytes: 4,
+    text: (to) => `renounces ownership of ${to}` },
+  [selector('function grantRole(bytes32 role, address account)')]: { bytes: 68,
+    text: (to, hex) => `grants role ${wordHex(hex, 0)} on ${to} to ${wordAddress(hex, 1)}` },
+  [selector('function revokeRole(bytes32 role, address account)')]: { bytes: 68,
+    text: (to, hex) => `revokes role ${wordHex(hex, 0)} on ${to} from ${wordAddress(hex, 1)}` },
+};
+
+function adminRiskOf(to: Address, data: Hex): string | null {
+  const hex = data.slice(2).toLowerCase();
+  const risk = ADMIN_RISKS[hex.slice(0, 8)];
+  if (risk === undefined || hex.length < 2 * risk.bytes) return null;
+  return risk.text(to, hex);
+}
+
+/** High-privilege admin/upgrade warnings (proxy upgrades, ownership transfers, role grants). */
+export function adminRisks(tx: Tx): string[] {
+  if (tx.operation === 0) {
+    const risk = adminRiskOf(tx.to, tx.data);
+    return risk === null ? [] : [`the transaction ${risk}`];
+  }
+  const decoded = BATCH_CONTRACTS.has(tx.to.toLowerCase()) ? decodeBatch(tx.data) : null;
+  if (decoded === null || 'error' in decoded) return [];
+  return decoded.calls.flatMap((call, i) => {
+    const risk = call.operation === 0 ? adminRiskOf(call.to, call.data) : null;
+    return risk === null ? [] : [`call ${i + 1} ${risk}`];
+  });
+}
+
+export type Movement = {
+  kind: 'native' | 'erc20-transfer' | 'erc20-transferFrom' | 'erc20-approve';
+  asset: Address | 'native';
+  to: Address;
+  from?: Address;
+  amount: string;
+};
+
+const SEL_TRANSFER = selector('function transfer(address to, uint256 value)');
+const SEL_TRANSFER_FROM = selector(
+  'function transferFrom(address from, address to, uint256 value)');
+const SEL_APPROVE = selector('function approve(address spender, uint256 value)');
+
+function erc20Movement(to: Address, data: Hex): Movement | null {
+  const hex = data.slice(2).toLowerCase();
+  const sel = hex.slice(0, 8);
+  if (sel === SEL_TRANSFER && hex.length >= 136) {
+    return { kind: 'erc20-transfer', asset: to, to: wordAddress(hex, 0),
+      amount: word(hex, 1).toString() };
+  }
+  if (sel === SEL_TRANSFER_FROM && hex.length >= 200) {
+    return { kind: 'erc20-transferFrom', asset: to, from: wordAddress(hex, 0),
+      to: wordAddress(hex, 1), amount: word(hex, 2).toString() };
+  }
+  if (sel === SEL_APPROVE && hex.length >= 136) {
+    return { kind: 'erc20-approve', asset: to, to: wordAddress(hex, 0),
+      amount: word(hex, 1).toString() };
+  }
+  return null;
+}
+
+function callMovements(
+  c: { to: Address; value: bigint; data: Hex; operation: number },
+): Movement[] {
+  const out: Movement[] = c.value > 0n
+    ? [{ kind: 'native', asset: 'native', to: c.to, amount: c.value.toString() }] : [];
+  if (c.operation !== 0) return out;
+  const tok = erc20Movement(c.to, c.data);
+  return tok === null ? out : [...out, tok];
+}
+
+/** Static asset movement summary across top-level call or decoded official MultiSend batch. */
+export function extractMovements(tx: Tx): Movement[] {
+  if (tx.operation === 0) return callMovements(tx);
+  const decoded = BATCH_CONTRACTS.has(tx.to.toLowerCase()) ? decodeBatch(tx.data) : null;
+  if (decoded === null || 'error' in decoded) return [];
+  return decoded.calls.flatMap(callMovements);
 }

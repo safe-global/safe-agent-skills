@@ -48,6 +48,7 @@ Options:
   --dry-run               Show the proposal; sign and send nothing.
   --expect-hash <value>   Send only when this is the safeTxHash.
   --expect-plan <value>   With --chains: send only when this is the plan digest of the dry run.
+  --policy <value>        Path to a local policy YAML file enforced before signing.
 
 Global options:
   --json  Print exactly one JSON object on stdout.
