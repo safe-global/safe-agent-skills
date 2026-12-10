@@ -523,7 +523,8 @@ function expectedCommands() {
   return [
     { name: 'manifest', summary: 'string', writes: false, preview: null, options: [] },
     { name: 'init', summary: 'string', writes: false, preview: null,
-      options: [option('api-key-stdin', 'boolean'), option('safe', 'string')] },
+      options: [option('api-key-stdin', 'boolean'), option('safe', 'string'),
+        option('web', 'boolean'), option('no-open', 'boolean')] },
     { name: 'tx propose', summary: 'string', writes: true, preview: 'dry-run', options: propose },
     { name: 'proposer new-key', summary: 'string', writes: false, preview: null, options: [
       option('out', 'string'), option('encrypt', 'boolean'),

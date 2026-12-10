@@ -20,6 +20,23 @@ export type McpRunner = (
 
 const PROTOCOL_VERSION = '2024-11-05';
 const EXCLUDED = new Set(['mcp', 'init']);
+const AUTH_SETUP_TOOL: McpTool = {
+  name: 'safe_auth_setup',
+  description: 'Start a one-shot localhost (127.0.0.1) browser handoff so the user can paste ' +
+    'and verify their Safe API key into macOS Keychain, 1Password, or 0600 config without ' +
+    'exposing the secret to the agent.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      open: { type: 'boolean',
+        description: 'Open the setup URL in the default browser automatically (default: true).' },
+      safe: { type: 'string',
+        description: 'Optional default Safe address to pre-fill and save.' },
+    },
+    required: [],
+    additionalProperties: false,
+  },
+};
 
 const toolNameOf = (cmdName: string) => `safe_${cmdName.replaceAll(' ', '_').replaceAll('-', '_')}`;
 
@@ -50,9 +67,12 @@ function commandTool(c: Command): McpTool {
 
 /** Builds MCP tool definitions from the CLI command registry. */
 export function mcpTools(commands: Command[], allowWrites: boolean): McpTool[] {
-  return commands
-    .filter((c) => !EXCLUDED.has(c.name) && (allowWrites || !c.writes))
-    .map(commandTool);
+  return [
+    AUTH_SETUP_TOOL,
+    ...commands
+      .filter((c) => !EXCLUDED.has(c.name) && (allowWrites || !c.writes))
+      .map(commandTool),
+  ];
 }
 
 function pushArg(argv: string[], key: string, val: unknown): void {
@@ -78,18 +98,30 @@ function jsonRpcOk(id: unknown, result: unknown) {
   return { jsonrpc: '2.0', id, result };
 }
 
+function authSetupArgv(rawArgs: Record<string, unknown>): string[] {
+  const argv = ['init', '--web', '--json'];
+  if (rawArgs.open === false) argv.push('--no-open');
+  if (typeof rawArgs.safe === 'string' && rawArgs.safe !== '') argv.push('--safe', rawArgs.safe);
+  return argv;
+}
+
+async function runMcpArgv(id: unknown, argv: string[], runner: McpRunner) {
+  const { code, stdout, stderr } = await runner(argv);
+  const text = (stdout.trim() || stderr.trim() || '{"ok":false}');
+  return jsonRpcOk(id, { content: [{ type: 'text', text }], isError: code !== 0 });
+}
+
 async function callTool(id: unknown, params: Record<string, unknown>, commands: Command[],
   allowWrites: boolean, runner: McpRunner) {
   const name = typeof params.name === 'string' ? params.name : '';
+  const rawArgs = isObject(params.arguments) ? params.arguments : {};
+  if (name === AUTH_SETUP_TOOL.name) return runMcpArgv(id, authSetupArgv(rawArgs), runner);
   const allowed = commands.filter((c) => !EXCLUDED.has(c.name) && (allowWrites || !c.writes));
   const cmd = allowed.find((c) => toolNameOf(c.name) === name);
   if (cmd === undefined) {
     return jsonRpcError(id, -32602, `unknown or disallowed MCP tool: "${name}"`);
   }
-  const rawArgs = isObject(params.arguments) ? params.arguments : {};
-  const { code, stdout, stderr } = await runner(argsToArgv(cmd, rawArgs));
-  const text = (stdout.trim() || stderr.trim() || '{"ok":false}');
-  return jsonRpcOk(id, { content: [{ type: 'text', text }], isError: code !== 0 });
+  return runMcpArgv(id, argsToArgv(cmd, rawArgs), runner);
 }
 
 function dispatchMcp(id: unknown, method: string, params: Record<string, unknown>,

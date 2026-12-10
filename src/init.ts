@@ -1,6 +1,7 @@
 import { addAbortSignal } from 'node:stream';
 import { getAddress, isAddress } from 'viem';
 import type { Address } from 'viem';
+import { clearApiKeySource, formatWebAuthLine, runWebAuth } from './auth-web.ts';
 import type { Command, Context, Io, Result, Values } from './cli.ts';
 import { TOKEN_RE, configForInit, configPath, saveConfig } from './config.ts';
 import type { Config, Saved } from './config.ts';
@@ -149,7 +150,27 @@ async function showQuota(io: Io): Promise<void> {
     `safe: ${quotaLine(read)} ${UNPROVEN}\n`);
 }
 
-async function init(values: Values, ctx: Context): Promise<Result> {
+async function initWeb(values: Values, ctx: Context): Promise<Result> {
+  if (values['api-key-stdin'] === true) {
+    throw usage('--web cannot be combined with --api-key-stdin');
+  }
+  const defaultSafe = typeof values.safe === 'string' ? safeOf(values.safe, '--safe') : undefined;
+  const res = await runWebAuth({
+    noOpen: values['no-open'] === true,
+    defaultSafe,
+    ioErr: (t) => { ctx.io.err(t); },
+  });
+  return { data: res, text: [formatWebAuthLine(res)] };
+}
+
+function writeSummaryLines(ctx: Context, path: string, lines: string[]): void {
+  for (const line of [`Saved: ${path}`, ...lines]) {
+    if (ctx.json) ctx.io.err(`safe: ${line}\n`);
+    else ctx.io.out(`${line}\n`);
+  }
+}
+
+async function initLocal(values: Values, ctx: Context): Promise<Result> {
   const path = configPath();
   const saved = configForInit();
   const set = await given(values, ctx, saved.config);
@@ -158,13 +179,18 @@ async function init(values: Values, ctx: Context): Promise<Result> {
   const lines = summary(saved, next);
   await confirm(saved, lines, ctx, path);
   saveConfig(next);
-  for (const line of [`Saved: ${path}`, ...lines]) {
-    if (ctx.json) ctx.io.err(`safe: ${line}\n`);
-    else ctx.io.out(`${line}\n`);
-  }
+  if (set.apiKey !== undefined) clearApiKeySource();
+  writeSummaryLines(ctx, path, lines);
   await showQuota(ctx.io);
   return { data: { path, apiKey: next.apiKey === undefined ? 'not set' : 'set',
     safe: next.safe ?? null }, text: [] };
+}
+
+async function init(values: Values, ctx: Context): Promise<Result> {
+  if (values['no-open'] === true && values.web !== true) {
+    throw usage('--no-open requires --web');
+  }
+  return values.web === true ? initWeb(values, ctx) : initLocal(values, ctx);
 }
 
 export const INIT: Command = {
@@ -177,5 +203,11 @@ export const INIT: Command = {
         'without --safe.' },
     safe: { type: 'string', description: 'The default Safe of the commands that do not write; ' +
       'ask nothing. Keeps the saved key without --api-key-stdin.' },
+    web: { type: 'boolean',
+      description: 'Open a one-shot localhost browser page (127.0.0.1) to paste, verify, and ' +
+        'store the API key without exposing it to the terminal or agent.' },
+    'no-open': { type: 'boolean',
+      description: 'With --web: print the local setup URL without opening the browser ' +
+        'automatically.' },
   },
 };

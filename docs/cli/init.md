@@ -21,6 +21,8 @@ Save the API key and a default Safe for the commands that do not write. There is
 Options:
   --api-key-stdin  Read the API key from stdin, one line; ask nothing. Keeps the saved Safe without --safe.
   --safe <value>   The default Safe of the commands that do not write; ask nothing. Keeps the saved key without --api-key-stdin.
+  --web            Open a one-shot localhost browser page (127.0.0.1) to paste, verify, and store the API key without exposing it to the terminal or agent.
+  --no-open        With --web: print the local setup URL without opening the browser automatically.
 
 Global options:
   --json  Print exactly one JSON object on stdout.

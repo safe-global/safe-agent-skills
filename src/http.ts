@@ -1,4 +1,5 @@
 import { setTimeout as sleep } from 'node:timers/promises';
+import { readStoredApiKey } from './auth-web.ts';
 import { TOKEN_RE, config, configPath } from './config.ts';
 import { CliError } from './errors.ts';
 import type { ErrorCode } from './errors.ts';
@@ -51,10 +52,11 @@ type Wait = { ms: number; text: string };
 type Rule = { code: ErrorCode; hint: string };
 
 const note = (line: string) => void process.stderr.write(`safe: ${escapeUnsafe(line, false)}\n`);
-/** The API key: SAFE_API_KEY when set and not empty, else the key of the config. */
+/** The API key: SAFE_API_KEY when set, else config.json, else api-key-source.json vault. */
 export function apiKey(): string | undefined {
   const key = process.env.SAFE_API_KEY;
-  return key !== undefined && key !== '' ? key : config().apiKey;
+  if (key !== undefined && key !== '') return key;
+  return config().apiKey ?? readStoredApiKey();
 }
 const usage = (message: string | readonly string[]) => new CliError('usage', message);
 const aborted = (p: Prepared) =>
