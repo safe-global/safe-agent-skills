@@ -33,8 +33,9 @@ user try them. Work in the current folder, do the steps in order, and tell the u
    one at https://app.safe.global: connect the wallet, select Sepolia, and pay for the creation
    now, because the skills need a deployed Safe. Show the Safe with the read-safe-state skill.
 5. Follow the register-delegate skill: create the proposer key, give the user its address, and
-   let the user add it in Safe{Wallet} (Settings, Setup, Proposers, Add proposer). Check it with
-   `proposer list`.
+   let the user add it in Safe{Wallet} at https://app.safe.global (Settings, Setup, Proposers,
+   Add proposer). A staging or preview build of Safe{Wallet} writes to other services, which
+   the skills do not read. Check it with `proposer list`.
 6. Offer a first proposal with the propose-transaction skill, for example 0 ETH to the wallet
    of the user. Make a dry run, show its summary, and send only when the user says yes. The user
    confirms and executes it in Safe{Wallet}.
