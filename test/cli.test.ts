@@ -507,7 +507,7 @@ function expectedReadAndOpsCommands() {
       opt('name', 'string', true)] },
     { name: 'profile list', summary: 'string', writes: false, preview: null, options: [] },
     { name: 'mcp', summary: 'string', writes: false, preview: null, options: [
-      opt('allow-writes', 'boolean')] },
+      opt('allow-writes', 'boolean'), opt('all-tools', 'boolean')] },
   ];
 }
 

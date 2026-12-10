@@ -17,6 +17,7 @@ Run a stdio Model Context Protocol (MCP) server exposing safe CLI commands as ty
 
 Options:
   --allow-writes  Also expose write commands (tx propose, proposer add/remove). Default: read-only tools only.
+  --all-tools     Expose all CLI subcommands instead of only the primary agent workflow tools.
 
 Global options:
   --json  Print exactly one JSON object on stdout.

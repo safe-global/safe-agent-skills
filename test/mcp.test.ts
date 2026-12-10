@@ -32,9 +32,14 @@ test('mcpTools excludes write commands by default and includes them with allowWr
 });
 
 test('handleMcpMessage serves initialize, ping, tools/list, and tools/call', async () => {
-  const init = await handleMcpMessage(
+  const initLatest = await handleMcpMessage(
     { jsonrpc: '2.0', id: 1, method: 'initialize', params: {} }, COMMANDS, false, runner);
-  assert.equal((init?.result as { protocolVersion: string }).protocolVersion, '2024-11-05');
+  assert.equal((initLatest?.result as { protocolVersion: string }).protocolVersion, '2025-06-18');
+
+  const initCompat = await handleMcpMessage(
+    { jsonrpc: '2.0', id: 11, method: 'initialize', params: { protocolVersion: '2024-11-05' } },
+    COMMANDS, false, runner);
+  assert.equal((initCompat?.result as { protocolVersion: string }).protocolVersion, '2024-11-05');
 
   const notif = await handleMcpMessage(
     { jsonrpc: '2.0', method: 'notifications/initialized' }, COMMANDS, false, runner);
@@ -249,4 +254,52 @@ test('MCP 2.0 serves all 5 institutional workflow prompts', async () => {
     params: { name: 'incident-pause', arguments: { chain: 'eth' } },
   }, COMMANDS, false, runner);
   assert.equal((pMissing?.error as { code: number }).code, -32602);
+});
+
+test('MCP curates primary tools by default and sets tool annotations', () => {
+  const curated = mcpTools(COMMANDS, false, false);
+  const full = mcpTools(COMMANDS, false, true);
+  assert.ok(curated.length <= 14, `expected curated <= 14 tools, got ${curated.length}`);
+  assert.ok(full.length > 25, `expected full > 25 tools, got ${full.length}`);
+  const briefTool = curated.find((t) => t.name === 'safe_brief');
+  assert.equal(briefTool?.annotations.readOnlyHint, true);
+
+  const rw = mcpTools(COMMANDS, true, false);
+  const confirm = rw.find((t) => t.name === 'safe_tx_propose_confirm');
+  assert.ok(confirm !== undefined);
+  assert.equal(confirm.annotations.destructiveHint, true);
+  assert.ok(confirm.inputSchema.required.includes('expect-hash'));
+});
+
+test('safe_tx_propose_confirm pins expect-hash and strips dry-run', async () => {
+  const unpinned = await handleMcpMessage({
+    jsonrpc: '2.0', id: 90, method: 'tools/call',
+    params: {
+      name: 'safe_tx_propose_confirm',
+      arguments: { chain: 'sep', safe: '0x0000000000000000000000000000000000000001', note: 'x' },
+    },
+  }, COMMANDS, true, runner);
+  assert.equal((unpinned?.error as { code: number }).code, -32602);
+
+  const seen: string[][] = [];
+  const mockRunner: McpRunner = (argv) => {
+    seen.push(argv);
+    return Promise.resolve({ code: 0, stdout: '{"ok":true}\n', stderr: '' });
+  };
+  const hash = `0x${'ab'.repeat(32)}`;
+  const okConfirm = await handleMcpMessage({
+    jsonrpc: '2.0', id: 91, method: 'tools/call',
+    params: {
+      name: 'safe_tx_propose_confirm',
+      arguments: {
+        chain: 'sep', safe: '0x0000000000000000000000000000000000000001',
+        note: 'pay', nonce: '5', 'dry-run': true, 'expect-hash': hash,
+      },
+    },
+  }, COMMANDS, true, mockRunner);
+  assert.equal((okConfirm?.result as { isError: boolean }).isError, false);
+  const argv = seen[0];
+  assert.ok(argv !== undefined);
+  assert.ok(argv.includes('--yes') && argv.includes('--expect-hash'));
+  assert.ok(!argv.includes('--dry-run'));
 });

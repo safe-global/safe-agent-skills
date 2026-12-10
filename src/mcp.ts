@@ -8,6 +8,13 @@ import { VERSION } from './version.ts';
 
 export type { McpRunner };
 
+type McpToolAnnotations = {
+  readOnlyHint: boolean;
+  destructiveHint: boolean;
+  idempotentHint: boolean;
+  openWorldHint: boolean;
+};
+
 export type McpTool = {
   name: string;
   description: string;
@@ -17,11 +24,36 @@ export type McpTool = {
     required: string[];
     additionalProperties: false;
   };
+  annotations: McpToolAnnotations;
   _meta?: Record<string, unknown>;
 };
 
-const PROTOCOL_VERSION = '2024-11-05';
+const LATEST_PROTOCOL = '2025-06-18';
+const SUPPORTED_PROTOCOLS = new Set(['2025-06-18', '2025-03-26', '2024-11-05']);
+const MAX_IN_FLIGHT = 16;
+const HASH_RE = /^0x[0-9a-fA-F]{64}$/;
 const EXCLUDED = new Set(['mcp', 'init', 'proposer setup', 'tx approve-plan']);
+const PRIMARY_COMMANDS = new Set([
+  'manifest', 'auth status', 'status', 'brief', 'prepare', 'queue', 'balances',
+  'owner safes', 'tx verify', 'tx propose',
+]);
+const LOCAL_MUTATE = new Set([
+  'label set', 'label remove', 'profile add', 'profile use', 'profile remove',
+]);
+
+const READ_ANNOT: McpToolAnnotations = {
+  readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true,
+};
+const LOCAL_READ_ANNOT: McpToolAnnotations = {
+  readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false,
+};
+const ONBOARD_ANNOT: McpToolAnnotations = {
+  readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true,
+};
+const WRITE_ANNOT: McpToolAnnotations = {
+  readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true,
+};
+
 const AUTH_SETUP_TOOL: McpTool = {
   name: 'safe_auth_setup',
   description: 'Start a one-shot localhost (127.0.0.1) browser handoff so the user can paste ' +
@@ -38,6 +70,7 @@ const AUTH_SETUP_TOOL: McpTool = {
     required: [],
     additionalProperties: false,
   },
+  annotations: ONBOARD_ANNOT,
 };
 
 const PROPOSER_SETUP_TOOL: McpTool = {
@@ -58,6 +91,7 @@ const PROPOSER_SETUP_TOOL: McpTool = {
     required: ['chain'],
     additionalProperties: false,
   },
+  annotations: ONBOARD_ANNOT,
 };
 
 const REVIEW_DASHBOARD_TOOL: McpTool = {
@@ -73,6 +107,7 @@ const REVIEW_DASHBOARD_TOOL: McpTool = {
     required: [],
     additionalProperties: false,
   },
+  annotations: READ_ANNOT,
   _meta: {
     ui: { resourceUri: REVIEW_APP_URI },
     'com.google.antigravity/ui': {
@@ -84,25 +119,7 @@ const REVIEW_DASHBOARD_TOOL: McpTool = {
   },
 };
 
-const PROPOSE_CONFIRM_TOOL: McpTool = {
-  name: 'safe_tx_propose_confirm',
-  description: 'App-only human-confirmed proposal submission (hidden from LLM).',
-  inputSchema: {
-    type: 'object',
-    properties: {
-      chain: { type: 'string', description: 'Chain slug.' },
-      safe: { type: 'string', description: 'Safe address.' },
-      to: { type: 'string', description: 'Target address.' },
-      value: { type: 'string', description: 'Value in wei.' },
-      data: { type: 'string', description: 'Calldata hex.' },
-      note: { type: 'string', description: 'Proposal note.' },
-    },
-    required: [],
-    additionalProperties: false,
-  },
-  _meta: { ui: { visibility: ['app'] } },
-};
-
+const PROPOSE_CONFIRM_NAME = 'safe_tx_propose_confirm';
 const toolNameOf = (cmdName: string) => `safe_${cmdName.replaceAll(' ', '_').replaceAll('-', '_')}`;
 
 function optionSchema(opt: Option): Record<string, unknown> {
@@ -111,6 +128,20 @@ function optionSchema(opt: Option): Record<string, unknown> {
     return { type: 'array', items: { type: 'string' }, description: opt.description };
   }
   return { type: 'string', description: opt.description };
+}
+
+function annotationsFor(c: Command): McpToolAnnotations {
+  if (c.writes) return WRITE_ANNOT;
+  if (LOCAL_MUTATE.has(c.name)) {
+    return {
+      readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false,
+    };
+  }
+  if (c.name === 'manifest' || c.name === 'auth status' || c.name === 'label list' ||
+    c.name === 'profile list') {
+    return LOCAL_READ_ANNOT;
+  }
+  return READ_ANNOT;
 }
 
 function commandTool(c: Command): McpTool {
@@ -129,24 +160,48 @@ function commandTool(c: Command): McpTool {
     name,
     description: c.summary,
     inputSchema: { type: 'object', properties, required, additionalProperties: false },
+    annotations: annotationsFor(c),
     ...meta,
   };
 }
 
-/** Builds MCP tool definitions from the CLI command registry. */
-export function mcpTools(commands: Command[], allowWrites: boolean): McpTool[] {
+function buildProposeConfirmTool(commands: Command[]): McpTool {
+  const cmd = commands.find((c) => c.name === 'tx propose');
+  const properties: Record<string, unknown> = {};
+  for (const [name, opt] of Object.entries(cmd?.options ?? {})) {
+    if (name !== 'dry-run' && name !== 'yes') properties[name] = optionSchema(opt);
+  }
+  return {
+    name: PROPOSE_CONFIRM_NAME,
+    description: 'App-only human-confirmed proposal submission pinned to expect-hash.',
+    inputSchema: {
+      type: 'object',
+      properties,
+      required: ['chain', 'safe', 'note', 'expect-hash'],
+      additionalProperties: false,
+    },
+    annotations: WRITE_ANNOT,
+    _meta: { ui: { visibility: ['app'] } },
+  };
+}
+
+function visibleCommands(commands: Command[], allowWrites: boolean, allTools: boolean): Command[] {
+  return commands.filter((c) =>
+    !EXCLUDED.has(c.name) && (allowWrites || !c.writes) &&
+    (allTools || PRIMARY_COMMANDS.has(c.name)));
+}
+
+/** Builds MCP tool definitions from the CLI command registry (curated primary tools by default). */
+export function mcpTools(
+  commands: Command[], allowWrites: boolean, allTools = false,
+): McpTool[] {
   const custom = [
     REVIEW_DASHBOARD_TOOL,
     AUTH_SETUP_TOOL,
     PROPOSER_SETUP_TOOL,
-    ...(allowWrites ? [PROPOSE_CONFIRM_TOOL] : []),
+    ...(allowWrites ? [buildProposeConfirmTool(commands)] : []),
   ];
-  return [
-    ...custom,
-    ...commands
-      .filter((c) => !EXCLUDED.has(c.name) && (allowWrites || !c.writes))
-      .map(commandTool),
-  ];
+  return [...custom, ...visibleCommands(commands, allowWrites, allTools).map(commandTool)];
 }
 
 function pushArg(argv: string[], key: string, val: unknown): void {
@@ -213,7 +268,9 @@ async function runDashboardTool(id: unknown, rawArgs: Record<string, unknown>, r
   });
 }
 
-function proposeConfirmArgv(rawArgs: Record<string, unknown>): string[] {
+function proposeConfirmArgv(rawArgs: Record<string, unknown>): string[] | null {
+  const hash = typeof rawArgs['expect-hash'] === 'string' ? rawArgs['expect-hash'].trim() : '';
+  if (!HASH_RE.test(hash)) return null;
   const argv = ['tx', 'propose', '--json', '--yes'];
   for (const [key, val] of Object.entries(rawArgs)) {
     if (key !== 'dry-run' && key !== 'yes') pushArg(argv, key, val);
@@ -242,24 +299,30 @@ async function callCustomTool(
   if (name === AUTH_SETUP_TOOL.name) return runMcpArgv(id, authSetupArgv(rawArgs), runner);
   if (name === PROPOSER_SETUP_TOOL.name) return runMcpArgv(id, proposerSetupArgv(rawArgs), runner);
   if (name === REVIEW_DASHBOARD_TOOL.name) return runDashboardTool(id, rawArgs, runner);
-  if (name === PROPOSE_CONFIRM_TOOL.name && allowWrites) {
-    return runMcpArgv(id, proposeConfirmArgv(rawArgs), runner);
+  if (name === PROPOSE_CONFIRM_NAME && allowWrites) {
+    const argv = proposeConfirmArgv(rawArgs);
+    if (argv === null) {
+      return jsonRpcError(id, -32602,
+        'safe_tx_propose_confirm requires a 32-byte 0x expect-hash pinned to the reviewed plan');
+    }
+    return runMcpArgv(id, argv, runner);
   }
   return null;
 }
 
-async function callTool(id: unknown, params: Record<string, unknown>, commands: Command[],
-  allowWrites: boolean, runner: McpRunner) {
+type McpOpts = { commands: Command[]; allowWrites: boolean; allTools: boolean; runner: McpRunner };
+
+async function callTool(id: unknown, params: Record<string, unknown>, opts: McpOpts) {
   const name = typeof params.name === 'string' ? params.name : '';
   const rawArgs = isObject(params.arguments) ? params.arguments : {};
-  const custom = await callCustomTool(id, name, rawArgs, allowWrites, runner);
+  const custom = await callCustomTool(id, name, rawArgs, opts.allowWrites, opts.runner);
   if (custom !== null) return custom;
-  const allowed = commands.filter((c) => !EXCLUDED.has(c.name) && (allowWrites || !c.writes));
+  const allowed = visibleCommands(opts.commands, opts.allowWrites, opts.allTools);
   const cmd = allowed.find((c) => toolNameOf(c.name) === name);
   if (cmd === undefined) {
     return jsonRpcError(id, -32602, `unknown or disallowed MCP tool: "${name}"`);
   }
-  return runMcpArgv(id, argsToArgv(cmd, rawArgs), runner);
+  return runMcpArgv(id, argsToArgv(cmd, rawArgs), opts.runner);
 }
 
 function handlePromptGet(id: unknown, params: Record<string, unknown>) {
@@ -275,16 +338,20 @@ async function handleResourceRead(id: unknown, params: Record<string, unknown>, 
   return 'error' in res ? jsonRpcError(id, -32602, res.error) : jsonRpcOk(id, res);
 }
 
-function dispatchMcp(id: unknown, method: string, params: Record<string, unknown>,
-  commands: Command[], allowWrites: boolean) {
+function negotiateProtocol(params: Record<string, unknown>): string {
+  const req = typeof params.protocolVersion === 'string' ? params.protocolVersion : '';
+  return SUPPORTED_PROTOCOLS.has(req) ? req : LATEST_PROTOCOL;
+}
+
+function dispatchMcp(id: unknown, method: string, params: Record<string, unknown>, opts: McpOpts) {
   const staticReplies: Record<string, unknown> = {
     initialize: {
-      protocolVersion: PROTOCOL_VERSION,
+      protocolVersion: negotiateProtocol(params),
       capabilities: { tools: {}, resources: {}, prompts: {} },
       serverInfo: { name: 'safe-cli', version: VERSION },
     },
     ping: {},
-    'tools/list': { tools: mcpTools(commands, allowWrites) },
+    'tools/list': { tools: mcpTools(opts.commands, opts.allowWrites, opts.allTools) },
     'resources/list': { resources: MCP_RESOURCES },
     'resources/templates/list': { resourceTemplates: MCP_RESOURCE_TEMPLATES },
     'prompts/list': { prompts: MCP_PROMPTS },
@@ -300,16 +367,48 @@ function isJsonRpcRequest(raw: unknown): raw is Record<string, unknown> & { meth
 
 /** Handles one parsed JSON-RPC 2.0 MCP message; returns response object or null (notification). */
 export async function handleMcpMessage(
-  raw: unknown, commands: Command[], allowWrites: boolean, runner: McpRunner,
+  raw: unknown, commands: Command[], allowWrites: boolean, runner: McpRunner, allTools = false,
 ): Promise<Record<string, unknown> | null> {
   if (!isJsonRpcRequest(raw)) {
     return jsonRpcError(isObject(raw) ? raw.id : null, -32600, 'invalid JSON-RPC 2.0 request');
   }
   if (!Object.hasOwn(raw, 'id')) return null;
   const params = isObject(raw.params) ? raw.params : {};
-  if (raw.method === 'tools/call') return callTool(raw.id, params, commands, allowWrites, runner);
+  const opts: McpOpts = { commands, allowWrites, allTools, runner };
+  if (raw.method === 'tools/call') return callTool(raw.id, params, opts);
   if (raw.method === 'resources/read') return handleResourceRead(raw.id, params, runner);
-  return dispatchMcp(raw.id, raw.method, params, commands, allowWrites);
+  return dispatchMcp(raw.id, raw.method, params, opts);
+}
+
+function writeReply(reply: Record<string, unknown> | null): void {
+  if (reply !== null) process.stdout.write(`${JSON.stringify(reply)}\n`);
+}
+
+function enqueueLine(
+  line: string, inflight: Set<Promise<void>>, opts: McpOpts,
+): void {
+  const trimmed = line.trim();
+  if (trimmed === '') return;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch {
+    writeReply(jsonRpcError(null, -32700, 'parse error'));
+    return;
+  }
+  if (inflight.size >= MAX_IN_FLIGHT) {
+    const id = isObject(parsed) ? parsed.id : null;
+    writeReply(jsonRpcError(id, -32000, `server busy: MAX_IN_FLIGHT = ${MAX_IN_FLIGHT} reached`));
+    return;
+  }
+  const job = handleMcpMessage(parsed, opts.commands, opts.allowWrites, opts.runner, opts.allTools)
+    .then(writeReply)
+    .catch((e: unknown) => {
+      const id = isObject(parsed) ? parsed.id : null;
+      writeReply(jsonRpcError(id, -32603, e instanceof Error ? e.message : String(e)));
+    })
+    .finally(() => { inflight.delete(job); });
+  inflight.add(job);
 }
 
 /** Creates the `safe mcp` command without circular imports on src/cli.ts. */
@@ -326,25 +425,22 @@ export function createMcpCommand(
       'allow-writes': { type: 'boolean',
         description: 'Also expose write commands (tx propose, proposer add/remove). ' +
           'Default: read-only tools only.' },
+      'all-tools': { type: 'boolean',
+        description: 'Expose all CLI subcommands instead of only the primary agent workflow ' +
+          'tools.' },
     },
     async run(values: Values): Promise<Result> {
-      const allowWrites = values['allow-writes'] === true;
       const commands = getCommands();
-      const runner: McpRunner = (argv) => runMain(argv, commands);
+      const opts: McpOpts = {
+        commands,
+        allowWrites: values['allow-writes'] === true,
+        allTools: values['all-tools'] === true,
+        runner: (argv) => runMain(argv, commands),
+      };
+      const inflight = new Set<Promise<void>>();
       const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
-      for await (const line of rl) {
-        const trimmed = line.trim();
-        if (trimmed === '') continue;
-        let parsed: unknown;
-        try {
-          parsed = JSON.parse(trimmed);
-        } catch {
-          process.stdout.write(`${JSON.stringify(jsonRpcError(null, -32700, 'parse error'))}\n`);
-          continue;
-        }
-        const reply = await handleMcpMessage(parsed, commands, allowWrites, runner);
-        if (reply !== null) process.stdout.write(`${JSON.stringify(reply)}\n`);
-      }
+      for await (const line of rl) enqueueLine(line, inflight, opts);
+      await Promise.allSettled([...inflight]);
       return { data: null, text: [] };
     },
   };

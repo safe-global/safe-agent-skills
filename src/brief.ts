@@ -1,3 +1,5 @@
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { Address } from 'viem';
 import { currentAuthStatus } from './auth.ts';
 import type { Command, Option, Result, Values } from './cli.ts';
@@ -16,6 +18,8 @@ const MAX_BRIEF_CHAINS = 5;
 const DEFAULT_LIMIT = 10;
 const MAX_LIMIT = 25;
 const DEADLINE_MS = 30_000;
+const CACHE_TTL_MS = 24 * 3600 * 1000;
+const MAX_CACHED_SAFES = 64;
 
 export type BriefChainSnapshot = {
   chain: string;
@@ -185,13 +189,61 @@ export function buildBriefEnvelope(opts: {
   };
 }
 
+function validChainList(v: unknown): string[] | undefined {
+  return Array.isArray(v) && v.length > 0 && v.every((c) => typeof c === 'string') ? v : undefined;
+}
+
+function readCachedChains(dir: string, safe: Address, now: number): string[] | undefined {
+  const path = join(dir, 'brief-chains.json');
+  if (!existsSync(path)) return undefined;
+  try {
+    const parsed: unknown = JSON.parse(readFileSync(path, 'utf8'));
+    const entry = isObject(parsed) ? parsed[safe.toLowerCase()] : undefined;
+    if (!isObject(entry) || typeof entry.at !== 'number' || now - entry.at > CACHE_TTL_MS) {
+      return undefined;
+    }
+    return validChainList(entry.chains);
+  } catch {
+    return undefined;
+  }
+}
+
+function writeCachedChains(dir: string, safe: Address, chains: string[], now: number): void {
+  if (chains.length === 0) return;
+  const path = join(dir, 'brief-chains.json');
+  let store: Record<string, { at: number; chains: string[] }> = {};
+  try {
+    const raw: unknown = existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : {};
+    if (isObject(raw)) store = raw as Record<string, { at: number; chains: string[] }>;
+  } catch { store = {}; }
+  store[safe.toLowerCase()] = { at: now, chains };
+  const entries = Object.entries(store);
+  const trimmed = entries.length > MAX_CACHED_SAFES
+    ? Object.fromEntries(entries.slice(entries.length - MAX_CACHED_SAFES)) : store;
+  try {
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    writeFileSync(path, `${JSON.stringify(trimmed)}\n`, { mode: 0o600 });
+  } catch { /* non-fatal cache write */ }
+}
+
+function pickSlugs(
+  explicit: string[] | undefined, dir: string, safe: Address, now: number,
+): string[] | undefined {
+  if (explicit === undefined) return readCachedChains(dir, safe, now);
+  return explicit.length === 1 && explicit[0] === 'all' ? undefined : explicit;
+}
+
 async function brief(values: Values): Promise<Result> {
   const ports = defaultPorts();
   const safe = address(values, 'safe');
   const limit = parseLimit(values.limit);
-  const slugs = resolveSlugs(values);
+  const explicitSlugs = resolveSlugs(values);
+  const slugs = pickSlugs(explicitSlugs, ports.configDir, safe, ports.clock());
   const states = await lookup(safe, slugs);
   const deployed = states.filter((c) => c.status === 'deployed').slice(0, MAX_BRIEF_CHAINS);
+  if (explicitSlugs === undefined || explicitSlugs[0] === 'all') {
+    writeCachedChains(ports.configDir, safe, deployed.map((d) => d.chain), ports.clock());
+  }
   const signal = AbortSignal.timeout(DEADLINE_MS);
   const quotaRead = await readQuota(deployed[0]?.chain, signal);
   const snapshots = await Promise.all(
