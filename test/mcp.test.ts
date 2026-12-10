@@ -192,7 +192,8 @@ test('MCP 2.0 serves ui:// review app and safe:// resources', async () => {
   }, COMMANDS, false, runner);
   const stEntry = (statusRead?.result as { contents: { text: string }[] }).contents[0];
   assert.ok(stEntry !== undefined);
-  assert.ok('auth' in (JSON.parse(stEntry.text) as Record<string, unknown>));
+  const stJson = JSON.parse(stEntry.text) as Record<string, unknown>;
+  assert.ok('auth' in stJson && 'onboarding' in stJson);
 
   const seen: string[][] = [];
   const mockRunner: McpRunner = (argv) => {
@@ -222,8 +223,16 @@ test('MCP 2.0 serves all 5 institutional workflow prompts', async () => {
     { jsonrpc: '2.0', id: 16, method: 'prompts/list', params: {} }, COMMANDS, false, runner);
   const pNames = (pList?.result as { prompts: { name: string }[] }).prompts.map((p) => p.name);
   assert.deepEqual(pNames, [
-    'review-queue', 'prepare-transfer', 'audit-governance', 'verify-hardware-tx', 'incident-pause',
+    'onboard', 'review-queue', 'prepare-transfer', 'audit-governance', 'verify-hardware-tx',
+    'incident-pause',
   ]);
+
+  const obGet = await handleMcpMessage({
+    jsonrpc: '2.0', id: 161, method: 'prompts/get',
+    params: { name: 'onboard', arguments: {} },
+  }, COMMANDS, false, runner);
+  const obMsg = (obGet?.result as { messages: { content: { text: string } }[] }).messages[0];
+  assert.ok(obMsg?.content.text.includes('safe_auth_setup'));
 
   const safeAddr = '0x0000000000000000000000000000000000000001';
   const pGet = await handleMcpMessage({
@@ -231,7 +240,7 @@ test('MCP 2.0 serves all 5 institutional workflow prompts', async () => {
     params: { name: 'review-queue', arguments: { chain: 'eth', safe: safeAddr } },
   }, COMMANDS, false, runner);
   const pMsg = (pGet?.result as { messages: { content: { text: string } }[] }).messages[0];
-  assert.ok((pMsg?.content.text ?? '').includes(`safe://eth/${safeAddr}/brief`));
+  assert.ok(pMsg?.content.text.includes(`safe://eth/${safeAddr}/brief`));
 
   const pMissing = await handleMcpMessage({
     jsonrpc: '2.0', id: 18, method: 'prompts/get',

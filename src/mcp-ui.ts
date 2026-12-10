@@ -110,6 +110,15 @@ export const MCP_RESOURCE_TEMPLATES: McpResourceTemplate[] = [
 
 export const MCP_PROMPTS: McpPrompt[] = [
   {
+    name: 'onboard',
+    description: 'Drive end-to-end zero-leak Safe onboarding: API key setup, Safe discovery ' +
+      '& brief, and optional vault-backed proposer setup.',
+    arguments: [
+      { name: 'safe', description: 'Optional Safe address if already known.', required: false },
+      { name: 'chain', description: 'Optional chain slug (e.g. sep, eth).', required: false },
+    ],
+  },
+  {
     name: 'review-queue',
     description: 'Inspect pending Safe queue transactions with simulation, guard checks, ' +
       'injection scanning, and EIP-712 hardware-wallet hash verification.',
@@ -429,11 +438,34 @@ async function readSafeTemplateResource(
   return { contents: [{ uri, mimeType: 'application/json', text }] };
 }
 
+function onboardingState(configured: boolean, defaultSafe: string | null) {
+  if (!configured) {
+    return {
+      step: 1, status: 'needs_api_key', nextTool: 'safe_auth_setup',
+      nextHint: 'Run safe_auth_setup to store and verify your Safe API key via browser handoff.',
+    };
+  }
+  if (defaultSafe === null) {
+    return {
+      step: 2, status: 'needs_safe', nextTool: 'safe_owner_safes',
+      nextHint: 'Load or discover your Safe (safe_owner_safes / safe_profile_add) and run ' +
+        'safe_brief.',
+    };
+  }
+  return {
+    step: 3, status: 'ready_for_brief_or_proposer', nextTool: 'safe_brief',
+    nextHint: 'Run safe_brief to inspect chains/queue, or safe_proposer_setup to authorize ' +
+      'an agent proposer.',
+  };
+}
+
 async function readStaticSafeResource(uri: string, runner: McpRunner): Promise<string | null> {
   if (uri === 'safe://status') {
+    const auth = currentAuthStatus();
+    const defaultSafe = configForInit().config.safe ?? null;
     return JSON.stringify({
-      version: VERSION, auth: currentAuthStatus(),
-      defaultSafe: configForInit().config.safe ?? null,
+      version: VERSION, auth, defaultSafe,
+      onboarding: onboardingState(auth.configured, defaultSafe),
     }, null, 2);
   }
   if (uri === 'safe://auth') return JSON.stringify(currentAuthStatus(), null, 2);
@@ -462,6 +494,21 @@ const argStr = (args: Record<string, unknown>, key: string) =>
   (typeof args[key] === 'string' ? args[key].trim() : '');
 
 const PROMPT_BUILDERS: Record<string, (a: Record<string, unknown>) => string | null> = {
+  onboard: (args) => {
+    const safe = argStr(args, 'safe');
+    const chain = argStr(args, 'chain');
+    const target = safe === '' ? 'the user Safe' : `Safe ${safe}`;
+    const scope = chain === '' ? '' : ` on ${chain}`;
+    return [
+      `Onboard the user to Safe CLI for ${target}${scope} using the agent-native zero-leak flow:`,
+      '1. Read safe://status to check onboarding.step (never ask the user to paste keys in chat).',
+      '2. If API key is missing, call safe_auth_setup to open the 127.0.0.1 browser handoff.',
+      '3. Once authenticated, discover or load their Safe (safe_owner_safes / safe_brief) and ' +
+        'save a profile/labels if helpful.',
+      '4. If they want the agent to draft & propose transactions, call safe_proposer_setup so ' +
+        'they create a vault-backed proposer key and sign with their owner wallet.',
+    ].join('\n');
+  },
   'review-queue': (args) => {
     const [chain, safe] = [argStr(args, 'chain'), argStr(args, 'safe')];
     if (chain === '' || safe === '') return null;
