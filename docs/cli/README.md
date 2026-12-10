@@ -21,8 +21,12 @@ Transaction Builder files, see the [examples](../../examples/).
 | [`safe tx build`](tx-build.md) | Build one Safe transaction from a Transaction Builder JSON file; several calls become a MultiSendCallOnly batch. | no |
 | [`safe tx owner`](tx-owner.md) | Build a Safe transaction that changes the owners or the threshold, from the state of the Safe on the chain. | no |
 | [`safe tx simulate`](tx-simulate.md) | Simulate a Safe transaction on the current chain state; no signature needed. | no |
+| [`safe tx decode`](tx-decode.md) | Decode calldata or a Transaction Builder file and show structural warnings. Read only. | no |
 | [`safe status`](status.md) | Show the chains where a Safe is deployed, its state on each, and the API quota. | no |
 | [`safe queue`](queue.md) | Show the pending queue of a Safe, or one transaction, decoded: calls, batches, nested Safes and token amounts. Read only. | no |
+| [`safe balances`](balances.md) | Show native and ERC-20 token balances of a Safe on one or more chains. Read only. | no |
+| [`safe history`](history.md) | Show executed transactions of a Safe (multisig, module and incoming transfers). Read only. | no |
+| [`safe owner safes`](owner-safes.md) | List the Safes of an owner address on one or more chains. Read only. | no |
 | [`safe export setup`](export-setup.md) | Write the onchain setup of a Safe on each chain, and where the chains differ, as YAML. | no |
 
 | Exit code | Meaning |

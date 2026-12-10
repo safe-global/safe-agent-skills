@@ -6,15 +6,19 @@ import { isEntry } from './lib.ts';
 import { config, configPath } from './config.ts';
 import { CliError, EXIT } from './errors.ts';
 import { escapeLine, escapeUnsafe } from './escape.ts';
+import { BALANCES } from './balances.ts';
 import { BUILD } from './build.ts';
 import { EXPORT_SETUP } from './export.ts';
+import { HISTORY } from './history.ts';
 import { INIT } from './init.ts';
+import { OWNER_SAFES } from './owner-safes.ts';
 import { OWNER } from './owner.ts';
 import { TX_PROPOSE } from './propose.ts';
 import { PROPOSER_COMMANDS } from './proposer.ts';
 import { QUEUE } from './queue.ts';
 import { SIMULATE } from './simulate.ts';
 import { STATUS } from './status.ts';
+import { TX_DECODE } from './tx-decode.ts';
 import { VERSION } from './version.ts';
 
 export type Option = { type: 'string' | 'boolean'; description: string;
@@ -304,7 +308,8 @@ export const COMMANDS: Command[] = [{
     const data = manifest(COMMANDS);
     return Promise.resolve({ data, text: JSON.stringify(data, null, 2).split('\n') });
   },
-}, INIT, TX_PROPOSE, ...PROPOSER_COMMANDS, BUILD, OWNER, SIMULATE, STATUS, QUEUE, EXPORT_SETUP];
+}, INIT, TX_PROPOSE, ...PROPOSER_COMMANDS, BUILD, OWNER, SIMULATE, TX_DECODE, STATUS, QUEUE,
+BALANCES, HISTORY, OWNER_SAFES, EXPORT_SETUP];
 
 /** Asks on output and reads one line; hidden: the typed text is not echoed. The end of the
  * input and Ctrl-C give null. */
