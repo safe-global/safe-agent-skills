@@ -1,8 +1,8 @@
 import { createInterface } from 'node:readline';
 import type { Command, Option, Result, Values } from './cli.ts';
 import { MCP_PROMPTS, MCP_RESOURCES, MCP_RESOURCE_TEMPLATES, REVIEW_APP_URI, UI_TOOLS,
-  getMcpPrompt, readFleetJson, readMcpResource } from './mcp-app.ts';
-import type { McpRunner } from './mcp-app.ts';
+  getMcpPrompt, readFleetJson, readMcpResource } from './mcp-ui.ts';
+import type { McpRunner } from './mcp-ui.ts';
 import { isObject } from './rpc.ts';
 import { VERSION } from './version.ts';
 
@@ -21,7 +21,7 @@ export type McpTool = {
 };
 
 const PROTOCOL_VERSION = '2024-11-05';
-const EXCLUDED = new Set(['mcp', 'init', 'proposer setup']);
+const EXCLUDED = new Set(['mcp', 'init', 'proposer setup', 'tx approve-plan']);
 const AUTH_SETUP_TOOL: McpTool = {
   name: 'safe_auth_setup',
   description: 'Start a one-shot localhost (127.0.0.1) browser handoff so the user can paste ' +

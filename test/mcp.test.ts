@@ -122,10 +122,19 @@ test('MCP 2.0 advertises resources/prompts and attaches UI _meta', async () => {
   const caps = (init?.result as { capabilities: Record<string, unknown> }).capabilities;
   assert.ok('tools' in caps && 'resources' in caps && 'prompts' in caps);
 
+  const ro = mcpTools(COMMANDS, false);
+  assert.ok(ro.some((t) => t.name === 'safe_auth_status'));
+  assert.ok(ro.some((t) => t.name === 'safe_brief'));
+  assert.ok(ro.some((t) => t.name === 'safe_prepare'));
+  assert.equal(ro.some((t) => t.name === 'safe_tx_approve_plan'), false);
+
   const rw = mcpTools(COMMANDS, true);
-  for (const name of ['safe_queue', 'safe_tx_verify', 'safe_tx_propose']) {
+  assert.equal(rw.some((t) => t.name === 'safe_tx_approve_plan'), false);
+  for (const name of [
+    'safe_queue', 'safe_tx_verify', 'safe_tx_propose', 'safe_brief', 'safe_prepare',
+  ]) {
     const tool = rw.find((t) => t.name === name);
-    assert.deepEqual(tool?._meta, { ui: { resourceUri: 'ui://safe-cli/review-app.html' } });
+    assert.deepEqual(tool?._meta, { ui: { resourceUri: 'ui://safe/tx-review' } });
   }
 });
 
@@ -153,51 +162,68 @@ test('MCP 2.0 serves ui:// review app and safe:// resources', async () => {
   const resList = await handleMcpMessage(
     { jsonrpc: '2.0', id: 11, method: 'resources/list', params: {} }, COMMANDS, false, runner);
   const uris = (resList?.result as { resources: { uri: string }[] }).resources.map((r) => r.uri);
-  assert.deepEqual(uris, ['ui://safe-cli/review-app.html', 'safe://fleet', 'safe://policy']);
+  assert.deepEqual(uris, [
+    'ui://safe/tx-review', 'safe://status', 'safe://auth', 'safe://profiles',
+    'safe://labels', 'safe://policy', 'safe://fleet',
+  ]);
 
   const tmplList = await handleMcpMessage(
     { jsonrpc: '2.0', id: 12, method: 'resources/templates/list', params: {} },
     COMMANDS, false, runner);
   const tmpls = (tmplList?.result as { resourceTemplates: { uriTemplate: string }[] })
     .resourceTemplates.map((t) => t.uriTemplate);
-  assert.deepEqual(tmpls, ['safe://{chain}/{safe}/queue', 'safe://{chain}/{safe}/balances']);
+  assert.deepEqual(tmpls, [
+    'safe://{chain}/{safe}/brief', 'safe://{chain}/{safe}/queue', 'safe://{chain}/{safe}/balances',
+  ]);
 
   const uiRead = await handleMcpMessage({
     jsonrpc: '2.0', id: 13, method: 'resources/read',
-    params: { uri: 'ui://safe-cli/review-app.html' },
+    params: { uri: 'ui://safe/tx-review' },
   }, COMMANDS, false, runner);
   const uiContent = (uiRead?.result as { contents: { mimeType: string; text: string }[] })
     .contents[0];
   assert.ok(uiContent !== undefined);
   assert.equal(uiContent.mimeType, 'text/html;profile=mcp-app');
   assert.ok(uiContent.text.includes('ui/initialize'));
+  assert.ok(uiContent.text.includes('Prompt-Injection Alert'));
+
+  const statusRead = await handleMcpMessage({
+    jsonrpc: '2.0', id: 131, method: 'resources/read', params: { uri: 'safe://status' },
+  }, COMMANDS, false, runner);
+  const stEntry = (statusRead?.result as { contents: { text: string }[] }).contents[0];
+  assert.ok(stEntry !== undefined);
+  assert.ok('auth' in (JSON.parse(stEntry.text) as Record<string, unknown>));
 
   const seen: string[][] = [];
   const mockRunner: McpRunner = (argv) => {
     seen.push(argv);
     return Promise.resolve({ code: 0, stdout: '{"ok":true,"data":[]}\n', stderr: '' });
   };
-  const qRead = await handleMcpMessage({
+  const bRead = await handleMcpMessage({
     jsonrpc: '2.0', id: 14, method: 'resources/read',
-    params: { uri: 'safe://eth/0x0000000000000000000000000000000000000001/queue' },
+    params: { uri: 'safe://eth/0x0000000000000000000000000000000000000001/brief' },
   }, COMMANDS, false, mockRunner);
-  const qContent = (qRead?.result as { contents: { mimeType: string }[] }).contents[0];
-  assert.equal(qContent?.mimeType, 'application/json');
+  const bContent = (bRead?.result as { contents: { mimeType: string }[] }).contents[0];
+  assert.equal(bContent?.mimeType, 'application/json');
   assert.deepEqual(seen[0], [
-    'queue', '--chain', 'eth', '--safe', '0x0000000000000000000000000000000000000001', '--json',
+    'brief', '--chain', 'eth', '--safe', '0x0000000000000000000000000000000000000001', '--json',
   ]);
+});
 
+test('MCP 2.0 rejects unknown safe:// resource URI with -32602', async () => {
   const badUri = await handleMcpMessage({
     jsonrpc: '2.0', id: 15, method: 'resources/read', params: { uri: 'safe://nope' },
-  }, COMMANDS, false, mockRunner);
+  }, COMMANDS, false, runner);
   assert.equal((badUri?.error as { code: number }).code, -32602);
 });
 
-test('MCP 2.0 serves review-queue, audit-governance, and incident-pause prompts', async () => {
+test('MCP 2.0 serves all 5 institutional workflow prompts', async () => {
   const pList = await handleMcpMessage(
     { jsonrpc: '2.0', id: 16, method: 'prompts/list', params: {} }, COMMANDS, false, runner);
   const pNames = (pList?.result as { prompts: { name: string }[] }).prompts.map((p) => p.name);
-  assert.deepEqual(pNames, ['review-queue', 'audit-governance', 'incident-pause']);
+  assert.deepEqual(pNames, [
+    'review-queue', 'prepare-transfer', 'audit-governance', 'verify-hardware-tx', 'incident-pause',
+  ]);
 
   const safeAddr = '0x0000000000000000000000000000000000000001';
   const pGet = await handleMcpMessage({
@@ -205,7 +231,7 @@ test('MCP 2.0 serves review-queue, audit-governance, and incident-pause prompts'
     params: { name: 'review-queue', arguments: { chain: 'eth', safe: safeAddr } },
   }, COMMANDS, false, runner);
   const pMsg = (pGet?.result as { messages: { content: { text: string } }[] }).messages[0];
-  assert.ok((pMsg?.content.text ?? '').includes(`safe://eth/${safeAddr}/queue`));
+  assert.ok((pMsg?.content.text ?? '').includes(`safe://eth/${safeAddr}/brief`));
 
   const pMissing = await handleMcpMessage({
     jsonrpc: '2.0', id: 18, method: 'prompts/get',
