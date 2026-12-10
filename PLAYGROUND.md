@@ -1,41 +1,51 @@
 # Try the Safe agent skills
 
-This branch holds the skills before their release. Test them as a new user: you need nothing
-from the Safe team.
+Give this page to your AI agent (Claude Code, Codex, Cursor or another one) in an empty folder,
+and say: "Set me up with this page." Then answer its questions. You need a browser wallet
+(MetaMask, Rabby or another one) with a little Sepolia ETH from a faucet.
 
-## What you need
+## For the agent
 
-- An AI agent that reads skills: Claude Code, Codex, Cursor, Antigravity or another one.
-- Node.js 24 or later. Your agent can check it for you.
-- A browser wallet (MetaMask, Rabby or another one) with a little Sepolia ETH from a faucet.
+Set up the Safe agent skills of the `testing` branch for this user, on Sepolia, then help the
+user try them. Work in the current folder, do the steps in order, and tell the user what you do.
 
-## Steps
-
-1. Create an API key: sign in at https://developer.safe.global, and create a key in API Keys.
-2. If you have no Safe on Sepolia: open https://app.safe.global, connect your wallet, select
-   Sepolia, and create a Safe with your wallet as the owner. Pay for the creation now, not
-   later: the skills need a deployed Safe.
-3. Install the skills in a new folder, and give them the key:
+1. Run `node --version`. The skills need Node.js 24 or later, and their scripts need bash, curl
+   and jq. If one is missing or too old, tell the user, and install it only after the user
+   agrees.
+2. Install the skills:
 
    ```sh
-   mkdir safe-playground && cd safe-playground
-   npx skills add https://github.com/safe-global/safe-agent-skills/tree/testing
-   export SAFE_API_KEY=<your key>
+   npx -y skills add https://github.com/safe-global/safe-agent-skills/tree/testing --all
    ```
 
-   The installer asks for which agents to install. Claude Code can use the plugin instead:
-   `/plugin marketplace add safe-global/safe-agent-skills@testing`, then
-   `/plugin install safe@safe-agent-skills`.
+   The files go to `.agents/skills/`, with links for other agents such as `.claude/skills/`. Read
+   the four `SKILL.md` files (read-safe-state, decode-and-explain, register-delegate,
+   propose-transaction) and follow them, also when your agent loads new skills only at its next
+   start. Run the commands of a skill from its folder.
+3. Ask the user to sign in at https://developer.safe.global, create an API key, and paste it to
+   you. Save it once, from a skill folder. The CLI and the scripts then read it:
 
-4. Start your agent in the same terminal and folder. A desktop app needs `SAFE_API_KEY` in its
-   environment. Then ask the agent, for example:
+   ```sh
+   printf '%s\n' '<the key>' | node safe.mjs init --api-key-stdin
+   ```
 
-   - "Show me my Safe 0x… on Sepolia."
-   - "I want you to propose transactions to my Safe. Set it up." The agent makes a proposer
-     key. You add its address in Safe{Wallet}: Settings, Setup, Proposers, Add proposer.
-   - "Propose to send 0 ETH to my wallet on Sepolia, with the note 'First test'." Then confirm
-     and execute it in Safe{Wallet}.
-   - "Explain the pending transactions of my Safe."
+4. Ask the user for the address of their Safe on Sepolia (`sep`). A user with no Safe creates
+   one at https://app.safe.global: connect the wallet, select Sepolia, and pay for the creation
+   now, because the skills need a deployed Safe. Show the Safe with the read-safe-state skill.
+5. Follow the register-delegate skill: create the proposer key, give the user its address, and
+   let the user add it in Safe{Wallet} (Settings, Setup, Proposers, Add proposer). Check it with
+   `proposer list`.
+6. Offer a first proposal with the propose-transaction skill, for example 0 ETH to the wallet
+   of the user. Make a dry run, show its summary, and send only when the user says yes. The user
+   confirms and executes it in Safe{Wallet}.
+7. Then let the user ask for more: explain the pending transactions, decode a transaction,
+   propose a batch from the Transaction Builder files in
+   https://github.com/safe-global/safe-agent-skills/tree/testing/examples, or make the same
+   change on Sepolia and Base Sepolia (`basesep`).
 
-The agent cannot sign as an owner or execute a transaction: you do that in Safe{Wallet}. After
-the release, the same install works without `/tree/testing` and `@testing`.
+Rules:
+
+- Use only `sep` and `basesep`. Never use a mainnet chain.
+- Put `SAFE_AGENT_SKILL_TEST=1` in each command: it marks the requests as tests.
+- Never print the API key or the proposer key. Never ask for the private key of an owner: you
+  cannot sign as an owner or execute.
