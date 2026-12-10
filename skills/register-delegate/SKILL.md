@@ -15,7 +15,9 @@ Remove).
 - The CLI ships in this skill package as one file, `safe.mjs`. Run `node safe.mjs` (Node.js 24
   or later) from the root of the package. It needs no install. Where a message of the CLI names
   a `safe …` command, run it as `node safe.mjs …`.
-- Export `SAFE_API_KEY` first. The CLI reads the Safe from the Transaction Service, where the
+- Give the API key first: export `SAFE_API_KEY`, or save it once with
+  `printf '%s\n' "$KEY" | node safe.mjs init --api-key-stdin` (save it when your shell forgets
+  an export between commands). The CLI reads the Safe from the Transaction Service, where the
   chain slug (`sep`, `eth`, `gno`, see the README) is part of the URL. It sends the registration
   to the Safe Queue Service, with the chain ID in the body.
 - Always register for one Safe. Never register a delegate for every Safe of an owner: the CLI
@@ -62,8 +64,21 @@ paste or commit the key. It sends nothing.
 
 ## 2. Get the owner's signature and register
 
-Do step 2 in one sitting, with the owner present: `proposer add` must run before the signature
-deadline that `proposer typed-data` prints.
+Most wallets have no screen that signs typed data that the user pastes. When the owner uses
+Safe{Wallet}, offer this way first:
+
+1. Give the owner `$DELEGATE`.
+2. The owner opens the Safe in Safe{Wallet} at https://app.safe.global, then Settings, Setup,
+   Proposers, and selects "Add proposer". A staging or preview build of Safe{Wallet} registers
+   the proposer on other services: the CLI does not see it there.
+3. The owner enters `$DELEGATE` and a label, and signs in the wallet. This registers the
+   delegate for the chain of the Safe that is open. Repeat it on each chain that the agent uses.
+4. Run Check, and look for `$DELEGATE` on each chain. When Safe{Wallet} shows the proposer and
+   Check does not, ask the owner which Safe{Wallet} address they used.
+
+On some chains, Safe{Wallet} asks for Safe Pro before it adds a proposer. Then, and when the
+owner does not use Safe{Wallet}, use the CLI. Do it in one sitting, with the owner present:
+`proposer add` must run before the signature deadline that `proposer typed-data` prints.
 
 ```sh
 node safe.mjs proposer typed-data --chain sep --safe "$SAFE" \

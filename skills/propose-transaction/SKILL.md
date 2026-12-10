@@ -13,7 +13,9 @@ signature as the proposer's, not as a confirmation: the proposal starts with 0 c
 - The CLI ships in this skill package as one file, `safe.mjs`. Run `node safe.mjs` (Node.js 24
   or later) from the root of the package. It needs no install. Where a message of the CLI names
   a `safe …` command, run it as `node safe.mjs …`.
-- Export `SAFE_API_KEY` first. The CLI reads the Safe from the Transaction Service, where the
+- Give the API key first: export `SAFE_API_KEY`, or save it once with
+  `printf '%s\n' "$KEY" | node safe.mjs init --api-key-stdin` (save it when your shell forgets
+  an export between commands). The CLI reads the Safe from the Transaction Service, where the
   chain slug (`sep`, `eth`, `gno`, see the README) is part of the URL. It sends the proposal to
   the Safe Queue Service, with the chain ID in the body.
 - You need a delegate registered for this Safe and chain (the register-delegate skill). The key

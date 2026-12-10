@@ -149,8 +149,9 @@ test('the summary lines show value, data and nonce in plain words', () => {
 test('the skill says that the note is public, and no example note has personal details', () => {
   const root = new URL('../', import.meta.url);
   const read = (path: string) => readFileSync(new URL(path, root), 'utf8');
-  assert.ok(read('skills/propose-transaction.md').includes('The note is public and permanent.'));
-  const skills = readdirSync(new URL('skills/', root)).map((name) => `skills/${name}`);
+  assert.ok(read('skills/propose-transaction/SKILL.md')
+    .includes('The note is public and permanent.'));
+  const skills = readdirSync(new URL('skills/', root)).map((name) => `skills/${name}/SKILL.md`);
   // Built from parts so that this file does not contain them.
   const forbidden = [['Al', 'ice'].join(''), ['in', 'voice 42'].join('')];
   for (const path of [...skills, 'README.md', 'src/propose.ts']) {

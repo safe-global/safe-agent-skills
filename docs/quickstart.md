@@ -17,36 +17,22 @@ SAFE=0x…     # your Safe
 OWNER=0x…    # an owner of the Safe
 ```
 
-## 1. Install the CLI
+## 1. Get the CLI
 
-From a checkout, install the command `safe`:
+The CLI is one file, `safe.mjs`, in each skill folder. It needs no build and no install:
 
 ```sh
 git clone https://github.com/safe-global/safe-agent-skills.git
-cd safe-agent-skills
-npm ci
-npm run build
-npm pack
-npm install --global ./safe-agent-skills-*.tgz
+alias safe="node $PWD/safe-agent-skills/skills/propose-transaction/safe.mjs"
 safe --version
 ```
 
 ```text
-1.0.0
+1.1.0
 ```
 
-A release archive runs the CLI with no install, but only a release whose archives include
-`safe.mjs`. Download the archive, and check that `tar -tzf` lists `safe.mjs`. Then unpack it into
-a new directory, and write `node safe-cli/safe.mjs` in place of `safe` on this page.
-
-```sh
-VERSION=…    # a release whose archives include safe.mjs
-curl -LO "https://github.com/safe-global/safe-agent-skills/releases/download/v$VERSION/propose-transaction.tar.gz"
-tar -tzf propose-transaction.tar.gz | grep -x safe.mjs
-mkdir safe-cli
-tar -xzf propose-transaction.tar.gz -C safe-cli
-node safe-cli/safe.mjs --version
-```
+If you installed the skills (see Install in the README), point the alias at the `safe.mjs` of an
+installed skill folder instead.
 
 ## 2. Give the API key and the default Safe
 
@@ -81,6 +67,11 @@ safe proposer new-key --out ./proposer.key
 ```text
 0x8D0551EBa51689E12f9B8a5CC765A2D588dEE6B5
 ```
+
+The owner registers it. With Safe{Wallet}, the owner opens the Safe, then Settings, Setup,
+Proposers, and selects "Add proposer". The owner enters the address, adds a label, and signs in
+the wallet. Do this on each chain that you use, then go to step 4. If Safe{Wallet} asks for Safe
+Pro, or if the owner does not use Safe{Wallet}, register with the CLI.
 
 Print the typed data that registers this proposer:
 

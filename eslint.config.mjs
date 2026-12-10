@@ -27,7 +27,8 @@ const disableReason = {
 };
 
 export default defineConfig(
-  { ignores: ['dist/'] },
+  // dist/ holds builds; skills/*/safe.mjs is a bundle that npm run skills writes.
+  { ignores: ['dist/', 'skills/'] },
   { linterOptions: { reportUnusedDisableDirectives: 'error' } },
   js.configs.recommended,
   {

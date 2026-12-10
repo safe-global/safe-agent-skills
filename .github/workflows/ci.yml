@@ -29,6 +29,15 @@ jobs:
           node-version: ${{ matrix.node }}
           cache: npm
       - run: npm ci --ignore-scripts
+      - name: Check that the skill folders are up to date
+        run: |
+          npm run skills
+          untracked=$(git ls-files --others --exclude-standard -- skills)
+          if ! git diff --exit-code -- skills || [ -n "$untracked" ]; then
+            printf '%s\n' "$untracked"
+            echo '::error::The skill folders are not up to date. Run npm run skills and commit.'
+            exit 1
+          fi
       - run: npm test
       - run: npm run typecheck
       - run: npm run lint
