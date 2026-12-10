@@ -68,11 +68,13 @@ Most wallets have no screen that signs typed data that the user pastes. When the
 Safe{Wallet}, offer this way first:
 
 1. Give the owner `$DELEGATE`.
-2. The owner opens the Safe in Safe{Wallet}, then Settings, Setup, Proposers, and selects
-   "Add proposer".
+2. The owner opens the Safe in Safe{Wallet} at https://app.safe.global, then Settings, Setup,
+   Proposers, and selects "Add proposer". A staging or preview build of Safe{Wallet} registers
+   the proposer on other services: the CLI does not see it there.
 3. The owner enters `$DELEGATE` and a label, and signs in the wallet. This registers the
    delegate for the chain of the Safe that is open. Repeat it on each chain that the agent uses.
-4. Run Check, and look for `$DELEGATE` on each chain.
+4. Run Check, and look for `$DELEGATE` on each chain. When Safe{Wallet} shows the proposer and
+   Check does not, ask the owner which Safe{Wallet} address they used.
 
 On some chains, Safe{Wallet} asks for Safe Pro before it adds a proposer. Then, and when the
 owner does not use Safe{Wallet}, use the CLI. Do it in one sitting, with the owner present:
