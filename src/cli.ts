@@ -16,6 +16,8 @@ import { OWNER } from './owner.ts';
 import { TX_PROPOSE } from './propose.ts';
 import { PROPOSER_COMMANDS } from './proposer.ts';
 import { QUEUE } from './queue.ts';
+import { SETUP_SYNC } from './setup-sync.ts';
+import { SETUP_VERIFY } from './setup-verify.ts';
 import { SIMULATE } from './simulate.ts';
 import { STATUS } from './status.ts';
 import { TX_DECODE } from './tx-decode.ts';
@@ -309,7 +311,7 @@ export const COMMANDS: Command[] = [{
     return Promise.resolve({ data, text: JSON.stringify(data, null, 2).split('\n') });
   },
 }, INIT, TX_PROPOSE, ...PROPOSER_COMMANDS, BUILD, OWNER, SIMULATE, TX_DECODE, STATUS, QUEUE,
-BALANCES, HISTORY, OWNER_SAFES, EXPORT_SETUP];
+BALANCES, HISTORY, OWNER_SAFES, EXPORT_SETUP, SETUP_VERIFY, SETUP_SYNC];
 
 /** Asks on output and reads one line; hidden: the typed text is not echoed. The end of the
  * input and Ctrl-C give null. */

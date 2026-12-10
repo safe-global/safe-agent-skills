@@ -28,11 +28,11 @@ type Probe = { kind: 'no code' | 'contract' } |
 type Item = { safe: Address; depth: number; version: string; owners: readonly Address[];
   threshold: bigint };
 /** owners: each owner and its kind, by address; moduleGuard: only from Safe 1.5.0. */
-type Setup = { version: string; singleton: Address; threshold: number;
+export type Setup = { version: string; singleton: Address; threshold: number;
   owners: Record<string, Kind>; modules: Address[]; guard: Address | null;
   moduleGuard?: Address | null; fallbackHandler: Address | null };
-type ChainSetup = { chain: string; chainId: number; block: bigint; setup: Setup;
-  nested: Record<string, Setup> };
+export type ChainSetup = { chain: string; chainId: number; block: bigint; setup: Setup;
+  nested: Record<string, Setup>; orderedOwners?: Address[]; orderedModules?: Address[] };
 /** slugs: the chains to read; read: what the file says of them, all or the sorted slugs. */
 type Scope = { slugs: string[]; read: string | string[] };
 type Scalar = string | number | null;
@@ -104,17 +104,18 @@ async function readAllModules(r: Reader, version: string): Promise<Address[]> {
   }
 }
 
-async function readSetup(r: Reader, item: Item, owners: Record<string, Kind>): Promise<Setup> {
+async function readSetup(r: Reader, item: Item, owners: Record<string, Kind>) {
   const at = { ...r, safe: item.safe };
-  const [singleton, modules, guard, moduleGuard, fallbackHandler] = await Promise.all([
+  const [singleton, orderedModules, guard, moduleGuard, fallbackHandler] = await Promise.all([
     readSingleton(at.ep, at.safe, at), readAllModules(at, item.version),
     slotOrNull(at, GUARD_SLOT),
     from1(item.version, 5) ? slotOrNull(at, MODULE_GUARD_SLOT) : undefined,
     slotOrNull(at, FALLBACK_SLOT)])
     .catch(item.depth > 0 ? naming(`the nested Safe ${item.safe}`) : undefined);
-  return { version: item.version, singleton, threshold: Number(item.threshold), owners,
-    modules: modules.toSorted(byAddress), guard,
+  const setup: Setup = { version: item.version, singleton, threshold: Number(item.threshold),
+    owners, modules: orderedModules.toSorted(byAddress), guard,
     ...(moduleGuard === undefined ? {} : { moduleGuard }), fallbackHandler };
+  return { setup, orderedModules };
 }
 
 /** An owner at the block: no code; a Safe: code, a Safe VERSION(), and getOwners() and
@@ -173,7 +174,7 @@ async function readChain(at: OnRpc, safe: Address, signal: AbortSignal): Promise
   const probes = new Map<Address, Probe>();
   const list: Item[] = [{ safe, depth: 0, version: c.version, owners: c.owners,
     threshold: c.threshold }];
-  const read: [Address, Setup][] = [];
+  const read: [Address, Setup, Address[]][] = [];
   for (const item of list) {
     const owners: Record<string, Kind> = {};
     for (const owner of ownersOf(item)) {
@@ -185,12 +186,15 @@ async function readChain(at: OnRpc, safe: Address, signal: AbortSignal): Promise
         list.push(nestedItem(owner, found, item.depth + 1, list.length));
       }
     }
-    read.push([item.safe, await readSetup(r, item, owners)]);
+    const { setup, orderedModules } = await readSetup(r, item, owners);
+    read.push([item.safe, setup, orderedModules]);
   }
   const [first, ...nested] = read;
   if (first === undefined) throw new Error('readChain: no Safe was read');
   return { chain: c.chain, chainId: c.chainId, block: BigInt(r.tag), setup: first[1],
-    nested: Object.fromEntries(nested.toSorted(([a], [b]) => byAddress(a, b))) };
+    nested: Object.fromEntries(nested.map(([addr, s]) => [addr, s] as const)
+      .toSorted(([a], [b]) => byAddress(a, b))),
+    orderedOwners: [...c.owners], orderedModules: first[2] };
 }
 
 /** Reads the chains in parallel. The first failure aborts the reads of the other chains, so
@@ -296,9 +300,30 @@ function emit(map: YamlMap, indent: string): string[] {
   });
 }
 
+/** Reads live onchain setups for a Safe on the given chains; absent chains are returned, not
+ * refused. Throws network_error if any chain lookup fails. */
+export async function readChainSetups(safe: Address, slugs: string[]): Promise<{
+  chains: ChainSetup[]; absent: string[];
+}> {
+  const reads = await lookupAt(safe, slugs, { api: false });
+  const failed = reads.flatMap(({ state: c }) =>
+    (c.status === 'error' ? [`${c.chain}: ${c.error}`] : []));
+  if (failed.length > 0) {
+    throw new CliError('network_error',
+      ['need the onchain state of each chain; no state for:', ...failed]);
+  }
+  const deployed = reads.flatMap(({ state, ep }): OnRpc[] =>
+    (state.status === 'deployed' ? [[state, ep]] : []));
+  const absent = reads.flatMap(({ state: c }) => (c.status === 'absent' ? [c.chain] : []))
+    .toSorted();
+  const chains = deployed.length === 0 ? [] : (await readAll(safe, deployed))
+    .toSorted((a, b) => (a.chain < b.chain ? -1 : 1));
+  return { chains, absent };
+}
+
 /** Writes a new file through a temporary file in its directory: link() adds the complete file
  * under its name and fails when the name exists, so no file is ever replaced. */
-function writeNew(path: string, text: string): void {
+export function writeNew(path: string, text: string): void {
   const temp = join(dirname(path), `.${basename(path)}.${randomUUID()}.tmp`);
   try {
     const fd = openSync(temp, 'wx', FILE_MODE);

@@ -517,6 +517,11 @@ test('safe manifest describes the commands, options and codes', async () => {
       option('owner', 'string', true), option('chain', 'string'), option('chains', 'string')] },
     { name: 'export setup', summary: 'string', writes: false, preview: null, options: [
       option('safe', 'string', true), option('chains', 'string'), option('out', 'string')] },
+    { name: 'setup verify', summary: 'string', writes: false, preview: null, options: [
+      option('spec', 'string', true), option('chains', 'string')] },
+    { name: 'setup sync', summary: 'string', writes: false, preview: null, options: [
+      option('spec', 'string'), option('safe', 'string'), option('from-chain', 'string'),
+      option('chains', 'string'), option('out-dir', 'string')] },
   ] });
   const j = await call(['manifest', '--json'], false, COMMANDS);
   assert.deepEqual(JSON.parse(j.stdout), { ok: true, data: manifest(COMMANDS) });
@@ -556,7 +561,7 @@ test('node src/cli.ts sets the exit code and prints one JSON line', () => {
     '"message":"unknown command: \\"nope\\". Known commands: manifest, init, tx propose, ' +
     'proposer new-key, proposer typed-data, proposer add, proposer list, proposer remove, ' +
     'tx build, tx owner, tx simulate, tx decode, status, queue, balances, history, owner safes, ' +
-    'export setup."}}\n');
+    'export setup, setup verify, setup sync."}}\n');
   assert.equal(bad.status, 2);
 });
 

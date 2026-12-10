@@ -28,6 +28,8 @@ Transaction Builder files, see the [examples](../../examples/).
 | [`safe history`](history.md) | Show executed transactions of a Safe (multisig, module and incoming transfers). Read only. | no |
 | [`safe owner safes`](owner-safes.md) | List the Safes of an owner address on one or more chains. Read only. | no |
 | [`safe export setup`](export-setup.md) | Write the onchain setup of a Safe on each chain, and where the chains differ, as YAML. | no |
+| [`safe setup verify`](setup-verify.md) | Verify live onchain Safe setup against a baseline setup YAML file. Read only. | no |
+| [`safe setup sync`](setup-sync.md) | Plan Safe transactions (and optional Transaction Builder JSON) to reconcile drifted chains to a target setup. Read only. | no |
 
 | Exit code | Meaning |
 |---|---|
