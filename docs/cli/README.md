@@ -19,6 +19,7 @@ Transaction Builder files, see the [examples](../../examples/).
 | [`safe proposer add`](proposer-add.md) | Register a proposer of a Safe with the typed-data signature of an owner. | yes |
 | [`safe proposer list`](proposer-list.md) | List the proposers of a Safe on this chain and on every chain, also those for every Safe. | no |
 | [`safe proposer remove`](proposer-remove.md) | Remove a proposer of a Safe; the proposer key signs its own removal. | yes |
+| [`safe proposer setup`](proposer-setup.md) | Open a one-shot localhost browser wizard to create a vault-backed proposer key (Keychain or 1Password) and register it via an owner wallet EIP-712 signature. | yes |
 | [`safe tx build`](tx-build.md) | Build one Safe transaction from a Transaction Builder JSON file; several calls become a MultiSendCallOnly batch. | no |
 | [`safe tx owner`](tx-owner.md) | Build a Safe transaction that changes the owners or the threshold, from the state of the Safe on the chain. | no |
 | [`safe tx simulate`](tx-simulate.md) | Simulate a Safe transaction on the current chain state; no signature needed. | no |

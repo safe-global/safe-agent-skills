@@ -4,6 +4,7 @@ import { hashTypedData, recoverAddress, zeroAddress } from 'viem';
 import type { Address, Hex } from 'viem';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import type { Command, Context, Option, Result, Values } from './cli.ts';
+import { configForInit } from './config.ts';
 import {
   checkDelegateSignature, deadlineOf, delegateTypedData, normaliseV, totpAt,
 } from './delegate.ts';
@@ -20,6 +21,7 @@ import { addressArg, loadKey } from './lib.ts';
 import {
   BAD_KEY, READ_BACK_EXITS, chainIdOf, given, guard, linesOf, read,
 } from './propose.ts';
+import { formatProposerSetupLine, runProposerSetup } from './proposer-setup.ts';
 
 const DELEGATES = '/queue/api/v1/delegates';
 const EVERY_CHAIN = 0;
@@ -524,6 +526,23 @@ async function keyMigrate(values: Values, ctx: Context): Promise<Result> {
   };
 }
 
+async function setup(values: Values, ctx: Context): Promise<Result> {
+  const safe = values.safe === undefined
+    ? configForInit().config.safe : addressOf(values, 'safe');
+  if (safe === undefined) {
+    throw new CliError('usage', 'give --safe <address> or save a default Safe with safe init');
+  }
+  const res = await runProposerSetup({
+    chain: String(values.chain),
+    safe,
+    allChains: values['all-chains'] === true,
+    noOpen: values['no-open'] === true,
+    defaultLabel: given(values, 'label'),
+    ioErr: (t) => { ctx.io.err(t); },
+  });
+  return { data: res, text: [formatProposerSetupLine(res)] };
+}
+
 export const PROPOSER_COMMANDS: Command[] = [{
   name: 'proposer new-key', writes: false, run: newKey,
   summary: 'Create a proposer key (file, encrypted keystore, macOS Keychain, or 1Password) ' +
@@ -583,4 +602,18 @@ export const PROPOSER_COMMANDS: Command[] = [{
   summary: 'Remove a proposer of a Safe; the proposer key signs its own removal.',
   options: { ...SCOPE, ...KEY_SOURCE_OPTIONS, ...ALL_CHAINS,
     delegator: { type: 'string', required: true, description: 'The owner that registered it.' } },
+}, {
+  name: 'proposer setup', writes: true, run: setup,
+  summary: 'Open a one-shot localhost browser wizard to create a vault-backed proposer key ' +
+    '(Keychain or 1Password) and register it via an owner wallet EIP-712 signature.',
+  options: {
+    chain: { type: 'string', required: true, description: 'The chain slug, for example sep.' },
+    safe: { type: 'string',
+      description: 'The Safe address (default: saved Safe from safe init).' },
+    ...ALL_CHAINS,
+    'no-open': { type: 'boolean',
+      description: 'Print the local setup URL without opening the browser automatically.' },
+    label: { type: 'string', description: `Default label of at most ${LABEL_MAX_CHARS} ` +
+      `characters (default ${DEFAULT_LABELS.cli}).` },
+  },
 }];

@@ -22,6 +22,12 @@ export type WebAuthResult = {
   target: string;
   safe: Address | null;
   quota: WebAuthQuota | null;
+  nextStep: {
+    action: 'proposer_setup';
+    tool: 'safe_proposer_setup';
+    command: string;
+    message: string;
+  };
 };
 export type WebAuthOptions = {
   noOpen?: boolean;
@@ -362,7 +368,8 @@ function renderSetupScript(csrf: string): string {
     '    if (d.ok) {',
     '      form.apiKey.value = "";',
     '      statusEl.className = "msg ok";',
-    '      statusEl.textContent = d.message + " You can close this tab.";',
+    '      const next = d.nextStep ? " Next: " + d.nextStep.message : "";',
+    '      statusEl.textContent = d.message + next + " You can close this tab.";',
     '    } else {',
     '      statusEl.className = "msg err";',
     '      statusEl.textContent = d.error || "Verification failed.";',
@@ -545,9 +552,17 @@ async function handleSubmit(req: IncomingMessage, res: ServerResponse, ctx: Serv
     if (!check.ok) { sendJson(res, 400, { ok: false, error: check.error }); return; }
     const saved = persistApiKey(parsed.sub, ctx.exec, ctx.platform);
     ctx.completed = true;
+    const safeFlag = saved.safe === null ? '' : ` --safe ${saved.safe}`;
     const result: WebAuthResult = {
       verified: true, backend: parsed.sub.storage, target: saved.target,
       safe: saved.safe, quota: check.quota,
+      nextStep: {
+        action: 'proposer_setup',
+        tool: 'safe_proposer_setup',
+        command: `safe proposer setup --chain <chain>${safeFlag}`,
+        message: 'Set up a vault-backed proposer key (safe_proposer_setup) so agents can ' +
+          'draft and propose Safe transactions.',
+      },
     };
     res.on('finish', () => { ctx.onSuccess(result); });
     sendJson(res, 200, { ok: true, message: formatWebAuthLine(result), ...result });

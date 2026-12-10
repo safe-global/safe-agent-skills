@@ -539,6 +539,9 @@ function expectedCommands() {
       'signature', 'label']),
     proposer('list', false, [...scope, 'delegate']),
     proposer('remove', true, [...scope, ...keySrc, 'all-chains', 'delegator']),
+    { name: 'proposer setup', summary: 'string', writes: true, preview: null, options: [
+      option('chain', 'string', true), option('safe', 'string'), option('all-chains', 'boolean'),
+      option('no-open', 'boolean'), option('label', 'string')] },
     { name: 'tx build', summary: 'string', writes: false, preview: null, options: [
       option('chain', 'string', true), option('safe', 'string', true),
       option('from-file', 'string', true), option('rpc-url', 'string')] },
@@ -631,11 +634,11 @@ test('node src/cli.ts sets the exit code and prints one JSON line', () => {
   assert.equal(bad.stdout, '{"ok":false,"error":{"code":"usage",' +
     '"message":"unknown command: \\"nope\\". Known commands: manifest, init, tx propose, ' +
     'proposer new-key, proposer key-migrate, proposer typed-data, proposer add, proposer list, ' +
-    'proposer remove, tx build, tx owner, tx simulate, tx decode, tx verify, tx reject, ' +
-    'tx transfer, tx module, tx guard, tx fallback, tx approve-hash, policy check, status, ' +
-    'queue, balances, history, owner safes, messages, export setup, setup verify, setup sync, ' +
-    'label set, label remove, label list, profile add, profile use, profile remove, ' +
-    'profile list, mcp."}}\n');
+    'proposer remove, proposer setup, tx build, tx owner, tx simulate, tx decode, tx verify, ' +
+    'tx reject, tx transfer, tx module, tx guard, tx fallback, tx approve-hash, policy check, ' +
+    'status, queue, balances, history, owner safes, messages, export setup, setup verify, ' +
+    'setup sync, label set, label remove, label list, profile add, profile use, ' +
+    'profile remove, profile list, mcp."}}\n');
   assert.equal(bad.status, 2);
 });
 

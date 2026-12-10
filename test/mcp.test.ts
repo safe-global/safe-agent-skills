@@ -85,6 +85,37 @@ test('safe_auth_setup routes to init --web --json with optional flags', async ()
   assert.equal(JSON.parse(res.content[0]?.text ?? '{}').ok, true);
 });
 
+test('safe_proposer_setup is exposed and routes to proposer setup --json --yes', async () => {
+  assert.ok(mcpTools(COMMANDS, false).some((t) => t.name === 'safe_proposer_setup'));
+  const seen: string[][] = [];
+  const mockRunner: McpRunner = (argv) => {
+    seen.push(argv);
+    return Promise.resolve({
+      code: 0,
+      stdout: '{"ok":true,"data":{"registered":true}}\n',
+      stderr: '',
+    });
+  };
+  const reply = await handleMcpMessage({
+    jsonrpc: '2.0', id: 6, method: 'tools/call',
+    params: {
+      name: 'safe_proposer_setup',
+      arguments: {
+        chain: 'sep',
+        safe: '0x0000000000000000000000000000000000000001',
+        open: false,
+        label: 'agent',
+      },
+    },
+  }, COMMANDS, false, mockRunner);
+  assert.deepEqual(seen, [[
+    'proposer', 'setup', '--json', '--yes', '--chain', 'sep',
+    '--safe', '0x0000000000000000000000000000000000000001', '--no-open', '--label', 'agent',
+  ]]);
+  const res = reply?.result as { isError: boolean };
+  assert.equal(res.isError, false);
+});
+
 test('MCP 2.0 advertises resources/prompts and attaches UI _meta', async () => {
   const init = await handleMcpMessage(
     { jsonrpc: '2.0', id: 10, method: 'initialize', params: {} }, COMMANDS, true, runner);
