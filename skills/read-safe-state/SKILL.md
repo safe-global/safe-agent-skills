@@ -20,9 +20,11 @@ This skill only reads. It cannot sign, propose, confirm, execute or broadcast a 
 - Ask the user for the chain; never assume one. A Safe can have the same address on two chains
   (common with counterfactual deployment), and a wrong slug or chain ID then answers HTTP 200
   with the owners, nonce and queue of the other Safe, not a 404.
-- Reads need `SAFE_API_KEY` only. They need no delegate and no owner signature: do not run the
+- Reads need the API key only. They need no delegate and no owner signature: do not run the
   register-delegate skill to read.
-- Export `SAFE_API_KEY` first. The script prints the response body on stdout and the status on
+- Give the API key first: export `SAFE_API_KEY`, or save it once with
+  `printf '%s\n' "$KEY" | node safe.mjs init --api-key-stdin` (save it when your shell forgets
+  an export between commands). The script prints the response body on stdout and the status on
   stderr. Exit codes are in the README.
 - Use EIP-55 checksummed addresses. The Transaction Service rejects other forms with HTTP 422.
 - The Queue Service ignores a query parameter that it does not know, with no error: a misspelled
