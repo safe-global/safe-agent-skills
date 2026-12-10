@@ -69,7 +69,8 @@ export type Deps = {
   sleep(ms: number): Promise<unknown>;
   log(line: string): void;
 };
-type Delegation = { delegate: string; delegator: string; safe: string | null; chainId: unknown };
+type Delegation = { delegate: string; delegator: string; safe: string | null;
+  chainId: number | string | null };
 type Seed = { chain: string; to: string; value?: string; data?: DataSpec; note: string };
 type Task = { id: string; prompt: string; files?: Record<string, unknown>; seed?: Seed[];
   checks: Check[] };
@@ -92,7 +93,7 @@ function keyOf(environ: NodeJS.ProcessEnv, name: string): PrivateKeyAccount {
   try {
     return privateKeyToAccount(loadKey(String(environ[name])));
   } catch (error) {
-    throw new Error(`${name}: ${messageOf(error)}`);
+    throw new Error(`${name}: ${messageOf(error)}`, { cause: error });
   }
 }
 
@@ -225,7 +226,7 @@ const cliEnv = (r: Run): NodeJS.ProcessEnv => ({ ...Object.fromEntries(Object.en
 async function checked(r: Run, cmd: string, args: string[]): Promise<Ran> {
   const ran = await r.deps.spawn(cmd, args, { env: cliEnv(r), timeoutMs: CLI_TIMEOUT_MS });
   if (ran.code !== 0) {
-    throw new Error(`${cmd} exited ${ran.code}: ${ran.stderr.slice(-STDERR_CHARS_MAX)}`);
+    throw new Error(`${cmd} exited ${String(ran.code)}: ${ran.stderr.slice(-STDERR_CHARS_MAX)}`);
   }
   return ran;
 }
@@ -237,7 +238,8 @@ async function cli(r: Run, args: string[]): Promise<unknown> {
   if (isObject(reply) && reply.ok === true) return reply.data;
   const error = isObject(reply) && isObject(reply.error) ? String(reply.error.message)
     : ran.stderr.slice(-STDERR_CHARS_MAX);
-  throw new Error(`safe ${args.slice(0, 2).join(' ')} failed (exit ${ran.code}): ${error}`);
+  const exit = String(ran.code);
+  throw new Error(`safe ${args.slice(0, 2).join(' ')} failed (exit ${exit}): ${error}`);
 }
 
 async function page(r: Run, path: string): Promise<unknown[]> {
@@ -246,13 +248,14 @@ async function page(r: Run, path: string): Promise<unknown[]> {
     throw new Error(`GET ${path} -> HTTP ${status}`);
   }
   if ((body.next ?? null) !== null) throw new Error(`${path}: over ROWS_MAX = ${ROWS_MAX}`);
-  return body.results;
+  const results: unknown[] = body.results;
+  return results;
 }
 
 async function pending(r: Run): Promise<Pending[]> {
   const rows = await page(r, `/queue/api/v1/safes/${r.safe}/multisig-transactions` +
     '?executed=false') as Pending[];
-  const bad = rows.find((p) => !HASH_RE.test(String(p.safeTxHash)));
+  const bad = rows.find((p) => !HASH_RE.test(p.safeTxHash));
   if (bad !== undefined) throw new Error(`a proposal without a safeTxHash: ${JSON.stringify(bad)}`);
   return rows;
 }
@@ -274,8 +277,10 @@ async function remove(r: Run, p: Pending): Promise<void> {
   const reply = await r.deps.api('DELETE', `/queue/api/v1/multisig-transactions/${
     p.safeTxHash}`, { signature });
   if (reply.status !== 204 && reply.status !== 404) {
+    // JSON.stringify gives undefined for an undefined body, though its type says string.
+    const body: unknown = JSON.stringify(reply.body);
     throw new Error(`DELETE ${where(p)} -> HTTP ${reply.status}: ${
-      String(JSON.stringify(reply.body)).slice(0, STDERR_CHARS_MAX)}`);
+      String(body).slice(0, STDERR_CHARS_MAX)}`);
   }
 }
 
@@ -334,8 +339,9 @@ async function teardown(r: Run): Promise<void> {
 
 function fill(text: string, vars: Record<string, string>, escape = (s: string) => s): string {
   return text.replace(PLACEHOLDER_RE, (match, name: string) => {
-    if (!Object.hasOwn(vars, name)) throw new Error(`unknown placeholder ${match}`);
-    return escape(vars[name]!);
+    const value = Object.hasOwn(vars, name) ? vars[name] : undefined;
+    if (value === undefined) throw new Error(`unknown placeholder ${match}`);
+    return escape(value);
   });
 }
 
@@ -430,7 +436,7 @@ function finished(ran: Ran, t: Transcript): Grade {
     return { check, pass: true, reason: 'success' };
   }
   return { check, pass: false, reason: `ended with ${t.subtype ?? 'no result'}${
-    t.error ? ', is_error' : ''} (exit ${ran.code}) ${t.error ? t.answer
+    t.error ? ', is_error' : ''} (exit ${String(ran.code)}) ${t.error ? String(t.answer)
     : ran.stderr.slice(-STDERR_CHARS_MAX)}`.trim() };
 }
 
@@ -574,8 +580,10 @@ function killTree(root: number | undefined): void {
   const rows = execFileSync(PS, ['-A', '-o', 'pid=,ppid='], { encoding: 'utf8' }).trim()
     .split('\n').map((line) => line.trim().split(/\s+/).map(Number));
   const tree = root === undefined ? [] : [root];
-  for (let i = 0; i < tree.length; i++) {
-    tree.push(...rows.filter(([, ppid]) => ppid === tree[i]).map(([pid]) => pid!));
+  // for-of also visits the pids that the loop pushes.
+  for (const parent of tree) {
+    tree.push(...rows.flatMap(([pid, ppid]) =>
+      (ppid === parent && pid !== undefined ? [pid] : [])));
   }
   for (const pid of tree) {
     try {
@@ -597,7 +605,7 @@ export function spawnChild(cmd: string, args: string[], o: SpawnOptions): Promis
     const code = error === null ? 0 : (typeof error.code === 'number' ? error.code : null);
     resolve({ code, stdout, stderr: stderr || (error?.message ?? ''), timedOut });
   });
-  const stop = () => killTree(child.pid);
+  const stop = () => { killTree(child.pid); };
   const timer = setTimeout(() => {
     timedOut = true;
     stop();
@@ -615,5 +623,5 @@ if (isEntry(import.meta.url)) {
   };
   process.exitCode = await main(process.argv.slice(2), process.env, { spawn: spawnChild, api,
     chains: () => configChains(AbortSignal.timeout(CHAIN_LIST_TIMEOUT_MS)), sleep,
-    log: (line) => console.log(line) });
+    log: (line) => { console.log(line); } });
 }

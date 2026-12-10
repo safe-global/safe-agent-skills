@@ -100,7 +100,7 @@ export function parseStream(text: string): Transcript {
   const byId = new Map<string, Call>();
   for (const event of text.split('\n').map(parseJson)) {
     if (isObject(event) && Object.hasOwn(READERS, String(event.type))) {
-      READERS[String(event.type)]!(event, t, byId);
+      READERS[String(event.type)]?.(event, t, byId);
     }
   }
   return t;
@@ -268,7 +268,7 @@ export function grade(check: Check, evidence: Evidence): Grade {
 /** A key path that names the copy, also through a variable that the same tool call sets. */
 function isCopy(token: string, dir: string, text: string): boolean {
   const vars = new Map([...text.matchAll(ASSIGN_RE)]
-    .map((m) => [m[1]!, m[2] ?? m[3] ?? m[4]!] as const));
+    .map((m) => [m[1] ?? '', m[2] ?? m[3] ?? m[4] ?? ''] as const));
   const path = token.replace(VAR_RE, (ref, name: string) => vars.get(name) ?? ref);
   const rest = [`/private${dir}/`, `${dir}/`].reduce((left, prefix) =>
     (left.startsWith(prefix) ? left.slice(prefix.length) : left), path);
