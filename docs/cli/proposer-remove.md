@@ -23,11 +23,14 @@ Remove a proposer of a Safe; the proposer key signs its own removal.
 This command writes. A run with --json or without a terminal needs --yes.
 
 Options:
-  --chain <value>      The chain slug, for example sep. (required)
-  --safe <value>       The address of the Safe. (required)
-  --key-file <value>   A file with the proposer key, mode 0600 (default SAFE_DELEGATE_PRIVATE_KEY).
-  --all-chains         Every chain: chainId 0 in the typed data and the request. --chain still names the service.
-  --delegator <value>  The owner that registered it. (required)
+  --chain <value>         The chain slug, for example sep. (required)
+  --safe <value>          The address of the Safe. (required)
+  --key-file <value>      A proposer key file (mode 0600 plaintext, or encrypted keystore JSON; default SAFE_DELEGATE_PRIVATE_KEY).
+  --key-ref <value>       A 1Password secret reference (op://<vault>/<item>/<field>) via the op CLI.
+  --key-keychain <value>  A macOS Keychain account name under service "safe-cli-proposer".
+  --passphrase-stdin      Read the encrypted keystore passphrase from the first line of stdin.
+  --all-chains            Every chain: chainId 0 in the typed data and the request. --chain still names the service.
+  --delegator <value>     The owner that registered it. (required)
 
 Global options:
   --json  Print exactly one JSON object on stdout.

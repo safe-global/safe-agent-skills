@@ -13,7 +13,8 @@ import type { Trusted, Tx } from './guard.ts';
 import { call, failure } from './http.ts';
 import type { Reply } from './http.ts';
 import { APP, identity } from './identity.ts';
-import { addressArg, loadKey } from './lib.ts';
+import { KEY_SOURCE_OPTIONS, resolveProposerKey } from './key-vault.ts';
+import { addressArg } from './lib.ts';
 import { lookup } from './lookup.ts';
 import type { ChainState } from './lookup.ts';
 import { chainListOnce, ownerOptions, ownerPlan } from './owner-propose.ts';
@@ -68,8 +69,7 @@ const OPTIONS = {
   note: { type: 'string', required: true,
     description: 'The public one-line note: anyone who knows the Safe address can read it.' },
   nonce: { type: 'string', description: 'The nonce; a pending nonce proposes a replacement.' },
-  'key-file': { type: 'string',
-    description: 'A file with the delegate key, mode 0600 (default SAFE_DELEGATE_PRIVATE_KEY).' },
+  ...KEY_SOURCE_OPTIONS,
   delegatecall: { type: 'boolean',
     description: "Operation 1: the target runs with the Safe's storage and funds." },
   'allow-safe-changes': { type: 'boolean', description: 'Allow a transaction that can change ' +
@@ -483,13 +483,23 @@ function enforcePolicy(flagPath: string | undefined, plan: Plan): void {
   }
 }
 
+async function loadDelegate(values: Values, ctx: Context) {
+  let key: Hex;
+  try {
+    key = await resolveProposerKey(values, ctx);
+  } catch (error) {
+    if (error instanceof CliError) throw error;
+    throw new CliError('usage', messageOf(error));
+  }
+  return guard('usage', () => privateKeyToAccount(key), BAD_KEY);
+}
+
 async function propose(values: Values, ctx: Context): Promise<Result> {
   await checkMode(values);
   const batches = await readBatches(values);
   const change = batches === null ? ownerOptions(values) : null;
   const o = input(values);
-  const key = guard('usage', () => loadKey(given(values, 'key-file')));
-  const delegate = guard('usage', () => privateKeyToAccount(key), BAD_KEY);
+  const delegate = await loadDelegate(values, ctx);
   const tx: Tx = { to: o.to, value: o.value, data: o.data, operation: o.delegatecall ? 1 : 0 };
   if (values.chains !== undefined) {
     return proposeChains(values, ctx, { ...o, tx, change, batches, delegate });

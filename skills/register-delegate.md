@@ -149,3 +149,12 @@ The service refuses a signature that does not match the delegator, the delegate,
 Safe or the hour. The error message quotes the service. `proposer add` already checked the
 owner, the chain, the Safe and the hour, so the clocks differ: check the system clock, and sign
 again after the hour starts.
+
+## Secure key storage (1Password, macOS Keychain, encrypted keystore)
+
+Instead of a plaintext key file, `node safe.mjs` supports three vault backends:
+
+- **Encrypted keystore**: `node safe.mjs proposer new-key --out proposer.enc.json --encrypt` (AES-256-GCM + scrypt, mode 0600); pass `--key-file proposer.enc.json` to `tx propose` or `proposer` commands.
+- **macOS Keychain**: `node safe.mjs proposer new-key --keychain <name>`; pass `--key-keychain <name>`.
+- **1Password (`op` CLI)**: `node safe.mjs proposer new-key --onepassword "<vault>/<title>"`; pass `--key-ref "op://<vault>/<title>/private_key"` (or set `SAFE_KEY_REF`).
+- **Migrate an existing plaintext file**: `node safe.mjs proposer key-migrate --from-file ./proposer.key --to-encrypted ./proposer.enc.json --shred-source`.

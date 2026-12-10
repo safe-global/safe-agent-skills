@@ -12,6 +12,10 @@ import { APP } from './identity.ts';
 import type { App } from './identity.ts';
 import { call, failure } from './http.ts';
 import type { Method, Reply } from './http.ts';
+import {
+  decryptKey, encryptKey, KEY_SOURCE_OPTIONS, readKeychain, readOnePassword, readPassphrase,
+  resolveProposerKey, shredFile, writeEncryptedKeyFile, writeKeychain, writeOnePassword,
+} from './key-vault.ts';
 import { addressArg, loadKey } from './lib.ts';
 import {
   BAD_KEY, READ_BACK_EXITS, chainIdOf, given, guard, linesOf, read,
@@ -41,11 +45,7 @@ const ALL_CHAINS = {
   'all-chains': { type: 'boolean', description: 'Every chain: chainId 0 in the typed data and ' +
     'the request. --chain still names the service.' },
 } satisfies Record<string, Option>;
-const KEY_FILE = {
-  'key-file': { type: 'string',
-    description: 'A file with the proposer key, mode 0600 (default SAFE_DELEGATE_PRIVATE_KEY).' },
-} satisfies Record<string, Option>;
-const PROPOSER = { ...KEY_FILE,
+const PROPOSER = { ...KEY_SOURCE_OPTIONS,
   delegate: { type: 'string', description: 'The proposer address (default: the address of ' +
     'the proposer key).' },
 } satisfies Record<string, Option>;
@@ -84,8 +84,14 @@ function rowLine(r: Row): string {
     `${label}${inactive}`;
 }
 
-function proposerKey(values: Values) {
-  const key = guard('usage', () => loadKey(given(values, 'key-file')));
+async function proposerKey(values: Values, ctx: Context) {
+  let key: Hex;
+  try {
+    key = await resolveProposerKey(values, ctx);
+  } catch (error) {
+    if (error instanceof CliError) throw error;
+    throw new CliError('usage', error instanceof Error ? error.message : String(error));
+  }
   return guard('usage', () => privateKeyToAccount(key), BAD_KEY);
 }
 
@@ -99,10 +105,11 @@ function scopeOf(values: Values): Scope {
 }
 
 /** The proposer from --delegate, else the address of the proposer key. */
-function proposerOf(values: Values): Address {
-  if (values.delegate === undefined) return proposerKey(values).address;
-  if (values['key-file'] !== undefined) {
-    throw new CliError('usage', '--delegate and --key-file both name the proposer: give one');
+async function proposerOf(values: Values, ctx: Context): Promise<Address> {
+  if (values.delegate === undefined) return (await proposerKey(values, ctx)).address;
+  const conflict = ['key-file', 'key-ref', 'key-keychain'].find((k) => values[k] !== undefined);
+  if (conflict !== undefined) {
+    throw new CliError('usage', `--delegate and --${conflict} both name the proposer: give one`);
   }
   return addressOf(values, 'delegate');
 }
@@ -112,9 +119,9 @@ async function signedChainId(s: Scope): Promise<number> {
   return s.allChains ? EVERY_CHAIN : chainIdOf(s.chain);
 }
 
-async function typedData(values: Values): Promise<Result> {
+async function typedData(values: Values, ctx: Context): Promise<Result> {
   const s = scopeOf(values);
-  const delegate = proposerOf(values);
+  const delegate = await proposerOf(values, ctx);
   const chainId = await signedChainId(s);
   const totp = totpAt(Date.now() / 1000);
   const d = delegateTypedData(delegate, totp, chainId, s.safe);
@@ -141,7 +148,7 @@ function labelOf(values: Values): string {
   return label;
 }
 
-function registration(values: Values): Registration {
+async function registration(values: Values, ctx: Context): Promise<Registration> {
   const s = scopeOf(values);
   const delegator = addressOf(values, 'delegator');
   const signature = String(values.signature);
@@ -149,7 +156,7 @@ function registration(values: Values): Registration {
     throw new CliError('usage', '--signature is 65 bytes of 0x-prefixed hex');
   }
   return { s, delegator, signature: normaliseV(signature as Hex), label: labelOf(values),
-    delegate: proposerOf(values) };
+    delegate: await proposerOf(values, ctx) };
 }
 
 async function mismatch(r: Registration, chainId: number, now: number): Promise<string> {
@@ -317,7 +324,7 @@ async function proposerRows(ctx: Context, q: Query): Promise<Found> {
 }
 
 async function add(values: Values, ctx: Context): Promise<Result> {
-  const r = registration(values);
+  const r = await registration(values, ctx);
   const chainId = await chainIdOf(r.s.chain);
   const signedId = r.s.allChains ? EVERY_CHAIN : chainId;
   await checkSignature(r, signedId);
@@ -407,7 +414,7 @@ function doneLine(s: Scope, delegate: Address, left: Found, check: string): stri
 async function remove(values: Values, ctx: Context): Promise<Result> {
   const s = scopeOf(values);
   const delegator = addressOf(values, 'delegator');
-  const key = proposerKey(values);
+  const key = await proposerKey(values, ctx);
   const delegate = key.address;
   const id = await chainIdOf(s.chain);
   const chainId = s.allChains ? EVERY_CHAIN : id;
@@ -429,10 +436,7 @@ async function remove(values: Values, ctx: Context): Promise<Result> {
     complete: left.complete }, text: [doneLine(s, delegate, left, check)] };
 }
 
-/** A new proposer key in a file that only its owner can read; it prints only the address. */
-function newKey(values: Values): Promise<Result> {
-  const out = String(values.out);
-  const key = generatePrivateKey();
+function writePlainKey(out: string, key: Hex): void {
   try {
     mkdirSync(dirname(out), { recursive: true, mode: KEY_DIR_MODE });
     writeFileSync(out, `${key}\n`, { mode: KEY_FILE_MODE, flag: 'wx' });
@@ -444,15 +448,117 @@ function newKey(values: Values): Promise<Result> {
     }
     throw new CliError('usage', `cannot create ${out}: ${message}`);
   }
+}
+
+/** A new proposer key in a file, encrypted keystore, macOS Keychain, or 1Password. */
+async function newKey(values: Values, ctx: Context): Promise<Result> {
+  const out = given(values, 'out');
+  const kc = given(values, 'keychain');
+  const op = given(values, 'onepassword');
+  if ([out, kc, op].filter((v) => v !== undefined).length !== 1) {
+    throw new CliError('usage', 'give exactly one of --out, --keychain, or --onepassword');
+  }
+  const encrypt = values.encrypt === true;
+  if (encrypt && out === undefined) throw new CliError('usage', '--encrypt requires --out');
+  const key = generatePrivateKey();
   const { address } = privateKeyToAccount(key);
-  return Promise.resolve({ data: { address }, text: [address] });
+  if (kc !== undefined) {
+    writeKeychain(kc, key);
+    return { data: { address, keychain: kc },
+      text: [address, `Stored in macOS Keychain under "${kc}". Use --key-keychain ${kc}.`] };
+  }
+  if (op !== undefined) {
+    const ref = writeOnePassword(op, key, address);
+    return { data: { address, keyRef: ref },
+      text: [address, `Stored in 1Password. Use --key-ref "${ref}".`] };
+  }
+  const outPath = out ?? '';
+  if (!encrypt) {
+    writePlainKey(outPath, key);
+    return { data: { address }, text: [address] };
+  }
+  const pass = await readPassphrase(ctx, values['passphrase-stdin'] === true, true);
+  writeEncryptedKeyFile(outPath, encryptKey(key, pass));
+  return { data: { address, encrypted: true, file: outPath },
+    text: [address, `Wrote encrypted keystore (AES-256-GCM + scrypt) to ${outPath}.`] };
+}
+
+async function migrateToTarget(key: Hex, address: Address, values: Values, ctx: Context) {
+  const [toEnc, toKc, toOp] = [given(values, 'to-encrypted'), given(values, 'to-keychain'),
+    given(values, 'to-onepassword')];
+  if (toEnc !== undefined) {
+    const pass = await readPassphrase(ctx, values['passphrase-stdin'] === true, true);
+    const store = encryptKey(key, pass);
+    writeEncryptedKeyFile(toEnc, store);
+    return { target: toEnc, verifiedKey: decryptKey(store, pass) };
+  }
+  if (toKc !== undefined) {
+    writeKeychain(toKc, key);
+    return { target: `keychain:${toKc}`, verifiedKey: readKeychain(toKc) };
+  }
+  const ref = writeOnePassword(toOp ?? '', key, address);
+  return { target: ref, verifiedKey: readOnePassword(ref) };
+}
+
+/** Migrates a plaintext key file to encrypted keystore, macOS Keychain, or 1Password. */
+async function keyMigrate(values: Values, ctx: Context): Promise<Result> {
+  const from = given(values, 'from-file') ?? '';
+  const targets = [given(values, 'to-encrypted'), given(values, 'to-keychain'),
+    given(values, 'to-onepassword')];
+  if (targets.filter((v) => v !== undefined).length !== 1) {
+    throw new CliError('usage',
+      'give exactly one of --to-encrypted, --to-keychain, or --to-onepassword');
+  }
+  const key = guard('usage', () => loadKey(from));
+  const { address } = privateKeyToAccount(key);
+  const { target, verifiedKey } = await migrateToTarget(key, address, values, ctx);
+  if (privateKeyToAccount(verifiedKey).address.toLowerCase() !== address.toLowerCase()) {
+    throw new CliError('internal', 'migrated key read-back did not match original address');
+  }
+  const shredded = values['shred-source'] === true;
+  if (shredded) shredFile(from);
+  return {
+    data: { address, from, target, shredded },
+    text: [`Migrated proposer key ${address} -> ${target}.`,
+      ...(shredded ? [`Shredded plaintext source file ${from}.`] : [])],
+  };
 }
 
 export const PROPOSER_COMMANDS: Command[] = [{
   name: 'proposer new-key', writes: false, run: newKey,
-  summary: 'Create a proposer key in a new file and print its address, never the key.',
-  options: { out: { type: 'string', required: true, description: 'The new key file, mode ' +
-    '0600; a missing directory gets mode 0700. An existing file is never replaced.' } },
+  summary: 'Create a proposer key (file, encrypted keystore, macOS Keychain, or 1Password) ' +
+    'and print its address, never the key.',
+  options: {
+    out: { type: 'string', description: 'The new key file, mode 0600 (or encrypted keystore ' +
+      'with --encrypt). Never overwrites.' },
+    encrypt: { type: 'boolean',
+      description: 'With --out: encrypt the key file with AES-256-GCM + scrypt.' },
+    'passphrase-stdin': { type: 'boolean',
+      description: 'With --encrypt: read the keystore passphrase from stdin.' },
+    keychain: { type: 'string',
+      description: 'Store the new key in macOS Keychain under this name instead of a file.' },
+    onepassword: { type: 'string',
+      description: 'Store the new key in 1Password (<vault>/<title>) via the op CLI.' },
+  },
+}, {
+  name: 'proposer key-migrate', writes: false, run: keyMigrate,
+  summary: 'Migrate a plaintext proposer key file into an encrypted keystore, macOS Keychain, ' +
+    'or 1Password.',
+  options: {
+    'from-file': { type: 'string', required: true,
+      description: 'Existing plaintext proposer key file (mode 0600).' },
+    'to-encrypted': { type: 'string',
+      description: 'Write an AES-256-GCM + scrypt encrypted keystore to this new path.' },
+    'to-keychain': { type: 'string',
+      description: 'Store the key in macOS Keychain under this account name.' },
+    'to-onepassword': { type: 'string',
+      description: 'Store the key in 1Password (<vault>/<title>) via the op CLI.' },
+    'passphrase-stdin': { type: 'boolean',
+      description: 'With --to-encrypted: read the passphrase from stdin.' },
+    'shred-source': { type: 'boolean',
+      description: 'After verified read-back, overwrite the plaintext source with zeros and ' +
+        'delete it.' },
+  },
 }, {
   name: 'proposer typed-data', writes: false, run: typedData,
   options: { ...SCOPE, ...PROPOSER, ...ALL_CHAINS },
@@ -475,6 +581,6 @@ export const PROPOSER_COMMANDS: Command[] = [{
 }, {
   name: 'proposer remove', writes: true, run: remove,
   summary: 'Remove a proposer of a Safe; the proposer key signs its own removal.',
-  options: { ...SCOPE, ...KEY_FILE, ...ALL_CHAINS,
+  options: { ...SCOPE, ...KEY_SOURCE_OPTIONS, ...ALL_CHAINS,
     delegator: { type: 'string', required: true, description: 'The owner that registered it.' } },
 }];

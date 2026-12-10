@@ -13,7 +13,8 @@ Transaction Builder files, see the [examples](../../examples/).
 | [`safe manifest`](manifest.md) | Print the commands, options, exit codes and error codes as JSON. | no |
 | [`safe init`](init.md) | Save the API key and a default Safe for the commands that do not write. There is no default chain. A saved config changes only after a confirmation or with --yes. | no |
 | [`safe tx propose`](tx-propose.md) | Propose a transaction as a registered delegate; owners confirm and execute it in Safe{Wallet}. | yes |
-| [`safe proposer new-key`](proposer-new-key.md) | Create a proposer key in a new file and print its address, never the key. | no |
+| [`safe proposer new-key`](proposer-new-key.md) | Create a proposer key (file, encrypted keystore, macOS Keychain, or 1Password) and print its address, never the key. | no |
+| [`safe proposer key-migrate`](proposer-key-migrate.md) | Migrate a plaintext proposer key file into an encrypted keystore, macOS Keychain, or 1Password. | no |
 | [`safe proposer typed-data`](proposer-typed-data.md) | Print the typed data that an owner signs in a wallet to register a proposer. | no |
 | [`safe proposer add`](proposer-add.md) | Register a proposer of a Safe with the typed-data signature of an owner. | yes |
 | [`safe proposer list`](proposer-list.md) | List the proposers of a Safe on this chain and on every chain, also those for every Safe. | no |

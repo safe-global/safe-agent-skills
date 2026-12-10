@@ -508,27 +508,36 @@ function expectedReadAndOpsCommands() {
 function expectedCommands() {
   const option = opt;
   const propose = ['chain', 'chains', 'safe', 'to', 'value', 'data', 'swap-owner', 'add-owner',
-    'remove-owner', 'threshold', 'from-file', 'note', 'nonce', 'key-file', 'delegatecall',
-    'allow-safe-changes', 'dry-run', 'expect-hash', 'expect-plan', 'policy'].map((name) =>
-    option(name, ['delegatecall', 'allow-safe-changes', 'dry-run'].includes(name) ? 'boolean'
+    'remove-owner', 'threshold', 'from-file', 'note', 'nonce', 'key-file', 'key-ref',
+    'key-keychain', 'passphrase-stdin', 'delegatecall', 'allow-safe-changes', 'dry-run',
+    'expect-hash', 'expect-plan', 'policy'].map((name) =>
+    option(name, ['passphrase-stdin', 'delegatecall', 'allow-safe-changes', 'dry-run']
+      .includes(name) ? 'boolean'
       : 'string', ['safe', 'note'].includes(name), name === 'from-file'));
   const proposer = (name: string, writes: boolean, names: string[]) => ({ name: `proposer ${name}`,
     summary: 'string', writes, preview: null, options: names.map((o) => option(o,
-      o === 'all-chains' ? 'boolean' : 'string',
+      ['all-chains', 'passphrase-stdin'].includes(o) ? 'boolean' : 'string',
       ['chain', 'safe', 'delegator', 'signature'].includes(o))) });
   const scope = ['chain', 'safe'];
+  const keySrc = ['key-file', 'key-ref', 'key-keychain', 'passphrase-stdin'];
   return [
     { name: 'manifest', summary: 'string', writes: false, preview: null, options: [] },
     { name: 'init', summary: 'string', writes: false, preview: null,
       options: [option('api-key-stdin', 'boolean'), option('safe', 'string')] },
     { name: 'tx propose', summary: 'string', writes: true, preview: 'dry-run', options: propose },
-    { name: 'proposer new-key', summary: 'string', writes: false, preview: null,
-      options: [option('out', 'string', true)] },
-    proposer('typed-data', false, [...scope, 'key-file', 'delegate', 'all-chains']),
-    proposer('add', true, [...scope, 'key-file', 'delegate', 'all-chains', 'delegator',
+    { name: 'proposer new-key', summary: 'string', writes: false, preview: null, options: [
+      option('out', 'string'), option('encrypt', 'boolean'),
+      option('passphrase-stdin', 'boolean'), option('keychain', 'string'),
+      option('onepassword', 'string')] },
+    { name: 'proposer key-migrate', summary: 'string', writes: false, preview: null, options: [
+      option('from-file', 'string', true), option('to-encrypted', 'string'),
+      option('to-keychain', 'string'), option('to-onepassword', 'string'),
+      option('passphrase-stdin', 'boolean'), option('shred-source', 'boolean')] },
+    proposer('typed-data', false, [...scope, ...keySrc, 'delegate', 'all-chains']),
+    proposer('add', true, [...scope, ...keySrc, 'delegate', 'all-chains', 'delegator',
       'signature', 'label']),
     proposer('list', false, [...scope, 'delegate']),
-    proposer('remove', true, [...scope, 'key-file', 'all-chains', 'delegator']),
+    proposer('remove', true, [...scope, ...keySrc, 'all-chains', 'delegator']),
     { name: 'tx build', summary: 'string', writes: false, preview: null, options: [
       option('chain', 'string', true), option('safe', 'string', true),
       option('from-file', 'string', true), option('rpc-url', 'string')] },
@@ -620,11 +629,12 @@ test('node src/cli.ts sets the exit code and prints one JSON line', () => {
   const bad = run(['nope', '--json']);
   assert.equal(bad.stdout, '{"ok":false,"error":{"code":"usage",' +
     '"message":"unknown command: \\"nope\\". Known commands: manifest, init, tx propose, ' +
-    'proposer new-key, proposer typed-data, proposer add, proposer list, proposer remove, ' +
-    'tx build, tx owner, tx simulate, tx decode, tx verify, tx reject, tx transfer, tx module, ' +
-    'tx guard, tx fallback, tx approve-hash, policy check, status, queue, balances, history, ' +
-    'owner safes, messages, export setup, setup verify, setup sync, label set, label remove, ' +
-    'label list, profile add, profile use, profile remove, profile list, mcp."}}\n');
+    'proposer new-key, proposer key-migrate, proposer typed-data, proposer add, proposer list, ' +
+    'proposer remove, tx build, tx owner, tx simulate, tx decode, tx verify, tx reject, ' +
+    'tx transfer, tx module, tx guard, tx fallback, tx approve-hash, policy check, status, ' +
+    'queue, balances, history, owner safes, messages, export setup, setup verify, setup sync, ' +
+    'label set, label remove, label list, profile add, profile use, profile remove, ' +
+    'profile list, mcp."}}\n');
   assert.equal(bad.status, 2);
 });
 

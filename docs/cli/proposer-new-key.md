@@ -14,10 +14,14 @@ address.
 ```text
 usage: safe proposer new-key [options]
 
-Create a proposer key in a new file and print its address, never the key.
+Create a proposer key (file, encrypted keystore, macOS Keychain, or 1Password) and print its address, never the key.
 
 Options:
-  --out <value>  The new key file, mode 0600; a missing directory gets mode 0700. An existing file is never replaced. (required)
+  --out <value>          The new key file, mode 0600 (or encrypted keystore with --encrypt). Never overwrites.
+  --encrypt              With --out: encrypt the key file with AES-256-GCM + scrypt.
+  --passphrase-stdin     With --encrypt: read the keystore passphrase from stdin.
+  --keychain <value>     Store the new key in macOS Keychain under this name instead of a file.
+  --onepassword <value>  Store the new key in 1Password (<vault>/<title>) via the op CLI.
 
 Global options:
   --json  Print exactly one JSON object on stdout.

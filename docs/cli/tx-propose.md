@@ -42,7 +42,10 @@ Options:
   --from-file <value>     In place of --to: a Transaction Builder JSON file; - reads stdin. Several calls become a MultiSendCallOnly batch. With --chains, give one file for each chain: its chainId names the chain. (repeatable)
   --note <value>          The public one-line note: anyone who knows the Safe address can read it. (required)
   --nonce <value>         The nonce; a pending nonce proposes a replacement.
-  --key-file <value>      A file with the delegate key, mode 0600 (default SAFE_DELEGATE_PRIVATE_KEY).
+  --key-file <value>      A proposer key file (mode 0600 plaintext, or encrypted keystore JSON; default SAFE_DELEGATE_PRIVATE_KEY).
+  --key-ref <value>       A 1Password secret reference (op://<vault>/<item>/<field>) via the op CLI.
+  --key-keychain <value>  A macOS Keychain account name under service "safe-cli-proposer".
+  --passphrase-stdin      Read the encrypted keystore passphrase from the first line of stdin.
   --delegatecall          Operation 1: the target runs with the Safe's storage and funds.
   --allow-safe-changes    Allow a transaction that can change the Safe: its owners, threshold, modules, guard or singleton. --yes does not cover it.
   --dry-run               Show the proposal; sign and send nothing.
