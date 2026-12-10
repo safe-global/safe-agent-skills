@@ -5,6 +5,36 @@ Agent skills for the
 and the [Safe Queue Service API](https://docs.safe.global/core-api/safe-queue-service-overview).
 An agent reads Safe state, explains calldata and proposes transactions.
 
+## Install
+
+Install the skills with one of these methods. You do not have to build or package them.
+
+- Any agent (Claude Code, Codex, Cursor, Antigravity and others):
+
+  ```sh
+  npx skills add safe-global/safe-agent-skills
+  ```
+
+- Claude Code, as a plugin. Type these commands in Claude Code:
+
+  ```text
+  /plugin marketplace add safe-global/safe-agent-skills
+  /plugin install safe@safe-agent-skills
+  ```
+
+  The plugin adds the prefix `safe:` to the name of each skill, for example
+  `safe:read-safe-state`.
+
+- By hand: copy a folder `skills/<name>/` into the skills folder of your agent.
+
+Each skill folder holds the skill (`SKILL.md`), the CLI (`safe.mjs`) and
+`scripts/safe-api.sh`. Then:
+
+1. Install Node.js 24 or later.
+2. Give the skills an API key: export `SAFE_API_KEY` (see Setup). The CLI can also use a key
+   that `node safe.mjs init` saves (run it in the skill folder). `scripts/safe-api.sh` reads
+   only `SAFE_API_KEY`.
+
 ## Boundary
 
 - The agent cannot sign as an owner, execute or broadcast a transaction.
@@ -93,26 +123,32 @@ users can open keeps its fields and gets mode 0600; a saved config that is not v
 
 | Skill | Use it to |
 |---|---|
-| [read-safe-state](skills/read-safe-state.md) | Read owners, threshold, nonce, balances, history, the pending queue and the Safes of an owner. |
-| [decode-and-explain](skills/decode-and-explain.md) | Decode calldata, explain its effect and estimate `safeTxGas`. |
-| [register-delegate](skills/register-delegate.md) | Create a local delegate key, have an owner register it for one Safe, on one chain or on every chain, and remove it. |
-| [propose-transaction](skills/propose-transaction.md) | Propose a transaction as the delegate, with a summary of what is proposed (`--dry-run` proposes nothing); owners confirm and execute it in Safe{Wallet}. |
+| [read-safe-state](skills/read-safe-state/SKILL.md) | Read owners, threshold, nonce, balances, history, the pending queue and the Safes of an owner. |
+| [decode-and-explain](skills/decode-and-explain/SKILL.md) | Decode calldata, explain its effect and estimate `safeTxGas`. |
+| [register-delegate](skills/register-delegate/SKILL.md) | Create a local delegate key, have an owner register it for one Safe, on one chain or on every chain, and remove it. |
+| [propose-transaction](skills/propose-transaction/SKILL.md) | Propose a transaction as the delegate, with a summary of what is proposed (`--dry-run` proposes nothing); owners confirm and execute it in Safe{Wallet}. |
+
+Each skill is a folder `skills/<name>/`. Edit only its `SKILL.md`. `npm run skills` writes the
+other files of each folder from the files at the root: `safe.mjs` (the CLI bundle),
+`scripts/safe-api.sh`, this README and the license. After you change one of these files or the
+CLI, run `npm run skills` and commit the result. CI fails when a skill folder is not up to date.
 
 Every release has an `index.json` that lists the skills in the
 [Agent Skills discovery](https://github.com/cloudflare/agent-skills-discovery-rfc) format
 (v0.2.0, the format of `https://agents.ramp.com/.well-known/agent-skills/index.json`). The one
 of the latest release is at
 `https://github.com/safe-global/safe-agent-skills/releases/latest/download/index.json`. Each
-skill ships as a `.tar.gz` archive with its file as `SKILL.md`, the CLI as `safe.mjs`,
-`scripts/safe-api.sh`, this README and the license. Its `safe.mjs` is the same bundle, built to
-send the User-Agent `safe-agent-skill/1.0`, and it runs with `node safe.mjs` with no install. The
-digest in the index covers all the code of a skill. The `url` values are absolute links to the
-archives of the same release, so the index stays valid when it is hosted elsewhere, for example
-at `/.well-known/agent-skills/index.json`.
+skill also ships as a `.tar.gz` archive that holds the files of its folder `skills/<name>/`:
+`SKILL.md`, the CLI as `safe.mjs`, `scripts/safe-api.sh`, this README and the license. Its
+`safe.mjs` is the same bundle, built to send the User-Agent `safe-agent-skill/1.0`, and it runs
+with `node safe.mjs` with no install. The digest in the index covers all the code of a skill.
+The `url` values are absolute links to the archives of the same release, so the index stays
+valid when it is hosted elsewhere, for example at `/.well-known/agent-skills/index.json`.
 
-After `npm ci`, `node scripts/pack.ts` builds the archives and the index into `dist/`, with the
-same bytes on every run. The index is not a file in this repository: it is built from the skills
-and from `version` in `package.json`, so it always matches the archives next to it.
+After `npm ci`, `node scripts/pack.ts` writes the skill folders as `npm run skills` does. Then
+it builds the archives from these folders and the index into `dist/`, with the same bytes on
+every run. The index is not a file in this repository: it is built from the skills and from
+`version` in `package.json`, so it always matches the archives next to it.
 
 To release:
 

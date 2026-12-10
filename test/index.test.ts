@@ -58,8 +58,12 @@ test('pack.ts writes reproducible archives and a discovery index that matches th
     const files = untar(gunzipSync(archive));
     assert.deepEqual(Object.fromEntries([...files].map(([path, f]) => [path, f.mode])), MODES,
       `${skill.name}: exactly these files and modes`);
-    const text = files.get('SKILL.md')?.body.toString() ?? '';
-    assert.equal(text, read(`skills/${skill.name}.md`).toString());
+    for (const [path, file] of files) {
+      // Not deepEqual: the diff of two large buffers in an assertion message takes minutes.
+      assert.ok(file.body.equals(read(`skills/${skill.name}/${path}`)),
+        `${skill.name}: ${path} differs from the skill folder`);
+    }
+    const text = read(`skills/${skill.name}/SKILL.md`).toString();
     assert.ok(files.get('safe.mjs')?.body.toString().startsWith('#!/usr/bin/env node\n'));
     for (const path of text.match(/scripts\/[\w.-]+|safe\.mjs/g) ?? []) {
       assert.ok(files.has(path), `${skill.name}: ${path} missing`);

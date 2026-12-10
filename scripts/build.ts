@@ -1,4 +1,4 @@
-import { appendFileSync, chmodSync } from 'node:fs';
+import { appendFileSync, chmodSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
@@ -10,6 +10,8 @@ const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const APPS = ['cli', 'skill'];
 const [app = 'cli', out = join(ROOT, 'dist', 'safe.mjs')] = process.argv.slice(2);
 if (!APPS.includes(app)) throw new Error(`usage: build.ts [cli|skill] [file]: not an app: ${app}`);
+const { version } = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as
+  { version: string };
 
 const outfile = resolve(out);
 const { warnings, metafile } = await build({
@@ -21,7 +23,8 @@ const { warnings, metafile } = await build({
   platform: 'node',
   target: 'node24',
   banner: { js: '#!/usr/bin/env node' },
-  define: { SAFE_BUILD_APP: JSON.stringify(app) },
+  // Only the version: a bundle that imported package.json would change with each dev dependency.
+  define: { SAFE_BUILD_APP: JSON.stringify(app), SAFE_BUILD_VERSION: JSON.stringify(version) },
   minify: false,
   legalComments: 'eof',
   sourcemap: false,
