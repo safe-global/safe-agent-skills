@@ -22,11 +22,18 @@ Transaction Builder files, see the [examples](../../examples/).
 | [`safe tx owner`](tx-owner.md) | Build a Safe transaction that changes the owners or the threshold, from the state of the Safe on the chain. | no |
 | [`safe tx simulate`](tx-simulate.md) | Simulate a Safe transaction on the current chain state; no signature needed. | no |
 | [`safe tx decode`](tx-decode.md) | Decode calldata or a Transaction Builder file and show structural warnings. Read only. | no |
+| [`safe tx reject`](tx-reject.md) | Build a 0-value self-call rejection transaction to cancel a pending nonce. Read only. | no |
+| [`safe tx transfer`](tx-transfer.md) | Build a native or ERC-20 transfer (or CSV/JSON batch payout) with onchain decimals and balance checks. Read only. | no |
+| [`safe tx module`](tx-module.md) | Build a Safe transaction to enable or disable a module from onchain state. Read only. | no |
+| [`safe tx guard`](tx-guard.md) | Build a Safe transaction to set or remove the transaction or module guard. Read only. | no |
+| [`safe tx fallback`](tx-fallback.md) | Build a Safe transaction to set or remove the fallback handler. Read only. | no |
+| [`safe tx approve-hash`](tx-approve-hash.md) | Build an approveHash(bytes32) call for a parent owner Safe to approve a child Safe transaction. Read only. | no |
 | [`safe status`](status.md) | Show the chains where a Safe is deployed, its state on each, and the API quota. | no |
 | [`safe queue`](queue.md) | Show the pending queue of a Safe, or one transaction, decoded: calls, batches, nested Safes and token amounts. Read only. | no |
 | [`safe balances`](balances.md) | Show native and ERC-20 token balances of a Safe on one or more chains. Read only. | no |
 | [`safe history`](history.md) | Show executed transactions of a Safe (multisig, module and incoming transfers). Read only. | no |
 | [`safe owner safes`](owner-safes.md) | List the Safes of an owner address on one or more chains. Read only. | no |
+| [`safe messages`](messages.md) | List or inspect EIP-1271 off-chain Safe messages and independently verify their messageHash. Read only. | no |
 | [`safe export setup`](export-setup.md) | Write the onchain setup of a Safe on each chain, and where the chains differ, as YAML. | no |
 | [`safe setup verify`](setup-verify.md) | Verify live onchain Safe setup against a baseline setup YAML file. Read only. | no |
 | [`safe setup sync`](setup-sync.md) | Plan Safe transactions (and optional Transaction Builder JSON) to reconcile drifted chains to a target setup. Read only. | no |

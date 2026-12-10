@@ -502,6 +502,26 @@ test('safe manifest describes the commands, options and codes', async () => {
       option('chain', 'string', true), option('to', 'string'), option('value', 'string'),
       option('data', 'string'), option('delegatecall', 'boolean'), option('from-file', 'string'),
       option('safe', 'string')] },
+    { name: 'tx reject', summary: 'string', writes: false, preview: null, options: [
+      option('chain', 'string', true), option('safe', 'string', true),
+      option('nonce', 'string', true)] },
+    { name: 'tx transfer', summary: 'string', writes: false, preview: null, options: [
+      option('chain', 'string', true), option('safe', 'string', true), option('to', 'string'),
+      option('amount', 'string'), option('token', 'string'), option('batch', 'string'),
+      option('out', 'string'), option('skip-balance-check', 'boolean'),
+      option('rpc-url', 'string')] },
+    { name: 'tx module', summary: 'string', writes: false, preview: null, options: [
+      option('chain', 'string', true), option('safe', 'string', true), option('rpc-url', 'string'),
+      option('enable', 'string'), option('disable', 'string')] },
+    { name: 'tx guard', summary: 'string', writes: false, preview: null, options: [
+      option('chain', 'string', true), option('safe', 'string', true), option('rpc-url', 'string'),
+      option('set', 'string'), option('remove', 'boolean'), option('module-guard', 'boolean')] },
+    { name: 'tx fallback', summary: 'string', writes: false, preview: null, options: [
+      option('chain', 'string', true), option('safe', 'string', true), option('rpc-url', 'string'),
+      option('set', 'string'), option('remove', 'boolean')] },
+    { name: 'tx approve-hash', summary: 'string', writes: false, preview: null, options: [
+      option('chain', 'string', true), option('safe', 'string', true),
+      option('owner-safe', 'string', true), option('hash', 'string', true)] },
     { name: 'status', summary: 'string', writes: false, preview: null, options: [
       option('safe', 'string', true), option('chains', 'string')] },
     { name: 'queue', summary: 'string', writes: false, preview: null, options: [
@@ -515,6 +535,9 @@ test('safe manifest describes the commands, options and codes', async () => {
       option('offset', 'string'), option('type', 'string')] },
     { name: 'owner safes', summary: 'string', writes: false, preview: null, options: [
       option('owner', 'string', true), option('chain', 'string'), option('chains', 'string')] },
+    { name: 'messages', summary: 'string', writes: false, preview: null, options: [
+      option('safe', 'string', true), option('chain', 'string', true), option('hash', 'string'),
+      option('limit', 'string')] },
     { name: 'export setup', summary: 'string', writes: false, preview: null, options: [
       option('safe', 'string', true), option('chains', 'string'), option('out', 'string')] },
     { name: 'setup verify', summary: 'string', writes: false, preview: null, options: [
@@ -560,7 +583,8 @@ test('node src/cli.ts sets the exit code and prints one JSON line', () => {
   assert.equal(bad.stdout, '{"ok":false,"error":{"code":"usage",' +
     '"message":"unknown command: \\"nope\\". Known commands: manifest, init, tx propose, ' +
     'proposer new-key, proposer typed-data, proposer add, proposer list, proposer remove, ' +
-    'tx build, tx owner, tx simulate, tx decode, status, queue, balances, history, owner safes, ' +
+    'tx build, tx owner, tx simulate, tx decode, tx reject, tx transfer, tx module, tx guard, ' +
+    'tx fallback, tx approve-hash, status, queue, balances, history, owner safes, messages, ' +
     'export setup, setup verify, setup sync."}}\n');
   assert.equal(bad.status, 2);
 });
