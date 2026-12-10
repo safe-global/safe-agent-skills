@@ -13,6 +13,7 @@ import { dataLine, valueLine } from './proposal.ts';
 import { chainIdOf, given, trustedOf } from './propose.ts';
 import type { SafeInfo } from './propose.ts';
 import { address, isHex, WEI_RE } from './simulate.ts';
+import { collectSecuritySignals } from './trust.ts';
 
 const DEADLINE_MS = 120_000;
 const RAW_OPTS = ['to', 'value', 'data', 'delegatecall'] as const;
@@ -92,6 +93,17 @@ function warningLines(changes: string[], foundRisks: string[]): string[] {
     ...all.map((w) => `  - ${w}`)];
 }
 
+function decodeSignals(
+  names: Record<string, string>, tokens: Record<string, { symbol?: string }>,
+) {
+  const entries: [string, string | null | undefined][] = [];
+  for (const [addr, name] of Object.entries(names)) entries.push([`name:${addr}`, name]);
+  for (const [addr, tok] of Object.entries(tokens)) {
+    entries.push([`token.symbol:${addr}`, tok.symbol]);
+  }
+  return collectSecuritySignals(entries);
+}
+
 async function txDecode(values: Values): Promise<Result> {
   checkSourceOptions(values);
   const safe = values.safe === undefined ? null : address(values, 'safe');
@@ -109,6 +121,7 @@ async function txDecode(values: Values): Promise<Result> {
   const decoded = await decodeTx(reader, tx, found);
   const allChanges = [...safeChanges(tx, targetSafe, trusted), ...found.safeChanges];
   const allRisks = [...risks(tx), ...adminRisks(tx), ...found.risks];
+  const securitySignals = decodeSignals(found.names, found.tokens);
   const shown = { names: found.names, tokens: found.tokens };
   const text = [
     `Chain: ${chain} (${chainId})`,
@@ -119,10 +132,14 @@ async function txDecode(values: Values): Promise<Result> {
     dataLine(tx.data),
     ...treeLines(decoded, shown),
     ...warningLines(allChanges, allRisks),
+    ...securitySignals.map((s) => `Security signal (${s.field}): ${s.rules.join(', ')}`),
   ];
   return {
-    data: { chain, chainId, safe, tx, decoded, names: found.names, tokens: found.tokens,
-      safeChanges: allChanges, risks: allRisks },
+    data: {
+      chain, chainId, safe, tx, decoded, names: found.names, tokens: found.tokens,
+      safeChanges: allChanges, risks: allRisks,
+      ...(securitySignals.length > 0 ? { securitySignals } : {}),
+    },
     text,
   };
 }

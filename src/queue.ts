@@ -20,6 +20,7 @@ import type { Refund, SafeTx } from './proposal.ts';
 import { CONFIG_URL, fieldText, isObject, quote } from './rpc.ts';
 import type { RpcEndpoint } from './rpc.ts';
 import { address, connect, isHex, rpcOption, simulateTx } from './simulate.ts';
+import { collectSecuritySignals } from './trust.ts';
 
 const CHAIN_DEADLINE_MS = 120_000;
 const SIM_DEADLINE_MS = 20_000;
@@ -151,21 +152,37 @@ const decodeWarnings = (found: Found) => [
     'and not checked against their data; each says so']),
   ...(found.mismatch ? [MISMATCH] : [])];
 
+function injectionWarnings(
+  note: string | null, names: Shown['names'], tokens: Shown['tokens'],
+): string[] {
+  const entries: [string, string | null | undefined][] = [['note', note]];
+  for (const [addr, name] of Object.entries(names)) entries.push([`name:${addr}`, name]);
+  for (const [addr, tok] of Object.entries(tokens)) {
+    entries.push([`token.symbol:${addr}`, tok.symbol]);
+  }
+  return collectSecuritySignals(entries).map(
+    (s) => `Possible prompt-injection in external ${s.field} (${s.rules.join(', ')})`,
+  );
+}
+
 async function rowOf(c: Chain, p: Parsed, others: Parsed[]): Promise<Row> {
   const head = headOf(c, p, others);
   const mismatch = hashCheck(c, p.f);
   const refund = refundWarning(p.f.refund);
   if (mismatch !== null) {
+    const inj = injectionWarnings(head.note, {}, {});
     return { ...head, hashMatches: false, decoded: null, tokens: {}, names: {},
       safeChanges: null, risks: null, warnings: [
-        `${mismatch}. It is not decoded: do not confirm it before you know why.`, ...refund] };
+        `${mismatch}. It is not decoded: do not confirm it before you know why.`, ...refund,
+        ...inj] };
   }
   const found = newFound();
   const decoded = await decodeTx(c, p.f.tx, found);
+  const inj = injectionWarnings(head.note, found.names, found.tokens);
   return { ...head, hashMatches: true, decoded, tokens: found.tokens, names: found.names,
     safeChanges: [...safeChanges(p.f.tx, c.safe, c.trusted), ...found.safeChanges],
     risks: [...risks(p.f.tx), ...found.risks],
-    warnings: [...refund, ...decodeWarnings(found)] };
+    warnings: [...refund, ...decodeWarnings(found), ...inj] };
 }
 
 async function get<T>(c: { chain: string; signal: AbortSignal }, path: string): Promise<T> {
