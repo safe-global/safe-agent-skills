@@ -62,8 +62,19 @@ paste or commit the key. It sends nothing.
 
 ## 2. Get the owner's signature and register
 
-Do step 2 in one sitting, with the owner present: `proposer add` must run before the signature
-deadline that `proposer typed-data` prints.
+Most wallets have no screen that signs typed data that the user pastes. When the owner uses
+Safe{Wallet}, offer this way first:
+
+1. Give the owner `$DELEGATE`.
+2. The owner opens the Safe in Safe{Wallet}, then Settings, Setup, Proposers, and selects
+   "Add proposer".
+3. The owner enters `$DELEGATE` and a label, and signs in the wallet. This registers the
+   delegate for the chain of the Safe that is open. Repeat it on each chain that the agent uses.
+4. Run Check, and look for `$DELEGATE` on each chain.
+
+On some chains, Safe{Wallet} asks for Safe Pro before it adds a proposer. Then, and when the
+owner does not use Safe{Wallet}, use the CLI. Do it in one sitting, with the owner present:
+`proposer add` must run before the signature deadline that `proposer typed-data` prints.
 
 ```sh
 node safe.mjs proposer typed-data --chain sep --safe "$SAFE" \
