@@ -1,25 +1,41 @@
 # Try the Safe agent skills
 
-You need an agent (Claude Code, Codex, Cursor or Antigravity) and the file `secrets.env` that you
-received in a private message. Nothing else.
+This branch holds the skills before their release. Test them as a new user: you need nothing
+from the Safe team.
 
-1. Get the playground:
+## What you need
+
+- An AI agent that reads skills: Claude Code, Codex, Cursor, Antigravity or another one.
+- Node.js 24 or later. Your agent can check it for you.
+- A browser wallet (MetaMask, Rabby or another one) with a little Sepolia ETH from a faucet.
+
+## Steps
+
+1. Create an API key: sign in at https://developer.safe.global, and create a key in API Keys.
+2. If you have no Safe on Sepolia: open https://app.safe.global, connect your wallet, select
+   Sepolia, and create a Safe with your wallet as the owner. Pay for the creation now, not
+   later: the skills need a deployed Safe.
+3. Install the skills in a new folder, and give them the key:
 
    ```sh
-   git clone -b testing https://github.com/safe-global/safe-agent-skills.git safe-playground
-   cd safe-playground
+   mkdir safe-playground && cd safe-playground
+   npx skills add https://github.com/safe-global/safe-agent-skills/tree/testing
+   export SAFE_API_KEY=<your key>
    ```
 
-2. Save the file `secrets.env` in the folder `safe-playground`. Git ignores it.
-3. Start your agent in this folder, for example `claude`.
-4. Ask it something, for example:
+   The installer asks for which agents to install. Claude Code can use the plugin instead:
+   `/plugin marketplace add safe-global/safe-agent-skills@testing`, then
+   `/plugin install safe@safe-agent-skills`.
 
-   - "What is the state of the test Safe on both chains?"
-   - "Propose to send 0 ETH to 0x627cB68899c701dfbC626383A5483fd1A801D7fF on both chains, with
-     the note 'Playground test'."
+4. Start your agent in the same terminal and folder. A desktop app needs `SAFE_API_KEY` in its
+   environment. Then ask the agent, for example:
 
-The agent finds the skills and the rules in this folder. It works on testnets only, with a test
-Safe. Your proposals appear in the queue of the Safe in Safe{Wallet}:
-https://app.safe.global/transactions/queue?safe=sep:0x49F2AB64a6741733B60d1d7a1417F0aD47A8CB5b
+   - "Show me my Safe 0x… on Sepolia."
+   - "I want you to propose transactions to my Safe. Set it up." The agent makes a proposer
+     key. You add its address in Safe{Wallet}: Settings, Setup, Proposers, Add proposer.
+   - "Propose to send 0 ETH to my wallet on Sepolia, with the note 'First test'." Then confirm
+     and execute it in Safe{Wallet}.
+   - "Explain the pending transactions of my Safe."
 
-Proposals need Node.js 24 or later. The agent checks it and tells you if it is missing.
+The agent cannot sign as an owner or execute a transaction: you do that in Safe{Wallet}. After
+the release, the same install works without `/tree/testing` and `@testing`.
