@@ -466,6 +466,12 @@ function expectedReadAndOpsCommands() {
   return [
     { name: 'status', summary: 'string', writes: false, preview: null, options: [
       opt('safe', 'string', true), opt('chains', 'string')] },
+    { name: 'brief', summary: 'string', writes: false, preview: null, options: [
+      opt('safe', 'string', true), opt('chain', 'string'), opt('chains', 'string'),
+      opt('simulate', 'boolean'), opt('limit', 'string')] },
+    { name: 'prepare', summary: 'string', writes: false, preview: null, options: [
+      opt('intent', 'string', true), opt('policy', 'string'), opt('rpc-url', 'string'),
+      opt('skip-simulation', 'boolean')] },
     { name: 'queue', summary: 'string', writes: false, preview: null, options: [
       opt('safe', 'string', true), opt('chain', 'string'), opt('chains', 'string'),
       opt('hash', 'string'), opt('simulate', 'boolean'), opt('rpc-url', 'string')] },
@@ -644,9 +650,9 @@ test('node src/cli.ts sets the exit code and prints one JSON line', () => {
     'tx propose, proposer new-key, proposer key-migrate, proposer typed-data, proposer add, ' +
     'proposer list, proposer remove, proposer setup, tx build, tx owner, tx simulate, tx decode, ' +
     'tx verify, tx reject, tx transfer, tx module, tx guard, tx fallback, tx approve-hash, ' +
-    'tx approve-plan, policy check, status, queue, balances, history, owner safes, messages, ' +
-    'export setup, setup verify, setup sync, label set, label remove, label list, profile add, ' +
-    'profile use, profile remove, profile list, mcp."}}\n');
+    'tx approve-plan, policy check, status, brief, prepare, queue, balances, history, ' +
+    'owner safes, messages, export setup, setup verify, setup sync, label set, label remove, ' +
+    'label list, profile add, profile use, profile remove, profile list, mcp."}}\n');
   assert.equal(bad.status, 2);
 });
 

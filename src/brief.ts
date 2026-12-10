@@ -1,0 +1,220 @@
+import type { Address } from 'viem';
+import { currentAuthStatus } from './auth.ts';
+import type { Command, Option, Result, Values } from './cli.ts';
+import { CliError } from './errors.ts';
+import { call } from './http.ts';
+import { lookup } from './lookup.ts';
+import type { ChainState } from './lookup.ts';
+import { defaultPorts } from './runtime.ts';
+import { isObject } from './rpc.ts';
+import { address } from './simulate.ts';
+import { readQuota } from './status.ts';
+import { asUntrusted, collectSecuritySignals } from './trust.ts';
+import type { SecuritySignal, Untrusted } from './trust.ts';
+
+const MAX_BRIEF_CHAINS = 5;
+const DEFAULT_LIMIT = 10;
+const MAX_LIMIT = 25;
+const DEADLINE_MS = 30_000;
+
+export type BriefChainSnapshot = {
+  chain: string;
+  chainId: number;
+  version: string | null;
+  threshold: string;
+  ownerCount: number;
+  nonce: string;
+  guard: string | null;
+  moduleCount: number;
+  pendingCount: number;
+  proposerCount: number;
+  topBalances: { symbol: Untrusted<string>; balance: string }[];
+  pendingNotes: { nonce: string; safeTxHash: string; note: Untrusted<string> }[];
+};
+
+export type BriefEnvelope = {
+  trusted: {
+    safe: Address;
+    timestampMs: number;
+    deployedOn: string[];
+    authSource: string;
+    quotaRemaining: number | null;
+    chains: Omit<BriefChainSnapshot, 'topBalances' | 'pendingNotes'>[];
+  };
+  untrusted: {
+    balancesByChain: Record<string, { symbol: Untrusted<string>; balance: string }[]>;
+    queueNotesByChain: Record<string, {
+      nonce: string; safeTxHash: string; note: Untrusted<string>;
+    }[]>;
+  };
+  securitySignals: SecuritySignal[];
+  nextActions: string[];
+};
+
+const OPTIONS = {
+  safe: { type: 'string', required: true, description: 'The Safe address.' },
+  chain: { type: 'string', description: 'Optional single chain slug (e.g. sep, eth).' },
+  chains: { type: 'string', description: 'Optional comma-separated chain slugs.' },
+  simulate: { type: 'boolean', description: 'Include simulation guidance in nextActions.' },
+  limit: { type: 'string',
+    description: `Max balances/queue items per chain (default ${DEFAULT_LIMIT}, ` +
+      `max ${MAX_LIMIT}).` },
+} satisfies Record<string, Option>;
+
+function parseLimit(raw: unknown): number {
+  if (raw === undefined) return DEFAULT_LIMIT;
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < 1 || n > MAX_LIMIT) {
+    throw new CliError('usage', `--limit must be an integer between 1 and ${MAX_LIMIT}`);
+  }
+  return n;
+}
+
+function resolveSlugs(values: Values): string[] | undefined {
+  const one = typeof values.chain === 'string' ? values.chain.trim() : '';
+  const many = typeof values.chains === 'string' ? values.chains.trim() : '';
+  if (one !== '' && many !== '') {
+    throw new CliError('usage', 'give at most one of --chain or --chains');
+  }
+  if (one !== '') return [one];
+  if (many !== '') return [...new Set(many.split(',').map((s) => s.trim()).filter(Boolean))];
+  return undefined;
+}
+
+const rowsOf = (body: unknown, limit: number): unknown[] =>
+  (isObject(body) && Array.isArray(body.results)
+    ? (body.results as unknown[]).slice(0, limit) : []);
+
+function extractBalances(body: unknown, limit: number) {
+  const out: { symbol: Untrusted<string>; balance: string }[] = [];
+  for (const row of rowsOf(body, limit)) {
+    if (!isObject(row)) continue;
+    const tok = isObject(row.token) ? row.token : null;
+    const sym = typeof tok?.symbol === 'string' && tok.symbol !== '' ? tok.symbol : 'NATIVE';
+    const bal = typeof row.balance === 'string' ? row.balance : '0';
+    out.push({ symbol: asUntrusted(sym), balance: bal });
+  }
+  return out;
+}
+
+function extractPending(body: unknown, limit: number) {
+  const out: { nonce: string; safeTxHash: string; note: Untrusted<string> }[] = [];
+  for (const row of rowsOf(body, limit)) {
+    if (!isObject(row)) continue;
+    const nonce = typeof row.nonce === 'string' || typeof row.nonce === 'number'
+      ? String(row.nonce) : '?';
+    const hash = typeof row.safeTxHash === 'string' ? row.safeTxHash : '';
+    const origin = typeof row.origin === 'string' ? row.origin : '';
+    out.push({ nonce, safeTxHash: hash, note: asUntrusted(origin) });
+  }
+  return out;
+}
+
+async function safeGet(chain: string, path: string, signal: AbortSignal): Promise<unknown> {
+  try {
+    const reply = await call(chain, 'GET', path, undefined, signal);
+    return reply.status >= 200 && reply.status < 300 ? reply.body : null;
+  } catch {
+    return null;
+  }
+}
+
+async function fetchChainSnapshot(
+  c: Extract<ChainState, { status: 'deployed' }>, safe: Address, limit: number, signal: AbortSignal,
+): Promise<BriefChainSnapshot> {
+  const [balBody, qBody, propBody] = await Promise.all([
+    safeGet(c.chain, `/api/v2/safes/${safe}/balances/?exclude_spam=true&limit=${limit}`, signal),
+    safeGet(c.chain, `/queue/api/v1/safes/${safe}/multisig-transactions` +
+      `?chainId=${c.chainId}&executed=false&limit=${limit}`, signal),
+    safeGet(c.chain, `/queue/api/v1/delegates?safe=${safe}&limit=20`, signal),
+  ]);
+  const topBalances = extractBalances(balBody, limit);
+  const pendingNotes = extractPending(qBody, limit);
+  const proposers = isObject(propBody) && Array.isArray(propBody.results)
+    ? propBody.results.length : 0;
+  return {
+    chain: c.chain, chainId: c.chainId, version: c.version, threshold: String(c.threshold),
+    ownerCount: c.owners.length, nonce: String(c.nonce), guard: c.guard,
+    moduleCount: c.modules.length, pendingCount: pendingNotes.length,
+    proposerCount: proposers, topBalances, pendingNotes,
+  };
+}
+
+/** Builds a trust-partitioned single-turn brief envelope from collected chain snapshots. */
+export function buildBriefEnvelope(opts: {
+  safe: Address;
+  timestampMs: number;
+  authSource: string;
+  quotaRemaining: number | null;
+  snapshots: BriefChainSnapshot[];
+  simulateHint: boolean;
+}): BriefEnvelope {
+  const entries: [string, string][] = [];
+  const balancesByChain: BriefEnvelope['untrusted']['balancesByChain'] = {};
+  const queueNotesByChain: BriefEnvelope['untrusted']['queueNotesByChain'] = {};
+  const nextActions: string[] = [];
+  for (const s of opts.snapshots) {
+    balancesByChain[s.chain] = s.topBalances;
+    queueNotesByChain[s.chain] = s.pendingNotes;
+    for (const b of s.topBalances) entries.push([`${s.chain}:token.symbol`, b.symbol]);
+    for (const p of s.pendingNotes) entries.push([`${s.chain}:queue.note#${p.nonce}`, p.note]);
+    if (s.pendingCount > 0) {
+      const sim = opts.simulateHint ? ' --simulate' : '';
+      nextActions.push(`safe queue --chain ${s.chain} --safe ${opts.safe}${sim}`);
+    }
+    if (s.proposerCount === 0) {
+      nextActions.push(`safe proposer setup --chain ${s.chain} --safe ${opts.safe}`);
+    }
+  }
+  const securitySignals = collectSecuritySignals(entries);
+  const chains = opts.snapshots.map((s) => ({
+    chain: s.chain, chainId: s.chainId, version: s.version, threshold: s.threshold,
+    ownerCount: s.ownerCount, nonce: s.nonce, guard: s.guard, moduleCount: s.moduleCount,
+    pendingCount: s.pendingCount, proposerCount: s.proposerCount,
+  }));
+  return {
+    trusted: {
+      safe: opts.safe, timestampMs: opts.timestampMs,
+      deployedOn: opts.snapshots.map((s) => s.chain),
+      authSource: opts.authSource, quotaRemaining: opts.quotaRemaining, chains,
+    },
+    untrusted: { balancesByChain, queueNotesByChain },
+    securitySignals,
+    nextActions,
+  };
+}
+
+async function brief(values: Values): Promise<Result> {
+  const ports = defaultPorts();
+  const safe = address(values, 'safe');
+  const limit = parseLimit(values.limit);
+  const slugs = resolveSlugs(values);
+  const states = await lookup(safe, slugs);
+  const deployed = states.filter((c) => c.status === 'deployed').slice(0, MAX_BRIEF_CHAINS);
+  const signal = AbortSignal.timeout(DEADLINE_MS);
+  const quotaRead = await readQuota(deployed[0]?.chain, signal);
+  const snapshots = await Promise.all(
+    deployed.map((c) => fetchChainSnapshot(c, safe, limit, signal)),
+  );
+  const envelope = buildBriefEnvelope({
+    safe, timestampMs: ports.clock(), authSource: currentAuthStatus().source,
+    quotaRemaining: quotaRead.quota?.remaining ?? null, snapshots,
+    simulateHint: values.simulate === true,
+  });
+  const lines = [
+    `Safe Brief: ${safe} (${envelope.trusted.deployedOn.join(', ') || 'not deployed'})`,
+    ...envelope.trusted.chains.map(
+      (c) => `  ${c.chain}: v${c.version ?? '?'} ${c.threshold}/${c.ownerCount} ` +
+        `nonce ${c.nonce}, pending ${c.pendingCount}, proposers ${c.proposerCount}`,
+    ),
+    ...(envelope.securitySignals.length > 0
+      ? [`Security signals: ${envelope.securitySignals.length} suspected untrusted field(s)`] : []),
+  ];
+  return { data: envelope, text: lines };
+}
+
+export const BRIEF: Command = {
+  name: 'brief', writes: false, options: OPTIONS, run: brief,
+  summary: 'Single-turn, trust-partitioned Safe snapshot: deployed chains, balances, pending ' +
+    'queue, proposers, injection signals, and next actions.',
+};

@@ -35,6 +35,8 @@ Transaction Builder files, see the [examples](../../examples/).
 | [`safe tx approve-plan`](tx-approve-plan.md) | Human-confirmed interactive command that mints a single-use ApprovalToken for tx propose --approval-token. | no |
 | [`safe policy check`](policy-check.md) | Check a Safe transaction or Transaction Builder file against a local policy YAML file. Read only. | no |
 | [`safe status`](status.md) | Show the chains where a Safe is deployed, its state on each, and the API quota. | no |
+| [`safe brief`](brief.md) | Single-turn, trust-partitioned Safe snapshot: deployed chains, balances, pending queue, proposers, injection signals, and next actions. | no |
+| [`safe prepare`](prepare.md) | Declarative JSON/YAML intent pipeline: build calls, pack MultiSend, check policy and risks, and output a ready-to-approve dry-run plan. | no |
 | [`safe queue`](queue.md) | Show the pending queue of a Safe, or one transaction, decoded: calls, batches, nested Safes and token amounts. Read only. | no |
 | [`safe balances`](balances.md) | Show native and ERC-20 token balances of a Safe on one or more chains. Read only. | no |
 | [`safe history`](history.md) | Show executed transactions of a Safe (multisig, module and incoming transfers). Read only. | no |

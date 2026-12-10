@@ -9,6 +9,7 @@ import { escapeLine, escapeUnsafe } from './escape.ts';
 import { TX_APPROVE_PLAN } from './approval.ts';
 import { AUTH_STATUS } from './auth.ts';
 import { BALANCES } from './balances.ts';
+import { BRIEF } from './brief.ts';
 import { BUILD } from './build.ts';
 import { EXPORT_SETUP } from './export.ts';
 import { HISTORY } from './history.ts';
@@ -19,6 +20,7 @@ import { MESSAGES } from './messages.ts';
 import { OWNER_SAFES } from './owner-safes.ts';
 import { OWNER } from './owner.ts';
 import { POLICY_CHECK } from './policy.ts';
+import { PREPARE } from './prepare.ts';
 import { activeProfileSafe, PROFILE_COMMANDS } from './profiles.ts';
 import { TX_PROPOSE } from './propose.ts';
 import { PROPOSER_COMMANDS } from './proposer.ts';
@@ -349,8 +351,9 @@ export const COMMANDS: Command[] = [{
   },
 }, INIT, AUTH_STATUS, TX_PROPOSE, ...PROPOSER_COMMANDS, BUILD, OWNER, SIMULATE, TX_DECODE,
 TX_VERIFY, TX_REJECT, TX_TRANSFER, ...TX_CONFIG_COMMANDS, TX_APPROVE_HASH, TX_APPROVE_PLAN,
-POLICY_CHECK, STATUS, QUEUE, BALANCES, HISTORY, OWNER_SAFES, MESSAGES, EXPORT_SETUP, SETUP_VERIFY,
-SETUP_SYNC, ...LABEL_COMMANDS, ...PROFILE_COMMANDS, createMcpCommand(() => COMMANDS, runForMcp)];
+POLICY_CHECK, STATUS, BRIEF, PREPARE, QUEUE, BALANCES, HISTORY, OWNER_SAFES, MESSAGES,
+EXPORT_SETUP, SETUP_VERIFY, SETUP_SYNC, ...LABEL_COMMANDS, ...PROFILE_COMMANDS,
+createMcpCommand(() => COMMANDS, runForMcp)];
 
 /** Asks on output and reads one line; hidden: the typed text is not echoed. The end of the
  * input and Ctrl-C give null. */
