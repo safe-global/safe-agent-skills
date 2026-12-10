@@ -39,6 +39,14 @@ Transaction Builder files, see the [examples](../../examples/).
 | [`safe export setup`](export-setup.md) | Write the onchain setup of a Safe on each chain, and where the chains differ, as YAML. | no |
 | [`safe setup verify`](setup-verify.md) | Verify live onchain Safe setup against a baseline setup YAML file. Read only. | no |
 | [`safe setup sync`](setup-sync.md) | Plan Safe transactions (and optional Transaction Builder JSON) to reconcile drifted chains to a target setup. Read only. | no |
+| [`safe label set`](label-set.md) | Save a local trusted label for an address (separate from untrusted API metadata). | no |
+| [`safe label remove`](label-remove.md) | Remove a local label from the trusted address book. | no |
+| [`safe label list`](label-list.md) | List all local trusted address labels. | no |
+| [`safe profile add`](profile-add.md) | Add or update a named Safe profile for read-only commands. | no |
+| [`safe profile use`](profile-use.md) | Set or clear the active Safe profile. | no |
+| [`safe profile remove`](profile-remove.md) | Remove a saved Safe profile. | no |
+| [`safe profile list`](profile-list.md) | List all saved Safe profiles and the active profile. | no |
+| [`safe mcp`](mcp.md) | Run a stdio Model Context Protocol (MCP) server exposing safe CLI commands as typed tools. | no |
 
 | Exit code | Meaning |
 |---|---|

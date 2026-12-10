@@ -141,3 +141,16 @@ scripts/safe-api.sh sep GET '/api/v1/safes/{safe}/' --each "$SAFE" "$SAFE2"
 
 The script prints one JSON line per Safe: `{"safe", "status", "body"}`. It sends at most
 5 requests per second.
+
+## Using the safe CLI
+
+The bundled CLI (`node safe.mjs`) also provides typed read-only commands with `--json`,
+automatic pagination, and untrusted-text escaping:
+
+- `node safe.mjs status --safe "$SAFE"` — chains, versions, thresholds, nonces, and API quota
+- `node safe.mjs queue --chain sep --safe "$SAFE" [--simulate]` — decoded pending queue (optionally simulated)
+- `node safe.mjs balances --chain sep --safe "$SAFE"` — formatted native and ERC-20 balances
+- `node safe.mjs history --chain sep --safe "$SAFE"` — executed multisig, module, and incoming history
+- `node safe.mjs owner safes --chain sep --owner "$OWNER"` — list Safes owned by an address
+- `node safe.mjs messages --chain sep --safe "$SAFE"` — list and verify EIP-1271 off-chain Safe messages
+- `node safe.mjs setup verify --spec setup.yaml` — detect onchain setup drift against a baseline YAML

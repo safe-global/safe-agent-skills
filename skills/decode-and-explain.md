@@ -97,3 +97,9 @@ scripts/safe-api.sh sep POST "/api/v1/safes/$SAFE/multisig-transactions/estimati
 - HTTP 422 with `"code": 30` (`Gas estimation failed`) means the call reverts when the Safe
   makes it. Say so, and quote the first part of `arguments`.
 - HTTP 404 means that the service does not know this Safe on this chain.
+
+## Using the safe CLI
+
+- `node safe.mjs tx decode --chain sep --to "$TO" --data "$DATA" [--safe "$SAFE"]` — decode raw calldata or `--from-file` with structural and admin/upgrade warnings
+- `node safe.mjs tx verify --chain sep --safe "$SAFE" --hash "$SAFE_TX_HASH"` — independently compute EIP-712 `domainHash`, `messageHash`, and `safeTxHash` for hardware-wallet signing
+- `node safe.mjs tx simulate --chain sep --safe "$SAFE" --to "$TO" --data "$DATA" [--check-guard] [--pinpoint-batch]` — simulate execution, guard checks, and failing batch calls

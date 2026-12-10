@@ -175,3 +175,12 @@ A registration has no expiry: it is valid until someone removes it (register-del
 1.0.0 of the skills registered delegates in the Transaction Service, and the Safe Queue Service
 did not copy these registrations. With such a registration, the `Delegate:` line says that the
 delegate is not registered: register it again (register-delegate).
+
+## Additional transaction builders and policy checks
+
+- `node safe.mjs tx reject --chain sep --safe "$SAFE" --nonce <n>` — build a 0-value rejection transaction for a pending nonce
+- `node safe.mjs tx transfer --chain sep --safe "$SAFE" --to <addr> --amount <amt> [--token <erc20>]` — build native/ERC-20 transfers or `--batch` CSV/JSON payouts with onchain decimals and balance checks
+- `node safe.mjs tx module`, `tx guard`, `tx fallback` — build Safe configuration calls from live onchain state
+- `node safe.mjs tx approve-hash --chain sep --safe "$CHILD" --owner-safe "$PARENT" --hash "$HASH"` — build nested-Safe `approveHash` proposals
+- `node safe.mjs setup sync --spec setup.yaml [--out-dir <dir>]` — plan reconciliation transactions for drifted chains
+- `node safe.mjs policy check --policy policy.yaml ...` and `tx propose --policy policy.yaml` — enforce local policy rules before signing

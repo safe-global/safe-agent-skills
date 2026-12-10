@@ -459,9 +459,54 @@ test('the Io of the process takes isTTY from stdin, not from stdout', () => {
   }
 });
 
+const opt = (name: string, type: string, required = false, multiple = false) =>
+  ({ name, type, required, multiple, description: 'string' });
+
+function expectedReadAndOpsCommands() {
+  return [
+    { name: 'status', summary: 'string', writes: false, preview: null, options: [
+      opt('safe', 'string', true), opt('chains', 'string')] },
+    { name: 'queue', summary: 'string', writes: false, preview: null, options: [
+      opt('safe', 'string', true), opt('chain', 'string'), opt('chains', 'string'),
+      opt('hash', 'string'), opt('simulate', 'boolean'), opt('rpc-url', 'string')] },
+    { name: 'balances', summary: 'string', writes: false, preview: null, options: [
+      opt('safe', 'string', true), opt('chain', 'string'), opt('chains', 'string'),
+      opt('trusted', 'boolean'), opt('include-spam', 'boolean'), opt('limit', 'string')] },
+    { name: 'history', summary: 'string', writes: false, preview: null, options: [
+      opt('safe', 'string', true), opt('chain', 'string', true), opt('limit', 'string'),
+      opt('offset', 'string'), opt('type', 'string')] },
+    { name: 'owner safes', summary: 'string', writes: false, preview: null, options: [
+      opt('owner', 'string', true), opt('chain', 'string'), opt('chains', 'string')] },
+    { name: 'messages', summary: 'string', writes: false, preview: null, options: [
+      opt('safe', 'string', true), opt('chain', 'string', true), opt('hash', 'string'),
+      opt('limit', 'string')] },
+    { name: 'export setup', summary: 'string', writes: false, preview: null, options: [
+      opt('safe', 'string', true), opt('chains', 'string'), opt('out', 'string')] },
+    { name: 'setup verify', summary: 'string', writes: false, preview: null, options: [
+      opt('spec', 'string', true), opt('chains', 'string')] },
+    { name: 'setup sync', summary: 'string', writes: false, preview: null, options: [
+      opt('spec', 'string'), opt('safe', 'string'), opt('from-chain', 'string'),
+      opt('chains', 'string'), opt('out-dir', 'string')] },
+    { name: 'label set', summary: 'string', writes: false, preview: null, options: [
+      opt('address', 'string', true), opt('name', 'string', true)] },
+    { name: 'label remove', summary: 'string', writes: false, preview: null, options: [
+      opt('address', 'string', true)] },
+    { name: 'label list', summary: 'string', writes: false, preview: null, options: [] },
+    { name: 'profile add', summary: 'string', writes: false, preview: null, options: [
+      opt('name', 'string', true), opt('safe', 'string', true),
+      opt('description', 'string')] },
+    { name: 'profile use', summary: 'string', writes: false, preview: null, options: [
+      opt('name', 'string'), opt('clear', 'boolean')] },
+    { name: 'profile remove', summary: 'string', writes: false, preview: null, options: [
+      opt('name', 'string', true)] },
+    { name: 'profile list', summary: 'string', writes: false, preview: null, options: [] },
+    { name: 'mcp', summary: 'string', writes: false, preview: null, options: [
+      opt('allow-writes', 'boolean')] },
+  ];
+}
+
 function expectedCommands() {
-  const option = (name: string, type: string, required = false, multiple = false) =>
-    ({ name, type, required, multiple, description: 'string' });
+  const option = opt;
   const propose = ['chain', 'chains', 'safe', 'to', 'value', 'data', 'swap-owner', 'add-owner',
     'remove-owner', 'threshold', 'from-file', 'note', 'nonce', 'key-file', 'delegatecall',
     'allow-safe-changes', 'dry-run', 'expect-hash', 'expect-plan', 'policy'].map((name) =>
@@ -528,29 +573,7 @@ function expectedCommands() {
       option('policy', 'string', true), option('chain', 'string', true),
       option('safe', 'string', true), option('to', 'string'), option('value', 'string'),
       option('data', 'string'), option('delegatecall', 'boolean'), option('from-file', 'string')] },
-    { name: 'status', summary: 'string', writes: false, preview: null, options: [
-      option('safe', 'string', true), option('chains', 'string')] },
-    { name: 'queue', summary: 'string', writes: false, preview: null, options: [
-      option('safe', 'string', true), option('chain', 'string'), option('chains', 'string'),
-      option('hash', 'string'), option('simulate', 'boolean'), option('rpc-url', 'string')] },
-    { name: 'balances', summary: 'string', writes: false, preview: null, options: [
-      option('safe', 'string', true), option('chain', 'string'), option('chains', 'string'),
-      option('trusted', 'boolean'), option('include-spam', 'boolean'), option('limit', 'string')] },
-    { name: 'history', summary: 'string', writes: false, preview: null, options: [
-      option('safe', 'string', true), option('chain', 'string', true), option('limit', 'string'),
-      option('offset', 'string'), option('type', 'string')] },
-    { name: 'owner safes', summary: 'string', writes: false, preview: null, options: [
-      option('owner', 'string', true), option('chain', 'string'), option('chains', 'string')] },
-    { name: 'messages', summary: 'string', writes: false, preview: null, options: [
-      option('safe', 'string', true), option('chain', 'string', true), option('hash', 'string'),
-      option('limit', 'string')] },
-    { name: 'export setup', summary: 'string', writes: false, preview: null, options: [
-      option('safe', 'string', true), option('chains', 'string'), option('out', 'string')] },
-    { name: 'setup verify', summary: 'string', writes: false, preview: null, options: [
-      option('spec', 'string', true), option('chains', 'string')] },
-    { name: 'setup sync', summary: 'string', writes: false, preview: null, options: [
-      option('spec', 'string'), option('safe', 'string'), option('from-chain', 'string'),
-      option('chains', 'string'), option('out-dir', 'string')] },
+    ...expectedReadAndOpsCommands(),
   ];
 }
 
@@ -600,7 +623,8 @@ test('node src/cli.ts sets the exit code and prints one JSON line', () => {
     'proposer new-key, proposer typed-data, proposer add, proposer list, proposer remove, ' +
     'tx build, tx owner, tx simulate, tx decode, tx verify, tx reject, tx transfer, tx module, ' +
     'tx guard, tx fallback, tx approve-hash, policy check, status, queue, balances, history, ' +
-    'owner safes, messages, export setup, setup verify, setup sync."}}\n');
+    'owner safes, messages, export setup, setup verify, setup sync, label set, label remove, ' +
+    'label list, profile add, profile use, profile remove, profile list, mcp."}}\n');
   assert.equal(bad.status, 2);
 });
 

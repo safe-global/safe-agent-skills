@@ -11,10 +11,13 @@ import { BUILD } from './build.ts';
 import { EXPORT_SETUP } from './export.ts';
 import { HISTORY } from './history.ts';
 import { INIT } from './init.ts';
+import { LABEL_COMMANDS } from './labels.ts';
+import { createMcpCommand } from './mcp.ts';
 import { MESSAGES } from './messages.ts';
 import { OWNER_SAFES } from './owner-safes.ts';
 import { OWNER } from './owner.ts';
 import { POLICY_CHECK } from './policy.ts';
+import { activeProfileSafe, PROFILE_COMMANDS } from './profiles.ts';
 import { TX_PROPOSE } from './propose.ts';
 import { PROPOSER_COMMANDS } from './proposer.ts';
 import { QUEUE } from './queue.ts';
@@ -215,10 +218,16 @@ function topLevel(argv: string[], commands: Command[]): Result {
   throw new CliError('usage', ['missing command', '', ...help(commands).split('\n')]);
 }
 
-/** A command that needs --safe and does not write takes the default Safe of the config. */
+/** A command that needs --safe and does not write takes the active profile or default Safe. */
 function defaultSafe(command: Command, values: Values, io: Io): void {
   const missing = command.options.safe?.required === true && values.safe === undefined;
   if (!missing || command.writes) return;
+  const profile = activeProfileSafe();
+  if (profile !== null) {
+    values.safe = profile.safe;
+    io.err(`safe: no --safe: using profile "${profile.name}" Safe ${profile.safe}\n`);
+    return;
+  }
   const { safe } = config();
   if (safe === undefined) return;
   values.safe = safe;
@@ -310,6 +319,19 @@ export async function main(argv: string[], commands: Command[], io: Io): Promise
   }
 }
 
+async function runForMcp(argv: string[], commands: Command[]) {
+  let stdout = '';
+  let stderr = '';
+  const io: Io = {
+    out: (t) => { stdout += t; },
+    err: (t) => { stderr += t; },
+    isTTY: false,
+    confirm: () => Promise.resolve(false),
+  };
+  const code = await main(argv, commands, io);
+  return { code, stdout, stderr };
+}
+
 export const COMMANDS: Command[] = [{
   name: 'manifest', writes: false, options: {},
   summary: 'Print the commands, options, exit codes and error codes as JSON.',
@@ -319,7 +341,8 @@ export const COMMANDS: Command[] = [{
   },
 }, INIT, TX_PROPOSE, ...PROPOSER_COMMANDS, BUILD, OWNER, SIMULATE, TX_DECODE, TX_VERIFY,
 TX_REJECT, TX_TRANSFER, ...TX_CONFIG_COMMANDS, TX_APPROVE_HASH, POLICY_CHECK, STATUS, QUEUE,
-BALANCES, HISTORY, OWNER_SAFES, MESSAGES, EXPORT_SETUP, SETUP_VERIFY, SETUP_SYNC];
+BALANCES, HISTORY, OWNER_SAFES, MESSAGES, EXPORT_SETUP, SETUP_VERIFY, SETUP_SYNC,
+...LABEL_COMMANDS, ...PROFILE_COMMANDS, createMcpCommand(() => COMMANDS, runForMcp)];
 
 /** Asks on output and reads one line; hidden: the typed text is not echoed. The end of the
  * input and Ctrl-C give null. */
