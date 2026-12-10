@@ -31,9 +31,9 @@ Each skill folder holds the skill (`SKILL.md`), the CLI (`safe.mjs`) and
 `scripts/safe-api.sh`. Then:
 
 1. Install Node.js 24 or later.
-2. Give the skills an API key: export `SAFE_API_KEY` (see Setup). The CLI can also use a key
-   that `node safe.mjs init` saves (run it in the skill folder). `scripts/safe-api.sh` reads
-   only `SAFE_API_KEY`.
+2. Give the skills an API key: export `SAFE_API_KEY` (see Setup), or save it once with
+   `node safe.mjs init` (run it in a skill folder). The CLI and `scripts/safe-api.sh` read the
+   saved key when `SAFE_API_KEY` is not set.
 
 ## Boundary
 

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { IncomingHttpHeaders, IncomingMessage, ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -155,6 +155,38 @@ test('a malformed SAFE_API_KEY is refused before any request', async () => {
     { ...hosted(), SAFE_API_KEY: 'test-key-not-real\r\nX-Injected: 1' });
   assert.equal(r.code, 2);
   assert.match(r.stderr, /SAFE_API_KEY is not a valid bearer token/);
+  assert.equal(seen.length, 0);
+});
+
+/** A HOME whose config of safe init holds apiKey, with this file mode. */
+function savedKeyHome(apiKey: string, mode = 0o600): string {
+  const home = mkdtempSync(join(DIR, 'home-'));
+  const file = join(home, '.config', 'safe-cli', 'config.json');
+  mkdirSync(join(home, '.config', 'safe-cli'), { recursive: true });
+  writeFileSync(file, JSON.stringify({ apiKey }));
+  chmodSync(file, mode);
+  return home;
+}
+
+test('without SAFE_API_KEY, the key that safe init saved goes to the hosted URL', async () => {
+  const r = await run(['sep', 'GET', '/api/v1/about/'],
+    { ...hosted(), SAFE_API_KEY: '', HOME: savedKeyHome(KEY) });
+  assert.equal(r.code, 0);
+  assert.equal(req(0).headers.authorization, `Bearer ${KEY}`);
+});
+
+test('SAFE_API_KEY wins over the saved key', async () => {
+  const r = await run(['sep', 'GET', '/api/v1/about/'],
+    { ...hosted(), HOME: savedKeyHome('test-key-saved') });
+  assert.equal(r.code, 0);
+  assert.equal(req(0).headers.authorization, `Bearer ${KEY}`);
+});
+
+test('a saved key in a file open to other users is refused before any request', async () => {
+  const r = await run(['sep', 'GET', '/api/v1/about/'],
+    { ...hosted(), SAFE_API_KEY: '', HOME: savedKeyHome(KEY, 0o644) });
+  assert.equal(r.code, 2);
+  assert.match(r.stderr, /is open to other users: run chmod 600 /);
   assert.equal(seen.length, 0);
 });
 

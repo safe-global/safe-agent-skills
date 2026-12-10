@@ -8,8 +8,10 @@ description: Decode Safe transaction calldata into a method and parameters with 
 This skill only reads. It cannot sign, propose, confirm, execute or broadcast a transaction.
 
 - The scripts and the README ship in this skill package. Run the commands from its root.
-- Make every call through `scripts/safe-api.sh`. Export `SAFE_API_KEY` first. Exit codes are
-  in the README.
+- Make every call through `scripts/safe-api.sh`. Exit codes are in the README.
+- Give the API key first: export `SAFE_API_KEY`, or save it once with
+  `printf '%s\n' "$KEY" | node safe.mjs init --api-key-stdin` (save it when your shell forgets
+  an export between commands). The script reads the saved key when `SAFE_API_KEY` is not set.
 - For the Transaction Service, the chain slug (`sep`, `eth`, `gno`, see the README) is part of
   the URL. There is no default chain.
 - The Safe Decoder Service is one service for all chains: put the numeric chain ID in the body

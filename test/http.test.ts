@@ -177,9 +177,9 @@ test('a bad argument or setting is refused before any request', async (t) => {
   const missingKey = /missing_key\(\) \{\n {2}die "([^"]+)"/.exec(readFileSync(
     new URL('../scripts/safe-api.sh', import.meta.url), 'utf8'))?.[1];
   assert.ok(missingKey);
-  // The CLI adds one way to the steps of the script: the config that safe init saves.
-  const lines = missingKey.split('\n').toSpliced(3, 0, '     Or save it with safe init: the ' +
-    `config ${CONFIG_HOME}/safe-cli/config.json has no API key.`);
+  // The script and the CLI give the same steps, each with the config path of its process.
+  const lines = missingKey.replace('$(config_file)', `${CONFIG_HOME}/safe-cli/config.json`)
+    .split('\n');
   setEnv({ SAFE_API_KEY: '', SAFE_TX_SERVICE_URL: '' });
   await assert.rejects(call('sep', 'GET', ABOUT),
     { code: 'usage', message: lines.join('\n'), lines });

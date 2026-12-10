@@ -28,10 +28,30 @@ EOF
   exit "$EX_USAGE"
 }
 
+# The config of safe init, at the path that the CLI reads.
+config_file() {
+  local dir=${XDG_CONFIG_HOME:-}
+  [[ $dir == /* ]] || dir="$HOME/.config"
+  printf '%s\n' "$dir/safe-cli/config.json"
+}
+
+# The key that safe init saved, or nothing. A message never quotes the file: it holds the key.
+saved_key() {
+  local file mode
+  file=$(config_file)
+  [ -e "$file" ] || return 0
+  [ -f "$file" ] || die "$file: not a regular file. Replace it: safe init --yes"
+  mode=$(ls -ld "$file") || die "cannot read $file"
+  [ "${mode:4:6}" = ------ ] || die "$file is open to other users: run chmod 600 $file"
+  jq -r '.apiKey | strings' "$file" 2>/dev/null ||
+    die "$file: not a JSON object. Correct the file, or replace it: safe init --yes"
+}
+
 missing_key() {
   die "SAFE_API_KEY is not set. The hosted Safe Transaction Service needs an API key.
   1. Create a key at https://developer.safe.global (API Keys section).
   2. Export it in the environment, never as an argument: export SAFE_API_KEY=<your key>
+     Or save it with safe init: the config $(config_file) has no API key.
   For a self-hosted service, set SAFE_TX_SERVICE_URL instead."
 }
 
@@ -88,7 +108,11 @@ else
   [ -z "${SAFE_QUEUE_SERVICE_URL:-}" ] ||
     die "SAFE_QUEUE_SERVICE_URL works only together with SAFE_TX_SERVICE_URL: set both or neither."
   key=${SAFE_API_KEY:-}
-  [ -n "$key" ] || missing_key
+  if [ -z "$key" ]; then
+    key=$(saved_key) || exit "$EX_USAGE"
+    [ -n "$key" ] || missing_key
+    [[ $key =~ $TOKEN_RE ]] || die "$(config_file): apiKey is not a valid bearer token"
+  fi
   [[ $key =~ $TOKEN_RE ]] || die "SAFE_API_KEY is not a valid bearer token"
   case $path in /decoder/* | /queue/*) base=$API ;; *) base="$API/tx-service/$chain" ;; esac
 fi
