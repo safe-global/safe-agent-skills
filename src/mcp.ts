@@ -1,7 +1,12 @@
 import { createInterface } from 'node:readline';
 import type { Command, Option, Result, Values } from './cli.ts';
+import { MCP_PROMPTS, MCP_RESOURCES, MCP_RESOURCE_TEMPLATES, REVIEW_APP_URI, UI_TOOLS,
+  getMcpPrompt, readMcpResource } from './mcp-app.ts';
+import type { McpRunner } from './mcp-app.ts';
 import { isObject } from './rpc.ts';
 import { VERSION } from './version.ts';
+
+export type { McpRunner };
 
 export type McpTool = {
   name: string;
@@ -12,11 +17,8 @@ export type McpTool = {
     required: string[];
     additionalProperties: false;
   };
+  _meta?: Record<string, unknown>;
 };
-
-export type McpRunner = (
-  argv: string[],
-) => Promise<{ code: number; stdout: string; stderr: string }>;
 
 const PROTOCOL_VERSION = '2024-11-05';
 const EXCLUDED = new Set(['mcp', 'init']);
@@ -58,10 +60,13 @@ function commandTool(c: Command): McpTool {
   if (c.writes) {
     properties.yes = { type: 'boolean', description: 'Confirm write execution.' };
   }
+  const name = toolNameOf(c.name);
+  const meta = UI_TOOLS.has(name) ? { _meta: { ui: { resourceUri: REVIEW_APP_URI } } } : {};
   return {
-    name: toolNameOf(c.name),
+    name,
     description: c.summary,
     inputSchema: { type: 'object', properties, required, additionalProperties: false },
+    ...meta,
   };
 }
 
@@ -105,10 +110,24 @@ function authSetupArgv(rawArgs: Record<string, unknown>): string[] {
   return argv;
 }
 
+function parseStructured(stdout: string): Record<string, unknown> | undefined {
+  try {
+    const parsed: unknown = JSON.parse(stdout);
+    return isObject(parsed) ? parsed : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 async function runMcpArgv(id: unknown, argv: string[], runner: McpRunner) {
   const { code, stdout, stderr } = await runner(argv);
   const text = (stdout.trim() || stderr.trim() || '{"ok":false}');
-  return jsonRpcOk(id, { content: [{ type: 'text', text }], isError: code !== 0 });
+  const structuredContent = parseStructured(stdout);
+  return jsonRpcOk(id, {
+    content: [{ type: 'text', text }],
+    ...(structuredContent === undefined ? {} : { structuredContent }),
+    isError: code !== 0,
+  });
 }
 
 async function callTool(id: unknown, params: Record<string, unknown>, commands: Command[],
@@ -124,32 +143,54 @@ async function callTool(id: unknown, params: Record<string, unknown>, commands: 
   return runMcpArgv(id, argsToArgv(cmd, rawArgs), runner);
 }
 
+function handlePromptGet(id: unknown, params: Record<string, unknown>) {
+  const name = typeof params.name === 'string' ? params.name : '';
+  const args = isObject(params.arguments) ? params.arguments : {};
+  const prompt = getMcpPrompt(name, args);
+  return 'error' in prompt ? jsonRpcError(id, -32602, prompt.error) : jsonRpcOk(id, prompt);
+}
+
+async function handleResourceRead(id: unknown, params: Record<string, unknown>, runner: McpRunner) {
+  const uri = typeof params.uri === 'string' ? params.uri : '';
+  const res = await readMcpResource(uri, runner);
+  return 'error' in res ? jsonRpcError(id, -32602, res.error) : jsonRpcOk(id, res);
+}
+
 function dispatchMcp(id: unknown, method: string, params: Record<string, unknown>,
   commands: Command[], allowWrites: boolean) {
-  if (method === 'initialize') {
-    return jsonRpcOk(id, {
-      protocolVersion: PROTOCOL_VERSION, capabilities: { tools: {} },
+  const staticReplies: Record<string, unknown> = {
+    initialize: {
+      protocolVersion: PROTOCOL_VERSION,
+      capabilities: { tools: {}, resources: {}, prompts: {} },
       serverInfo: { name: 'safe-cli', version: VERSION },
-    });
-  }
-  if (method === 'ping') return jsonRpcOk(id, {});
-  if (method === 'tools/list') return jsonRpcOk(id, { tools: mcpTools(commands, allowWrites) });
-  return Object.keys(params).length >= 0 ? jsonRpcError(id, -32601, `method not found: ${method}`)
-    : null;
+    },
+    ping: {},
+    'tools/list': { tools: mcpTools(commands, allowWrites) },
+    'resources/list': { resources: MCP_RESOURCES },
+    'resources/templates/list': { resourceTemplates: MCP_RESOURCE_TEMPLATES },
+    'prompts/list': { prompts: MCP_PROMPTS },
+  };
+  if (Object.hasOwn(staticReplies, method)) return jsonRpcOk(id, staticReplies[method]);
+  if (method === 'prompts/get') return handlePromptGet(id, params);
+  return jsonRpcError(id, -32601, `method not found: ${method}`);
+}
+
+function isJsonRpcRequest(raw: unknown): raw is Record<string, unknown> & { method: string } {
+  return isObject(raw) && raw.jsonrpc === '2.0' && typeof raw.method === 'string';
 }
 
 /** Handles one parsed JSON-RPC 2.0 MCP message; returns response object or null (notification). */
 export async function handleMcpMessage(
   raw: unknown, commands: Command[], allowWrites: boolean, runner: McpRunner,
 ): Promise<Record<string, unknown> | null> {
-  if (!isObject(raw) || raw.jsonrpc !== '2.0' || typeof raw.method !== 'string') {
+  if (!isJsonRpcRequest(raw)) {
     return jsonRpcError(isObject(raw) ? raw.id : null, -32600, 'invalid JSON-RPC 2.0 request');
   }
   if (!Object.hasOwn(raw, 'id')) return null;
-  const { id, method } = raw;
   const params = isObject(raw.params) ? raw.params : {};
-  if (method === 'tools/call') return callTool(id, params, commands, allowWrites, runner);
-  return dispatchMcp(id, method, params, commands, allowWrites);
+  if (raw.method === 'tools/call') return callTool(raw.id, params, commands, allowWrites, runner);
+  if (raw.method === 'resources/read') return handleResourceRead(raw.id, params, runner);
+  return dispatchMcp(raw.id, raw.method, params, commands, allowWrites);
 }
 
 /** Creates the `safe mcp` command without circular imports on src/cli.ts. */
