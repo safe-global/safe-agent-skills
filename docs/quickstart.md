@@ -82,6 +82,11 @@ safe proposer new-key --out ./proposer.key
 0x8D0551EBa51689E12f9B8a5CC765A2D588dEE6B5
 ```
 
+The owner registers it. With Safe{Wallet}, the owner opens the Safe, then Settings, Setup,
+Proposers, and selects "Add proposer". The owner enters the address, adds a label, and signs in
+the wallet. Do this on each chain that you use, then go to step 4. If Safe{Wallet} asks for Safe
+Pro, or if the owner does not use Safe{Wallet}, register with the CLI.
+
 Print the typed data that registers this proposer:
 
 ```sh
