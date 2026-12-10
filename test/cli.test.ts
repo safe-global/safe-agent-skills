@@ -510,7 +510,7 @@ function expectedCommands() {
   const propose = ['chain', 'chains', 'safe', 'to', 'value', 'data', 'swap-owner', 'add-owner',
     'remove-owner', 'threshold', 'from-file', 'note', 'nonce', 'key-file', 'key-ref',
     'key-keychain', 'passphrase-stdin', 'delegatecall', 'allow-safe-changes', 'dry-run',
-    'expect-hash', 'expect-plan', 'policy'].map((name) =>
+    'expect-hash', 'expect-plan', 'policy', 'approval-token'].map((name) =>
     option(name, ['passphrase-stdin', 'delegatecall', 'allow-safe-changes', 'dry-run']
       .includes(name) ? 'boolean'
       : 'string', ['safe', 'note'].includes(name), name === 'from-file'));
@@ -524,7 +524,11 @@ function expectedCommands() {
     { name: 'manifest', summary: 'string', writes: false, preview: null, options: [] },
     { name: 'init', summary: 'string', writes: false, preview: null,
       options: [option('api-key-stdin', 'boolean'), option('safe', 'string'),
-        option('web', 'boolean'), option('no-open', 'boolean')] },
+        option('web', 'boolean'), option('no-open', 'boolean'),
+        option('from-clipboard', 'boolean'), option('api-key-ref', 'string'),
+        option('api-key-keychain', 'string')] },
+    { name: 'auth status', summary: 'string', writes: false, preview: null,
+      options: [option('check-quota', 'boolean')] },
     { name: 'tx propose', summary: 'string', writes: true, preview: 'dry-run', options: propose },
     { name: 'proposer new-key', summary: 'string', writes: false, preview: null, options: [
       option('out', 'string'), option('encrypt', 'boolean'),
@@ -582,6 +586,10 @@ function expectedCommands() {
     { name: 'tx approve-hash', summary: 'string', writes: false, preview: null, options: [
       option('chain', 'string', true), option('safe', 'string', true),
       option('owner-safe', 'string', true), option('hash', 'string', true)] },
+    { name: 'tx approve-plan', summary: 'string', writes: false, preview: null, options: [
+      option('chain', 'string', true), option('safe', 'string', true),
+      option('hash', 'string', true), option('nonce', 'string', true),
+      option('policy-digest', 'string'), option('ttl-seconds', 'string')] },
     { name: 'policy check', summary: 'string', writes: false, preview: null, options: [
       option('policy', 'string', true), option('chain', 'string', true),
       option('safe', 'string', true), option('to', 'string'), option('value', 'string'),
@@ -632,13 +640,13 @@ test('node src/cli.ts sets the exit code and prints one JSON line', () => {
   assert.equal(ok.status, 0);
   const bad = run(['nope', '--json']);
   assert.equal(bad.stdout, '{"ok":false,"error":{"code":"usage",' +
-    '"message":"unknown command: \\"nope\\". Known commands: manifest, init, tx propose, ' +
-    'proposer new-key, proposer key-migrate, proposer typed-data, proposer add, proposer list, ' +
-    'proposer remove, proposer setup, tx build, tx owner, tx simulate, tx decode, tx verify, ' +
-    'tx reject, tx transfer, tx module, tx guard, tx fallback, tx approve-hash, policy check, ' +
-    'status, queue, balances, history, owner safes, messages, export setup, setup verify, ' +
-    'setup sync, label set, label remove, label list, profile add, profile use, ' +
-    'profile remove, profile list, mcp."}}\n');
+    '"message":"unknown command: \\"nope\\". Known commands: manifest, init, auth status, ' +
+    'tx propose, proposer new-key, proposer key-migrate, proposer typed-data, proposer add, ' +
+    'proposer list, proposer remove, proposer setup, tx build, tx owner, tx simulate, tx decode, ' +
+    'tx verify, tx reject, tx transfer, tx module, tx guard, tx fallback, tx approve-hash, ' +
+    'tx approve-plan, policy check, status, queue, balances, history, owner safes, messages, ' +
+    'export setup, setup verify, setup sync, label set, label remove, label list, profile add, ' +
+    'profile use, profile remove, profile list, mcp."}}\n');
   assert.equal(bad.status, 2);
 });
 

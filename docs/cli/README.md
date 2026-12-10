@@ -12,6 +12,7 @@ Transaction Builder files, see the [examples](../../examples/).
 |---|---|---|
 | [`safe manifest`](manifest.md) | Print the commands, options, exit codes and error codes as JSON. | no |
 | [`safe init`](init.md) | Save the API key and a default Safe for the commands that do not write. There is no default chain. A saved config changes only after a confirmation or with --yes. | no |
+| [`safe auth status`](auth-status.md) | Show whether a Safe API key is configured, its storage source, and optional quota (never prints the key). | no |
 | [`safe tx propose`](tx-propose.md) | Propose a transaction as a registered delegate; owners confirm and execute it in Safe{Wallet}. | yes |
 | [`safe proposer new-key`](proposer-new-key.md) | Create a proposer key (file, encrypted keystore, macOS Keychain, or 1Password) and print its address, never the key. | no |
 | [`safe proposer key-migrate`](proposer-key-migrate.md) | Migrate a plaintext proposer key file into an encrypted keystore, macOS Keychain, or 1Password. | no |
@@ -31,6 +32,7 @@ Transaction Builder files, see the [examples](../../examples/).
 | [`safe tx guard`](tx-guard.md) | Build a Safe transaction to set or remove the transaction or module guard. Read only. | no |
 | [`safe tx fallback`](tx-fallback.md) | Build a Safe transaction to set or remove the fallback handler. Read only. | no |
 | [`safe tx approve-hash`](tx-approve-hash.md) | Build an approveHash(bytes32) call for a parent owner Safe to approve a child Safe transaction. Read only. | no |
+| [`safe tx approve-plan`](tx-approve-plan.md) | Human-confirmed interactive command that mints a single-use ApprovalToken for tx propose --approval-token. | no |
 | [`safe policy check`](policy-check.md) | Check a Safe transaction or Transaction Builder file against a local policy YAML file. Read only. | no |
 | [`safe status`](status.md) | Show the chains where a Safe is deployed, its state on each, and the API quota. | no |
 | [`safe queue`](queue.md) | Show the pending queue of a Safe, or one transaction, decoded: calls, batches, nested Safes and token amounts. Read only. | no |

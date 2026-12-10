@@ -1,6 +1,7 @@
 import { getAddress, isAddress, zeroAddress } from 'viem';
 import type { Address, Hex } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
+import { policyDigestOf, verifyAndConsumeApprovalToken } from './approval.ts';
 import { batchPlan, readBatches } from './batch-propose.ts';
 import type { Batch } from './build.ts';
 import { CHAIN_LIST_DEADLINE_MS, checkOne, proposeChains } from './chains-propose.ts';
@@ -80,6 +81,9 @@ const OPTIONS = {
     description: 'With --chains: send only when this is the plan digest of the dry run.' },
   policy: { type: 'string',
     description: 'Path to a local policy YAML file enforced before signing.' },
+  'approval-token': { type: 'string',
+    description: 'Single-use human ApprovalToken from safe tx approve-plan (required when ' +
+      'policy sets requireApprovalToken: true).' },
 } satisfies Record<string, Option>;
 
 type Input = { chain: string; safe: Address; to: Address; value: bigint; data: Hex; note: string;
@@ -472,15 +476,34 @@ function onePlan(io: Io, d: Draft, s: { change: OwnerChange | null; batches: Bat
     ownerPlan(io, d, s.change, delegate, s.list);
 }
 
-function enforcePolicy(flagPath: string | undefined, plan: Plan): void {
+function enforcePolicy(flagPath: string | undefined, plan: Plan) {
   const policy = activePolicy(flagPath);
-  if (policy === null) return;
+  if (policy === null) return null;
   const violations = evaluatePolicy(policy, { chain: plan.t.chain, safe: plan.t.safe,
     tx: plan.tx, trusted: plan.trusted });
   if (violations.length > 0) {
     throw new CliError('refused', [`Policy violation (${policy.path}):`,
       ...violations.map((v) => `  - ${v}`)], { data: { policy: policy.path, violations } });
   }
+  return policy;
+}
+
+function enforceApproval(
+  token: string | undefined, requireToken: boolean, policyPath: string | undefined, plan: Plan,
+): void {
+  if (!requireToken && token === undefined) return;
+  if (token === undefined || token === '') {
+    throw new CliError('refused', 'policy requires a human --approval-token from ' +
+      'safe tx approve-plan', {
+      fixCommand: `safe tx approve-plan --chain ${plan.t.chain} --safe ${plan.t.safe} ` +
+        `--hash ${plan.hash} --nonce ${plan.nonce}`,
+    });
+  }
+  const check = verifyAndConsumeApprovalToken(token, {
+    safeTxHash: plan.hash, chainId: plan.t.chainId, safe: plan.t.safe,
+    nonce: String(plan.nonce), policyDigest: policyDigestOf(policyPath),
+  });
+  if (!check.ok) throw check.error;
 }
 
 async function loadDelegate(values: Values, ctx: Context) {
@@ -492,6 +515,30 @@ async function loadDelegate(values: Values, ctx: Context) {
     throw new CliError('usage', messageOf(error));
   }
   return guard('usage', () => privateKeyToAccount(key), BAD_KEY);
+}
+
+async function finalizeProposal(p: {
+  values: Values; ctx: Context; plan: Plan; o: Input;
+  delegate: { sign: (arg: { hash: Hex }) => Promise<Hex> };
+  list: ChainListRead;
+}): Promise<Result> {
+  const { values, ctx, plan, o, delegate, list } = p;
+  const policy = enforcePolicy(given(values, 'policy'), plan);
+  const { t, hash, body, status } = plan;
+  checkExpectedHash(o.expectHash, hash, plan.nonce);
+  if (o.dryRun) return dryRun(ctx.io, plan, o.allowSafeChanges);
+  enforceApproval(given(values, 'approval-token'), policy?.requireApprovalToken === true,
+    policy?.path, plan);
+  checkSafeChanges(plan.changes, o.allowSafeChanges);
+  if (status.kind === 'not-registered') throw new CliError('rejected', status.message);
+  if (!ctx.yes && !(await ctx.io.confirm(QUESTION))) {
+    throw new CliError('refused', 'not confirmed; nothing was signed or sent');
+  }
+  const link = linkOf(shortNameOf(ctx.io, t.chainId, await list()), o.safe, hash);
+  const rerun = `--nonce ${plan.nonce} --expect-hash ${hash} in place of any --nonce or ` +
+    '--expect-hash';
+  const signature = await delegate.sign({ hash });
+  return send(ctx.io, t, hash, { ...body, signatures: [signature] }, { ...plan, rerun, link });
 }
 
 async function propose(values: Values, ctx: Context): Promise<Result> {
@@ -507,21 +554,7 @@ async function propose(values: Values, ctx: Context): Promise<Result> {
   const list = chainListOnce(CHAIN_LIST_DEADLINE_MS);
   const plan = await checkOne(ctx.io, await onePlan(ctx.io, { ...o, tx },
     { change, batches, list }, delegate), change !== null, list);
-  enforcePolicy(given(values, 'policy'), plan);
-  const { t, hash, body, status } = plan;
-  checkExpectedHash(o.expectHash, hash, plan.nonce);
-  if (o.dryRun) return dryRun(ctx.io, plan, o.allowSafeChanges);
-  checkSafeChanges(plan.changes, o.allowSafeChanges);
-  if (status.kind === 'not-registered') throw new CliError('rejected', status.message);
-  if (!ctx.yes && !(await ctx.io.confirm(QUESTION))) {
-    throw new CliError('refused', 'not confirmed; nothing was signed or sent');
-  }
-  const link = linkOf(shortNameOf(ctx.io, t.chainId, await list()), o.safe, hash);
-  const rerun = `--nonce ${plan.nonce} --expect-hash ${hash} in place of any --nonce or ` +
-    '--expect-hash';
-  const signature = await delegate.sign({ hash });
-  return send(ctx.io, t, hash, { ...body, signatures: [signature] },
-    { ...plan, rerun, link });
+  return finalizeProposal({ values, ctx, plan, o, delegate, list });
 }
 
 export const TX_PROPOSE: Command = {

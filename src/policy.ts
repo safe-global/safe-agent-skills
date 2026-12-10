@@ -26,6 +26,7 @@ export type Policy = {
   allowSafeChanges?: boolean;
   allowUnlimitedApprovals?: boolean;
   allowAdminCalls?: boolean;
+  requireApprovalToken?: boolean;
 };
 
 export type PolicyContext = {
@@ -40,7 +41,7 @@ const SELECTOR_RE = /^0x[0-9a-fA-F]{8}$/;
 const ALLOWED_KEYS = new Set([
   'allowedChains', 'allowedTargets', 'blockedTargets', 'blockedSelectors',
   'maxNativeValueWei', 'allowDelegatecall', 'allowSafeChanges',
-  'allowUnlimitedApprovals', 'allowAdminCalls',
+  'allowUnlimitedApprovals', 'allowAdminCalls', 'requireApprovalToken',
 ]);
 const DEFAULT_MULTISEND = MULTISEND_CALL_ONLY.evm.get('1.4.1')?.[0] ?? null;
 
@@ -132,6 +133,7 @@ export function loadPolicy(path: string): Policy {
     allowSafeChanges: optBool(doc.allowSafeChanges, path, 'allowSafeChanges'),
     allowUnlimitedApprovals: optBool(doc.allowUnlimitedApprovals, path, 'allowUnlimitedApprovals'),
     allowAdminCalls: optBool(doc.allowAdminCalls, path, 'allowAdminCalls'),
+    requireApprovalToken: optBool(doc.requireApprovalToken, path, 'requireApprovalToken'),
   };
 }
 

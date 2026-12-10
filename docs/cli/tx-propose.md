@@ -29,29 +29,30 @@ This command writes. A run with --json or without a terminal needs --yes.
 With --dry-run it writes nothing and needs no --yes.
 
 Options:
-  --chain <value>         The chain slug, for example sep. Or use --chains.
-  --chains <value>        The chain slugs separated by commas, or all: propose on each chain where the Safe is deployed, each with its own nonce.
-  --safe <value>          The address of the Safe. (required)
-  --to <value>            The address that the Safe calls. Or give an owner change, or --from-file.
-  --value <value>         The value in whole wei (default 0).
-  --data <value>          The calldata, 0x-prefixed hex (default 0x).
-  --swap-owner <value>    In place of --to: replace an owner, <old owner>:<new owner>. Each chain gets the change built from its own owners.
-  --add-owner <value>     In place of --to: add an owner.
-  --remove-owner <value>  In place of --to: remove an owner.
-  --threshold <value>     In place of --to: the new threshold, alone or with --add-owner or --remove-owner (default: keep it, lowered to the owner count after a removal).
-  --from-file <value>     In place of --to: a Transaction Builder JSON file; - reads stdin. Several calls become a MultiSendCallOnly batch. With --chains, give one file for each chain: its chainId names the chain. (repeatable)
-  --note <value>          The public one-line note: anyone who knows the Safe address can read it. (required)
-  --nonce <value>         The nonce; a pending nonce proposes a replacement.
-  --key-file <value>      A proposer key file (mode 0600 plaintext, or encrypted keystore JSON; default SAFE_DELEGATE_PRIVATE_KEY).
-  --key-ref <value>       A 1Password secret reference (op://<vault>/<item>/<field>) via the op CLI.
-  --key-keychain <value>  A macOS Keychain account name under service "safe-cli-proposer".
-  --passphrase-stdin      Read the encrypted keystore passphrase from the first line of stdin.
-  --delegatecall          Operation 1: the target runs with the Safe's storage and funds.
-  --allow-safe-changes    Allow a transaction that can change the Safe: its owners, threshold, modules, guard or singleton. --yes does not cover it.
-  --dry-run               Show the proposal; sign and send nothing.
-  --expect-hash <value>   Send only when this is the safeTxHash.
-  --expect-plan <value>   With --chains: send only when this is the plan digest of the dry run.
-  --policy <value>        Path to a local policy YAML file enforced before signing.
+  --chain <value>           The chain slug, for example sep. Or use --chains.
+  --chains <value>          The chain slugs separated by commas, or all: propose on each chain where the Safe is deployed, each with its own nonce.
+  --safe <value>            The address of the Safe. (required)
+  --to <value>              The address that the Safe calls. Or give an owner change, or --from-file.
+  --value <value>           The value in whole wei (default 0).
+  --data <value>            The calldata, 0x-prefixed hex (default 0x).
+  --swap-owner <value>      In place of --to: replace an owner, <old owner>:<new owner>. Each chain gets the change built from its own owners.
+  --add-owner <value>       In place of --to: add an owner.
+  --remove-owner <value>    In place of --to: remove an owner.
+  --threshold <value>       In place of --to: the new threshold, alone or with --add-owner or --remove-owner (default: keep it, lowered to the owner count after a removal).
+  --from-file <value>       In place of --to: a Transaction Builder JSON file; - reads stdin. Several calls become a MultiSendCallOnly batch. With --chains, give one file for each chain: its chainId names the chain. (repeatable)
+  --note <value>            The public one-line note: anyone who knows the Safe address can read it. (required)
+  --nonce <value>           The nonce; a pending nonce proposes a replacement.
+  --key-file <value>        A proposer key file (mode 0600 plaintext, or encrypted keystore JSON; default SAFE_DELEGATE_PRIVATE_KEY).
+  --key-ref <value>         A 1Password secret reference (op://<vault>/<item>/<field>) via the op CLI.
+  --key-keychain <value>    A macOS Keychain account name under service "safe-cli-proposer".
+  --passphrase-stdin        Read the encrypted keystore passphrase from the first line of stdin.
+  --delegatecall            Operation 1: the target runs with the Safe's storage and funds.
+  --allow-safe-changes      Allow a transaction that can change the Safe: its owners, threshold, modules, guard or singleton. --yes does not cover it.
+  --dry-run                 Show the proposal; sign and send nothing.
+  --expect-hash <value>     Send only when this is the safeTxHash.
+  --expect-plan <value>     With --chains: send only when this is the plan digest of the dry run.
+  --policy <value>          Path to a local policy YAML file enforced before signing.
+  --approval-token <value>  Single-use human ApprovalToken from safe tx approve-plan (required when policy sets requireApprovalToken: true).
 
 Global options:
   --json  Print exactly one JSON object on stdout.

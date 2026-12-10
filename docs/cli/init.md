@@ -19,10 +19,13 @@ usage: safe init [options]
 Save the API key and a default Safe for the commands that do not write. There is no default chain. A saved config changes only after a confirmation or with --yes.
 
 Options:
-  --api-key-stdin  Read the API key from stdin, one line; ask nothing. Keeps the saved Safe without --safe.
-  --safe <value>   The default Safe of the commands that do not write; ask nothing. Keeps the saved key without --api-key-stdin.
-  --web            Open a one-shot localhost browser page (127.0.0.1) to paste, verify, and store the API key without exposing it to the terminal or agent.
-  --no-open        With --web: print the local setup URL without opening the browser automatically.
+  --api-key-stdin             Read the API key from stdin, one line; ask nothing. Keeps the saved Safe without --safe.
+  --safe <value>              The default Safe of the commands that do not write; ask nothing. Keeps the saved key without --api-key-stdin.
+  --web                       Open a one-shot localhost browser page (127.0.0.1) to paste, verify, and store the API key without exposing it to the terminal or agent.
+  --no-open                   With --web: print the local setup URL without opening the browser automatically.
+  --from-clipboard            Read the API key from the OS clipboard, verify it live, save to 0600 config, and clear the clipboard.
+  --api-key-ref <value>       Store a 1Password op:// API key reference in auth.json (no secret on disk).
+  --api-key-keychain <value>  Store a macOS Keychain API key account pointer in auth.json.
 
 Global options:
   --json  Print exactly one JSON object on stdout.

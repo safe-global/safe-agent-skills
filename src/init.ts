@@ -1,11 +1,15 @@
+import { execFileSync } from 'node:child_process';
 import { addAbortSignal } from 'node:stream';
 import { getAddress, isAddress } from 'viem';
 import type { Address } from 'viem';
-import { clearApiKeySource, formatWebAuthLine, runWebAuth } from './auth-web.ts';
+import {
+  clearApiKeySource, formatWebAuthLine, runWebAuth, saveAuthPointer, verifyApiKey,
+} from './auth-web.ts';
 import type { Command, Context, Io, Result, Values } from './cli.ts';
 import { TOKEN_RE, configForInit, configPath, saveConfig } from './config.ts';
 import type { Config, Saved } from './config.ts';
 import { CliError } from './errors.ts';
+import { validateKeychainName, validateOpRef } from './key-vault.ts';
 import { quotaLine, readQuota } from './status.ts';
 
 const KEY_STDIN_MAX_BYTES = 4096;
@@ -186,11 +190,74 @@ async function initLocal(values: Values, ctx: Context): Promise<Result> {
     safe: next.safe ?? null }, text: [] };
 }
 
+async function initClipboard(values: Values): Promise<Result> {
+  const isDarwin = process.platform === 'darwin';
+  const [readCmd, readArgs] = isDarwin
+    ? ['/usr/bin/pbpaste', []] : ['/usr/bin/xclip', ['-o', '-selection', 'clipboard']];
+  let raw: string;
+  try {
+    raw = execFileSync(readCmd, readArgs, { encoding: 'utf8', timeout: 5000 }).trim();
+  } catch {
+    throw usage(`could not read OS clipboard via ${readCmd}`);
+  }
+  const key = checkKey(raw);
+  const check = await verifyApiKey(key);
+  if (!check.ok) throw new CliError('refused', `${check.error} ${NOTHING}`);
+  const safe = typeof values.safe === 'string'
+    ? safeOf(values.safe, '--safe') : configForInit().config.safe;
+  saveConfig({ apiKey: key, safe });
+  clearApiKeySource();
+  try {
+    if (isDarwin) execFileSync('/usr/bin/pbcopy', [], { input: '', timeout: 5000 });
+    else {
+      execFileSync('/usr/bin/xclip', ['-i', '-selection', 'clipboard'], {
+        input: '', timeout: 5000,
+      });
+    }
+  } catch { /* non-fatal clipboard clear */ }
+  return {
+    data: { verified: true, backend: 'config', safe: safe ?? null, quota: check.quota },
+    text: ['API key verified from clipboard, saved to 0600 config, and clipboard cleared.'],
+  };
+}
+
+const strOpt = (values: Values, key: string) =>
+  (typeof values[key] === 'string' ? values[key] : undefined);
+
+function resolveAuthPointer(values: Values) {
+  const ref = strOpt(values, 'api-key-ref');
+  const kc = strOpt(values, 'api-key-keychain');
+  if (ref !== undefined && kc !== undefined) {
+    throw usage('give at most one of --api-key-ref or --api-key-keychain');
+  }
+  return ref !== undefined
+    ? { backend: 'onepassword' as const, ref: validateOpRef(ref) }
+    : { backend: 'keychain' as const, account: validateKeychainName(kc ?? '') };
+}
+
+function initAuthPointer(values: Values): Result {
+  const ptr = resolveAuthPointer(values);
+  const existing = configForInit().config;
+  const safeFlag = strOpt(values, 'safe');
+  const safe = safeFlag === undefined ? existing.safe : safeOf(safeFlag, '--safe');
+  const authFile = saveAuthPointer(ptr);
+  if (existing.apiKey !== undefined || safeFlag !== undefined) saveConfig({ safe });
+  return {
+    data: { path: authFile, backend: ptr.backend, safe: safe ?? null },
+    text: [`Saved API key pointer (${ptr.backend}) to ${authFile}.`],
+  };
+}
+
 async function init(values: Values, ctx: Context): Promise<Result> {
   if (values['no-open'] === true && values.web !== true) {
     throw usage('--no-open requires --web');
   }
-  return values.web === true ? initWeb(values, ctx) : initLocal(values, ctx);
+  if (values.web === true) return initWeb(values, ctx);
+  if (values['from-clipboard'] === true) return initClipboard(values);
+  if (values['api-key-ref'] !== undefined || values['api-key-keychain'] !== undefined) {
+    return initAuthPointer(values);
+  }
+  return initLocal(values, ctx);
 }
 
 export const INIT: Command = {
@@ -209,5 +276,12 @@ export const INIT: Command = {
     'no-open': { type: 'boolean',
       description: 'With --web: print the local setup URL without opening the browser ' +
         'automatically.' },
+    'from-clipboard': { type: 'boolean',
+      description: 'Read the API key from the OS clipboard, verify it live, save to 0600 ' +
+        'config, and clear the clipboard.' },
+    'api-key-ref': { type: 'string',
+      description: 'Store a 1Password op:// API key reference in auth.json (no secret on disk).' },
+    'api-key-keychain': { type: 'string',
+      description: 'Store a macOS Keychain API key account pointer in auth.json.' },
   },
 };

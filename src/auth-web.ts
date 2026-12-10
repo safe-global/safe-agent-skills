@@ -82,14 +82,25 @@ function defaultExec(cmd: string, args: string[], input?: string): string {
   });
 }
 
+function authPointerPaths(): [string, string] {
+  const dir = dirname(configPath());
+  return [join(dir, 'auth.json'), join(dir, 'api-key-source.json')];
+}
+
 function apiKeySourcePath(): string {
-  return join(dirname(configPath()), 'api-key-source.json');
+  const [primary, legacy] = authPointerPaths();
+  try {
+    closeSync(openSync(primary, constants.O_RDONLY | constants.O_NONBLOCK));
+    return primary;
+  } catch {
+    return legacy;
+  }
 }
 
 function writeApiKeySource(source: ApiKeySource): void {
-  const path = apiKeySourcePath();
+  const [path, legacy] = authPointerPaths();
   const dir = dirname(path);
-  const tmp = join(dir, `.api-key-source.${randomUUID()}.tmp`);
+  const tmp = join(dir, `.auth.${randomUUID()}.tmp`);
   const text = `${JSON.stringify(source)}\n`;
   try {
     mkdirSync(dir, { recursive: true, mode: DIR_MODE });
@@ -103,6 +114,7 @@ function writeApiKeySource(source: ApiKeySource): void {
       closeSync(fd);
     }
     renameSync(tmp, path);
+    rmSync(legacy, { force: true });
     cachedKey = undefined;
   } catch (error) {
     rmSync(tmp, { force: true });
@@ -110,9 +122,27 @@ function writeApiKeySource(source: ApiKeySource): void {
   }
 }
 
-/** Removes api-key-source.json and clears the in-process API key cache. */
+/** Saves a non-secret API key vault pointer to auth.json (never stores raw secrets). */
+export function saveAuthPointer(source: ApiKeySource): string {
+  writeApiKeySource(source);
+  return authPointerPaths()[0];
+}
+
+/** Returns the configured vault source metadata without ever reading the secret. */
+export function authSourceInfo(): { source: 'keychain' | 'onepassword'; target: string } | null {
+  const entry = readApiKeySource();
+  if (entry === null) return null;
+  if (entry.source.backend === 'keychain') {
+    return { source: 'keychain', target: `${API_KEY_KEYCHAIN_SERVICE}/${entry.source.account}` };
+  }
+  return { source: 'onepassword', target: entry.source.ref };
+}
+
+/** Removes auth.json / api-key-source.json and clears the in-process API key cache. */
 export function clearApiKeySource(): void {
-  rmSync(apiKeySourcePath(), { force: true });
+  const [primary, legacy] = authPointerPaths();
+  rmSync(primary, { force: true });
+  rmSync(legacy, { force: true });
   cachedKey = undefined;
 }
 
@@ -303,7 +333,7 @@ function verifyResponseStatus(res: Response): VerifyReply {
 }
 
 /** Verifies an API key live against /api/v1/about/ and extracts rate-limit quota headers. */
-async function verifyApiKey(key: string, verifyUrl?: string): Promise<VerifyReply> {
+export async function verifyApiKey(key: string, verifyUrl?: string): Promise<VerifyReply> {
   if (!TOKEN_RE.test(key)) return { ok: false, error: 'API key is not a valid bearer token.' };
   const txBase = process.env.SAFE_TX_SERVICE_URL?.replace(/\/$/, '');
   const url = verifyUrl ?? (txBase ? `${txBase}/api/v1/about/` : DEFAULT_VERIFY_URL);

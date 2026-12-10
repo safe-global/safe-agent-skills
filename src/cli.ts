@@ -6,6 +6,8 @@ import { isEntry } from './lib.ts';
 import { config, configPath } from './config.ts';
 import { CliError, EXIT } from './errors.ts';
 import { escapeLine, escapeUnsafe } from './escape.ts';
+import { TX_APPROVE_PLAN } from './approval.ts';
+import { AUTH_STATUS } from './auth.ts';
 import { BALANCES } from './balances.ts';
 import { BUILD } from './build.ts';
 import { EXPORT_SETUP } from './export.ts';
@@ -345,10 +347,10 @@ export const COMMANDS: Command[] = [{
     const data = manifest(COMMANDS);
     return Promise.resolve({ data, text: JSON.stringify(data, null, 2).split('\n') });
   },
-}, INIT, TX_PROPOSE, ...PROPOSER_COMMANDS, BUILD, OWNER, SIMULATE, TX_DECODE, TX_VERIFY,
-TX_REJECT, TX_TRANSFER, ...TX_CONFIG_COMMANDS, TX_APPROVE_HASH, POLICY_CHECK, STATUS, QUEUE,
-BALANCES, HISTORY, OWNER_SAFES, MESSAGES, EXPORT_SETUP, SETUP_VERIFY, SETUP_SYNC,
-...LABEL_COMMANDS, ...PROFILE_COMMANDS, createMcpCommand(() => COMMANDS, runForMcp)];
+}, INIT, AUTH_STATUS, TX_PROPOSE, ...PROPOSER_COMMANDS, BUILD, OWNER, SIMULATE, TX_DECODE,
+TX_VERIFY, TX_REJECT, TX_TRANSFER, ...TX_CONFIG_COMMANDS, TX_APPROVE_HASH, TX_APPROVE_PLAN,
+POLICY_CHECK, STATUS, QUEUE, BALANCES, HISTORY, OWNER_SAFES, MESSAGES, EXPORT_SETUP, SETUP_VERIFY,
+SETUP_SYNC, ...LABEL_COMMANDS, ...PROFILE_COMMANDS, createMcpCommand(() => COMMANDS, runForMcp)];
 
 /** Asks on output and reads one line; hidden: the typed text is not echoed. The end of the
  * input and Ctrl-C give null. */
