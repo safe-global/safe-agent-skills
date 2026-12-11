@@ -34,7 +34,10 @@ test('mcpTools excludes write commands by default and includes them with allowWr
 test('handleMcpMessage serves initialize, ping, tools/list, and tools/call', async () => {
   const initLatest = await handleMcpMessage(
     { jsonrpc: '2.0', id: 1, method: 'initialize', params: {} }, COMMANDS, false, runner);
-  assert.equal((initLatest?.result as { protocolVersion: string }).protocolVersion, '2025-06-18');
+  const initRes = initLatest?.result as { protocolVersion: string; instructions: string };
+  assert.equal(initRes.protocolVersion, '2025-06-18');
+  assert.match(initRes.instructions, /safe_onboard/);
+  assert.match(initRes.instructions, /Keychain/);
 
   const initCompat = await handleMcpMessage(
     { jsonrpc: '2.0', id: 11, method: 'initialize', params: { protocolVersion: '2024-11-05' } },
