@@ -16,6 +16,10 @@ Options:
   --slippage <value>        Slippage tolerance in basis points (default: 50 = 0.5%, max 1000).
   --note <value>            Optional public proposal note.
   --nonce <value>           Safe nonce (default: next free nonce).
+  --key-file <value>        A proposer key file (mode 0600 plaintext, or encrypted keystore JSON; default SAFE_DELEGATE_PRIVATE_KEY).
+  --key-ref <value>         A 1Password secret reference (op://<vault>/<item>/<field>) via the op CLI.
+  --key-keychain <value>    A macOS Keychain account name under service "safe-cli-proposer".
+  --passphrase-stdin        Read the encrypted keystore passphrase from the first line of stdin.
   --policy <value>          Path to a local policy.yaml file.
   --approval-token <value>  ApprovalToken from safe tx approve-plan (when required by policy).
   --expect-hash <value>     Pin submission to a previously reviewed safeTxHash.

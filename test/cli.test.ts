@@ -581,11 +581,12 @@ function expectedCommands() {
       option('out', 'string'), option('skip-balance-check', 'boolean'),
       option('rpc-url', 'string')] },
     { name: 'tx swap', summary: 'string', writes: true, preview: 'dry-run', options: [
-      option('chain', 'string', true), option('safe', 'string', true),
-      option('sell', 'string', true), option('buy', 'string', true),
-      option('amount', 'string', true), option('slippage', 'string'), option('note', 'string'),
-      option('nonce', 'string'), option('policy', 'string'), option('approval-token', 'string'),
-      option('expect-hash', 'string'), option('rpc-url', 'string'), option('out', 'string'),
+      ...['chain', 'safe', 'sell', 'buy', 'amount'].map((n) => option(n, 'string', true)),
+      ...['slippage', 'note', 'nonce', 'key-file', 'key-ref', 'key-keychain'].map((n) =>
+        option(n, 'string')),
+      option('passphrase-stdin', 'boolean'),
+      ...['policy', 'approval-token', 'expect-hash', 'rpc-url', 'out'].map((n) =>
+        option(n, 'string')),
       option('dry-run', 'boolean')] },
     { name: 'tx module', summary: 'string', writes: false, preview: null, options: [
       option('chain', 'string', true), option('safe', 'string', true), option('rpc-url', 'string'),

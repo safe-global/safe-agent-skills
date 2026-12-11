@@ -10,6 +10,7 @@ import { chainIdOf } from './chains.ts';
 import type { Command, Context, Option, Result, Values } from './cli.ts';
 import { CliError } from './errors.ts';
 import { writeNew } from './export.ts';
+import { KEY_SOURCE_OPTIONS, resolveProposerKey } from './key-vault.ts';
 import { given, TX_PROPOSE } from './propose.ts';
 import { CONFIG_URL, isObject, rpc } from './rpc.ts';
 import type { RpcEndpoint } from './rpc.ts';
@@ -91,6 +92,7 @@ const OPTIONS = {
     description: 'Slippage tolerance in basis points (default: 50 = 0.5%, max 1000).' },
   note: { type: 'string', description: 'Optional public proposal note.' },
   nonce: { type: 'string', description: 'Safe nonce (default: next free nonce).' },
+  ...KEY_SOURCE_OPTIONS,
   policy: { type: 'string', description: 'Path to a local policy.yaml file.' },
   'approval-token': { type: 'string',
     description: 'ApprovalToken from safe tx approve-plan (when required by policy).' },
@@ -299,17 +301,53 @@ function parseQuoteReply(raw: unknown): CowQuoteReply {
   return raw as CowQuoteReply;
 }
 
-function forwardProposeValues(
+const FORWARD_KEYS = [
+  'nonce', 'policy', 'approval-token', 'expect-hash', 'dry-run',
+  'key-file', 'key-ref', 'key-keychain', 'passphrase-stdin',
+] as const;
+
+/** Builds the TX_PROPOSE option values from tx swap inputs (using delegatecall boolean). */
+export function forwardProposeValues(
   values: Values, safeTx: { to: Address; value: bigint; data: Hex; operation: 0 | 1 }, note: string,
 ): Values {
   const out: Values = {
     chain: values.chain, safe: values.safe, to: safeTx.to, value: safeTx.value.toString(),
-    data: safeTx.data, operation: String(safeTx.operation), note,
+    data: safeTx.data, delegatecall: safeTx.operation === 1, note,
   };
-  for (const key of ['nonce', 'policy', 'approval-token', 'expect-hash', 'rpc-url', 'dry-run']) {
+  for (const key of FORWARD_KEYS) {
     if (values[key] !== undefined) out[key] = values[key];
   }
   return out;
+}
+
+type PreflightData = {
+  safeTxHash?: string;
+  delegate?: { status?: string; message?: string };
+};
+
+async function preflightBeforeOrder(
+  proposeVals: Values, ctx: Context,
+): Promise<string | undefined> {
+  const check = await TX_PROPOSE.run({ ...proposeVals, 'dry-run': true }, ctx);
+  const data = isObject(check.data) ? (check.data as PreflightData) : {};
+  if (data.delegate?.status === 'not-registered') {
+    throw new CliError('rejected',
+      data.delegate.message ?? 'delegate is not registered for this Safe and chain');
+  }
+  return data.safeTxHash;
+}
+
+async function submitSwapProposal(p: {
+  dryRun: boolean; cowBase: string; orderUid: Hex;
+  orderPayload: Record<string, unknown>; proposeVals: Values; ctx: Context;
+}): Promise<Result> {
+  if (p.dryRun) return TX_PROPOSE.run(p.proposeVals, p.ctx);
+  const pinnedHash = await preflightBeforeOrder(p.proposeVals, p.ctx);
+  await postPresignOrder(p.cowBase, p.orderUid, p.orderPayload);
+  const finalVals: Values = pinnedHash === undefined
+    ? p.proposeVals
+    : { ...p.proposeVals, 'expect-hash': pinnedHash };
+  return TX_PROPOSE.run(finalVals, p.ctx);
 }
 
 async function postPresignOrder(
@@ -376,6 +414,7 @@ function formatSwapResult(s: SwapSummaryInput): Result {
 
 async function runTxSwap(values: Values, ctx: Context): Promise<Result> {
   const inp = parseSwapInputs(values);
+  await resolveProposerKey(values, ctx);
   const ep = await connect({ chain: inp.chain, chainId: inp.chainId, ep: rpcOption(values) },
     CONFIG_URL);
   const [sellToken, buyToken] = await Promise.all([
@@ -412,19 +451,19 @@ async function runTxSwap(values: Values, ctx: Context): Promise<Result> {
   const safeTx = await packSwapCalls(ep, inp.chain, inp.chainId, inp.safe, calls);
   if (inp.outFile !== undefined) writeSwapBuilderFile(inp.outFile, inp.chainId, inp.safe, calls);
 
-  if (!inp.dryRun) {
-    await postPresignOrder(inp.cowBase, orderUid, {
-      sellToken: sellToken.address, buyToken: buyToken.address, receiver: inp.safe,
-      sellAmount: totalSellRaw.toString(), buyAmount: minBuyRaw.toString(),
-      validTo: q.validTo, appData, appDataHash, feeAmount: '0', kind: 'sell',
-      partiallyFillable: false, sellTokenBalance: 'erc20', buyTokenBalance: 'erc20',
-      signingScheme: 'presign', signature: '0x', from: inp.safe, quoteId: quoteJson.id,
-    });
-  }
-
   const note = given(values, 'note') ??
     `CoW Swap ${inp.amountStr} ${sellToken.symbol} -> ${buyToken.symbol}`;
-  const proposeRes = await TX_PROPOSE.run(forwardProposeValues(values, safeTx, note), ctx);
+  const proposeVals = forwardProposeValues(values, safeTx, note);
+  const orderPayload = {
+    sellToken: sellToken.address, buyToken: buyToken.address, receiver: inp.safe,
+    sellAmount: totalSellRaw.toString(), buyAmount: minBuyRaw.toString(),
+    validTo: q.validTo, appData, appDataHash, feeAmount: '0', kind: 'sell',
+    partiallyFillable: false, sellTokenBalance: 'erc20', buyTokenBalance: 'erc20',
+    signingScheme: 'presign', signature: '0x', from: inp.safe, quoteId: quoteJson.id,
+  };
+  const proposeRes = await submitSwapProposal({
+    dryRun: inp.dryRun, cowBase: inp.cowBase, orderUid, orderPayload, proposeVals, ctx,
+  });
   return formatSwapResult({
     chain: inp.chain, safe: inp.safe, sellToken, buyToken, totalSellRaw, quotedBuyRaw, minBuyRaw,
     slippageBps: inp.slippageBps, validTo: q.validTo, vaultRelayer: onchain.vaultRelayer,

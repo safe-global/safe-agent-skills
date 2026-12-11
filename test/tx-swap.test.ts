@@ -4,8 +4,8 @@ import { getAddress, keccak256, toHex } from 'viem';
 import type { Address, Hex } from 'viem';
 import {
   buildCowAppData, buildCowSubCalls, computeCowOrderUid, COW_API_BASE, COW_SETTLEMENT,
-  KNOWN_TOKENS, parseSlippageBps, SAFE_APP_CODE, SAFE_FEE_RECIPIENT, SAFE_PARTNER_FEE_BPS,
-  TX_SWAP,
+  forwardProposeValues, KNOWN_TOKENS, parseSlippageBps, SAFE_APP_CODE, SAFE_FEE_RECIPIENT,
+  SAFE_PARTNER_FEE_BPS, TX_SWAP,
 } from '../src/tx-swap.ts';
 
 const SAFE: Address = '0x10Fe547873dE05DB85E2488023D7402deA8762CC';
@@ -105,4 +105,46 @@ test('parseSlippageBps validates bounds and KNOWN_TOKENS have valid EIP-55 check
   assert.equal(TX_SWAP.name, 'tx swap');
   assert.equal(TX_SWAP.writes, true);
   assert.equal(TX_SWAP.preview, 'dry-run');
+  for (const keyOpt of ['key-file', 'key-ref', 'key-keychain', 'passphrase-stdin']) {
+    assert.ok(keyOpt in TX_SWAP.options, `missing option ${keyOpt}`);
+  }
+});
+
+test('forwardProposeValues forwards vault key options and sets delegatecall boolean', () => {
+  const vals = {
+    chain: 'base', safe: SAFE, 'key-keychain': 'safe-proposer-base', 'key-ref': 'op://v/i/f',
+    'key-file': '/tmp/k', 'passphrase-stdin': true, 'rpc-url': 'https://mainnet.base.org',
+    'dry-run': true, nonce: '3',
+  };
+  const batch = forwardProposeValues(vals, { to: COW_SETTLEMENT, value: 0n, data: '0x1234',
+    operation: 1 }, 'swap');
+  assert.equal(batch.delegatecall, true);
+  assert.equal(batch.operation, undefined);
+  assert.equal(batch['rpc-url'], undefined);
+  assert.equal(batch['key-keychain'], 'safe-proposer-base');
+  assert.equal(batch['key-ref'], 'op://v/i/f');
+  assert.equal(batch['key-file'], '/tmp/k');
+  assert.equal(batch['passphrase-stdin'], true);
+
+  const single = forwardProposeValues(vals, { to: COW_SETTLEMENT, value: 0n, data: '0x1234',
+    operation: 0 }, 'swap');
+  assert.equal(single.delegatecall, false);
+});
+
+test('tx swap fails fast on missing proposer key before touching network', async () => {
+  const prev = process.env.SAFE_DELEGATE_PRIVATE_KEY;
+  delete process.env.SAFE_DELEGATE_PRIVATE_KEY;
+  const ctx = {
+    io: { out() {}, err() {}, isTTY: false, confirm: () => Promise.resolve(false) },
+    json: true, yes: false,
+  };
+  try {
+    await assert.rejects(
+      () => TX_SWAP.run({ chain: 'base', safe: SAFE, sell: 'USDC', buy: 'EURC',
+        amount: '1000', 'dry-run': true }, ctx),
+      /SAFE_DELEGATE_PRIVATE_KEY|--key-file/,
+    );
+  } finally {
+    if (prev !== undefined) process.env.SAFE_DELEGATE_PRIVATE_KEY = prev;
+  }
 });

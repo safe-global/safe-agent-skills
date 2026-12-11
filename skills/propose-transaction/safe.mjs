@@ -64648,6 +64648,7 @@ var OPTIONS18 = {
   },
   note: { type: "string", description: "Optional public proposal note." },
   nonce: { type: "string", description: "Safe nonce (default: next free nonce)." },
+  ...KEY_SOURCE_OPTIONS,
   policy: { type: "string", description: "Path to a local policy.yaml file." },
   "approval-token": {
     type: "string",
@@ -64861,6 +64862,17 @@ function parseQuoteReply(raw) {
   }
   return raw;
 }
+var FORWARD_KEYS = [
+  "nonce",
+  "policy",
+  "approval-token",
+  "expect-hash",
+  "dry-run",
+  "key-file",
+  "key-ref",
+  "key-keychain",
+  "passphrase-stdin"
+];
 function forwardProposeValues(values, safeTx, note2) {
   const out = {
     chain: values.chain,
@@ -64868,13 +64880,31 @@ function forwardProposeValues(values, safeTx, note2) {
     to: safeTx.to,
     value: safeTx.value.toString(),
     data: safeTx.data,
-    operation: String(safeTx.operation),
+    delegatecall: safeTx.operation === 1,
     note: note2
   };
-  for (const key of ["nonce", "policy", "approval-token", "expect-hash", "rpc-url", "dry-run"]) {
+  for (const key of FORWARD_KEYS) {
     if (values[key] !== void 0) out[key] = values[key];
   }
   return out;
+}
+async function preflightBeforeOrder(proposeVals, ctx) {
+  const check2 = await TX_PROPOSE.run({ ...proposeVals, "dry-run": true }, ctx);
+  const data = isObject(check2.data) ? check2.data : {};
+  if (data.delegate?.status === "not-registered") {
+    throw new CliError(
+      "rejected",
+      data.delegate.message ?? "delegate is not registered for this Safe and chain"
+    );
+  }
+  return data.safeTxHash;
+}
+async function submitSwapProposal(p) {
+  if (p.dryRun) return TX_PROPOSE.run(p.proposeVals, p.ctx);
+  const pinnedHash = await preflightBeforeOrder(p.proposeVals, p.ctx);
+  await postPresignOrder(p.cowBase, p.orderUid, p.orderPayload);
+  const finalVals = pinnedHash === void 0 ? p.proposeVals : { ...p.proposeVals, "expect-hash": pinnedHash };
+  return TX_PROPOSE.run(finalVals, p.ctx);
 }
 async function postPresignOrder(cowBase, orderUid, payload) {
   const posted = await postCowJson(`${cowBase}/orders`, payload);
@@ -64936,6 +64966,7 @@ function formatSwapResult(s) {
 }
 async function runTxSwap(values, ctx) {
   const inp = parseSwapInputs(values);
+  await resolveProposerKey(values, ctx);
   const ep = await connect(
     { chain: inp.chain, chainId: inp.chainId, ep: rpcOption(values) },
     CONFIG_URL
@@ -64987,29 +65018,35 @@ async function runTxSwap(values, ctx) {
   });
   const safeTx = await packSwapCalls(ep, inp.chain, inp.chainId, inp.safe, calls);
   if (inp.outFile !== void 0) writeSwapBuilderFile(inp.outFile, inp.chainId, inp.safe, calls);
-  if (!inp.dryRun) {
-    await postPresignOrder(inp.cowBase, orderUid, {
-      sellToken: sellToken.address,
-      buyToken: buyToken.address,
-      receiver: inp.safe,
-      sellAmount: totalSellRaw.toString(),
-      buyAmount: minBuyRaw.toString(),
-      validTo: q.validTo,
-      appData,
-      appDataHash,
-      feeAmount: "0",
-      kind: "sell",
-      partiallyFillable: false,
-      sellTokenBalance: "erc20",
-      buyTokenBalance: "erc20",
-      signingScheme: "presign",
-      signature: "0x",
-      from: inp.safe,
-      quoteId: quoteJson.id
-    });
-  }
   const note2 = given(values, "note") ?? `CoW Swap ${inp.amountStr} ${sellToken.symbol} -> ${buyToken.symbol}`;
-  const proposeRes = await TX_PROPOSE.run(forwardProposeValues(values, safeTx, note2), ctx);
+  const proposeVals = forwardProposeValues(values, safeTx, note2);
+  const orderPayload = {
+    sellToken: sellToken.address,
+    buyToken: buyToken.address,
+    receiver: inp.safe,
+    sellAmount: totalSellRaw.toString(),
+    buyAmount: minBuyRaw.toString(),
+    validTo: q.validTo,
+    appData,
+    appDataHash,
+    feeAmount: "0",
+    kind: "sell",
+    partiallyFillable: false,
+    sellTokenBalance: "erc20",
+    buyTokenBalance: "erc20",
+    signingScheme: "presign",
+    signature: "0x",
+    from: inp.safe,
+    quoteId: quoteJson.id
+  };
+  const proposeRes = await submitSwapProposal({
+    dryRun: inp.dryRun,
+    cowBase: inp.cowBase,
+    orderUid,
+    orderPayload,
+    proposeVals,
+    ctx
+  });
   return formatSwapResult({
     chain: inp.chain,
     safe: inp.safe,
