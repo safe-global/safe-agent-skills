@@ -31132,10 +31132,13 @@ var missingKey = () => [
 var STILL_WORKS = "Still works: Safe{Wallet}, where owners review, confirm and execute. Do not retry in a loop.";
 var note = (line) => void process.stderr.write(`safe: ${escapeUnsafe(line, false)}
 `);
-function apiKey() {
+var UNEXPANDED_ENV_RE = /^\$\{user_config\.[^}]+\}$/;
+function envApiKey() {
   const key = process.env.SAFE_API_KEY;
-  if (key !== void 0 && key !== "") return key;
-  return config().apiKey ?? readStoredApiKey();
+  return key !== void 0 && key !== "" && !UNEXPANDED_ENV_RE.test(key) ? key : void 0;
+}
+function apiKey() {
+  return envApiKey() ?? config().apiKey ?? readStoredApiKey();
 }
 var usage3 = (message) => new CliError("usage", message);
 var aborted = (p) => new CliError("network_error", `${p.line} -> aborted: ${describe2(p.signal?.reason)}`);
@@ -57835,7 +57838,7 @@ var OPTIONS4 = {
   }
 };
 function currentAuthStatus() {
-  if (process.env.SAFE_API_KEY !== void 0 && process.env.SAFE_API_KEY !== "") {
+  if (envApiKey() !== void 0) {
     return { configured: true, source: "env", target: "SAFE_API_KEY" };
   }
   if (config().apiKey !== void 0) {

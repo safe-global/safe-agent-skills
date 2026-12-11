@@ -52,11 +52,17 @@ type Wait = { ms: number; text: string };
 type Rule = { code: ErrorCode; hint: string };
 
 const note = (line: string) => void process.stderr.write(`safe: ${escapeUnsafe(line, false)}\n`);
+const UNEXPANDED_ENV_RE = /^\$\{user_config\.[^}]+\}$/;
+
+/** Returns SAFE_API_KEY when set to a real value (ignoring empty or unexpanded MCPB templates). */
+export function envApiKey(): string | undefined {
+  const key = process.env.SAFE_API_KEY;
+  return key !== undefined && key !== '' && !UNEXPANDED_ENV_RE.test(key) ? key : undefined;
+}
+
 /** The API key: SAFE_API_KEY when set, else config.json, else api-key-source.json vault. */
 export function apiKey(): string | undefined {
-  const key = process.env.SAFE_API_KEY;
-  if (key !== undefined && key !== '') return key;
-  return config().apiKey ?? readStoredApiKey();
+  return envApiKey() ?? config().apiKey ?? readStoredApiKey();
 }
 const usage = (message: string | readonly string[]) => new CliError('usage', message);
 const aborted = (p: Prepared) =>

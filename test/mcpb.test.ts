@@ -1,0 +1,74 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { buildMcpb } from '../scripts/mcpb.ts';
+import { VERSION } from '../src/version.ts';
+
+test('buildMcpb produces a valid, reproducible .mcpb Claude Desktop extension', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'safe-mcpb-'));
+  try {
+    const a = buildMcpb(join(dir, 'a.mcpb'));
+    const b = buildMcpb(join(dir, 'b.mcpb'));
+    assert.ok(readFileSync(a).equals(readFileSync(b)), 'mcpb archive must be reproducible');
+
+    execFileSync('unzip', ['-t', a], { stdio: 'pipe' });
+    const out = join(dir, 'unpacked');
+    execFileSync('unzip', ['-q', a, '-d', out]);
+    for (const file of ['manifest.json', 'icon.png', 'LICENSE', 'README.md', 'server/safe.mjs']) {
+      assert.ok(existsSync(join(out, file)), `missing ${file} in .mcpb`);
+    }
+
+    const manifest = JSON.parse(readFileSync(join(out, 'manifest.json'), 'utf8')) as {
+      manifest_version: string;
+      name: string;
+      version: string;
+      icon: string;
+      server: { type: string; entry_point: string; mcp_config: { args: string[] } };
+      user_config: { api_key: { sensitive: boolean; required: boolean } };
+    };
+    assert.equal(manifest.manifest_version, '0.3');
+    assert.equal(manifest.name, 'safe-cli');
+    assert.equal(manifest.version, VERSION);
+    assert.equal(manifest.icon, 'icon.png');
+    assert.equal(manifest.server.type, 'node');
+    assert.equal(manifest.server.entry_point, 'server/safe.mjs');
+    assert.ok(manifest.server.mcp_config.args.includes('--allow-writes'));
+    assert.equal(manifest.user_config.api_key.sensitive, true);
+    assert.equal(manifest.user_config.api_key.required, false);
+
+    const server = join(out, 'server/safe.mjs');
+    const ver = execFileSync(process.execPath, [server, '--version'], { encoding: 'utf8' });
+    assert.equal(ver.trim(), VERSION);
+
+    const cfgDir = join(dir, 'cfg');
+    const authOut = execFileSync(process.execPath, [server, 'auth', 'status', '--json'], {
+      encoding: 'utf8',
+      env: { ...process.env, XDG_CONFIG_HOME: cfgDir, SAFE_API_KEY: '${user_config.api_key}' },
+    });
+    const authJson = JSON.parse(authOut) as { ok: boolean; data: { configured: boolean;
+      source: string } };
+    assert.equal(authJson.ok, true);
+    assert.equal(authJson.data.configured, false);
+    assert.equal(authJson.data.source, 'none');
+
+    const rpcIn = [
+      JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize',
+        params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't' } } }),
+      JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list' }),
+    ].join('\n') + '\n';
+    const rpcOut = execFileSync(process.execPath, [server, 'mcp'], {
+      encoding: 'utf8', input: rpcIn,
+      env: { ...process.env, XDG_CONFIG_HOME: cfgDir, SAFE_API_KEY: '' },
+    });
+    const lines = rpcOut.trim().split('\n').map((l) => JSON.parse(l) as {
+      result?: { tools?: { name: string }[] };
+    });
+    const toolNames = lines[1]?.result?.tools?.map((t) => t.name) ?? [];
+    assert.ok(toolNames.includes('safe_onboard'), 'safe_onboard tool must be exposed');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -1,6 +1,7 @@
 import { authSourceInfo } from './auth-web.ts';
 import type { Command, Option, Result, Values } from './cli.ts';
 import { config } from './config.ts';
+import { envApiKey } from './http.ts';
 import { readQuota } from './status.ts';
 
 const OPTIONS = {
@@ -17,7 +18,7 @@ export type AuthStatus = {
 
 /** Inspects API key configuration without ever reading or exposing the secret value. */
 export function currentAuthStatus(): Omit<AuthStatus, 'quotaRemaining'> {
-  if (process.env.SAFE_API_KEY !== undefined && process.env.SAFE_API_KEY !== '') {
+  if (envApiKey() !== undefined) {
     return { configured: true, source: 'env', target: 'SAFE_API_KEY' };
   }
   if (config().apiKey !== undefined) {

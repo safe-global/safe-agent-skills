@@ -28,6 +28,7 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: node --test test/index.test.ts
       - run: node scripts/pack.ts
+      - run: npm run mcpb
       - name: Draft the release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -41,4 +42,4 @@ jobs:
             gh release delete "$tag" --yes
           fi
           gh release create "$tag" --draft --target "$GITHUB_SHA" --generate-notes \
-            dist/*.tar.gz dist/index.json
+            dist/*.tar.gz dist/index.json dist/safe-cli.mcpb
