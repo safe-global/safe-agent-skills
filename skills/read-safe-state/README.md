@@ -68,6 +68,21 @@ local steps without pasting secrets into chat:
 
 Node.js 24 or later is required when running from a checkout or CLI skill folder.
 
+## How to
+
+Paste this prompt into **Claude Desktop**, **Claude Code**, **Codex**, or **Antigravity** so
+your AI handles setup and opens the 3-step Safe{Labs} onboarding card:
+
+```text
+Set up the official Safe{Labs} local CLI and MCP server from https://github.com/safe-global/safe-agent-skills.
+
+Follow these rules:
+1. If you have access to my machine's terminal, clone the repo into ~/.safe-agent-skills, run `npm ci && npm run build && npm run mcpb`, and run `bash scripts/install-agent.sh --target claude-desktop --allow-writes`.
+2. If you do not have access to my macOS terminal, do not explain internals — just give me ONE single Terminal command that installs it for Claude Desktop (or builds `dist/safe-cli.mcpb` and opens it in Finder so I can double-click it), then tell me to restart Claude Desktop (Cmd+Q) and reply "ready".
+3. Once the `safe` MCP server is connected, immediately call `safe_onboard` to open the 3-step Safe{Labs} onboarding card (Safe API key in Keychain/1Password, Safe discovery, and optional vault-backed proposer setup).
+4. Never ask me to paste an API key, private key, or passphrase into chat, and never write a custom MCP server.
+```
+
 ## Boundary
 
 - The agent cannot sign as an owner, execute or broadcast a transaction.
