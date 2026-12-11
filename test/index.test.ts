@@ -12,19 +12,25 @@ const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.ur
 const { version } = JSON.parse(read('package.json').toString()) as { version: string };
 const RELEASE = `https://github.com/safe-global/safe-agent-skills/releases/download/v${version}/`;
 type Entry = { name: string; type: string; description: string; url: string; digest: string };
+type File = { body: Buffer; mode: number };
+const MODES = { 'SKILL.md': 0o644, LICENSE: 0o644, 'README.md': 0o644,
+  'scripts/safe-api.sh': 0o755, 'safe.mjs': 0o755 };
 
 function pack(): string {
   const out = mkdtempSync(join(tmpdir(), 'pack-'));
-  execFileSync(process.execPath, [fileURLToPath(new URL('../scripts/pack.ts', import.meta.url)), out]);
+  const script = fileURLToPath(new URL('../scripts/pack.ts', import.meta.url));
+  execFileSync(process.execPath, [script, out]);
   return out;
 }
 
-function untar(tar: Buffer): Map<string, Buffer> {
-  const files = new Map<string, Buffer>();
+function untar(tar: Buffer): Map<string, File> {
+  const files = new Map<string, File>();
   for (let at = 0; tar[at] !== 0; ) {
-    const name = tar.subarray(at, at + 100).toString().replace(/\0.*$/s, '');
-    const size = parseInt(tar.subarray(at + 124, at + 136).toString(), 8);
-    files.set(name, tar.subarray(at + 512, at + 512 + size));
+    const field = (from: number, to: number) => tar.subarray(at + from, at + to).toString();
+    const name = field(0, 100).replace(/\0.*$/s, '');
+    const size = parseInt(field(124, 136), 8);
+    files.set(name, { body: tar.subarray(at + 512, at + 512 + size),
+      mode: parseInt(field(100, 108), 8) });
     at += 512 + Math.ceil(size / 512) * 512;
   }
   return files;
@@ -42,28 +48,30 @@ test('pack.ts writes reproducible archives and a discovery index that matches th
     'propose-transaction', 'read-safe-state', 'register-delegate']);
   for (const skill of index.skills) {
     const archive = readFileSync(join(first, `${skill.name}.tar.gz`));
-    assert.deepEqual(readFileSync(join(second, `${skill.name}.tar.gz`)), archive,
+    // Not deepEqual: the diff of two large buffers in an assertion message takes minutes.
+    assert.ok(readFileSync(join(second, `${skill.name}.tar.gz`)).equals(archive),
       `${skill.name}: not reproducible`);
     assert.equal(skill.type, 'archive');
     assert.equal(skill.url, `${RELEASE}${skill.name}.tar.gz`, `${skill.name}: url`);
     assert.equal(skill.digest, `sha256:${createHash('sha256').update(archive).digest('hex')}`,
       `${skill.name}: digest`);
     const files = untar(gunzipSync(archive));
-    for (const path of files.keys()) {
-      assert.ok(!path.startsWith('/') && !path.split('/').includes('..'), `${skill.name}: ${path}`);
-    }
-    assert.deepEqual(files.get('SKILL.md'), read(`skills/${skill.name}.md`));
-    for (const [path, body] of files) {
-      if (!/^scripts\/[\w.-]+\.ts$/.test(path)) continue;
-      for (const [, name] of body.toString().matchAll(/from '\.\/([\w.-]+\.ts)'/g)) {
-        assert.ok(files.has(`scripts/${name}`), `${skill.name}: ${path} imports ${name}`);
+    assert.deepEqual(Object.fromEntries([...files].map(([path, f]) => [path, f.mode])), MODES,
+      `${skill.name}: exactly these files and modes`);
+    for (const [path, file] of files) {
+      if (path === 'safe.mjs') {
+        assert.ok(file.body.length > 0, `${skill.name}: empty safe.mjs`);
+        continue;
       }
+      const expected = path === 'SKILL.md' ? read(`skills/${skill.name}/SKILL.md`) : read(path);
+      assert.ok(file.body.equals(expected), `${skill.name}: ${path} differs from repo source`);
     }
-    for (const script of files.get('SKILL.md')!.toString().match(/scripts\/[\w.-]+/g)!) {
-      assert.ok(files.has(script), `${skill.name}: ${script} missing`);
+    const text = read(`skills/${skill.name}/SKILL.md`).toString();
+    assert.ok(files.get('safe.mjs')?.body.toString().startsWith('#!/usr/bin/env node\n'));
+    for (const path of text.match(/scripts\/[\w.-]+|safe\.mjs/g) ?? []) {
+      assert.ok(files.has(path), `${skill.name}: ${path} missing`);
     }
-    assert.ok(files.get('SKILL.md')!.toString().startsWith(
-      `---\nname: ${skill.name}\ndescription: ${skill.description}\n---\n`),
-    `${skill.name}: frontmatter differs from the index`);
+    assert.ok(text.startsWith(`---\nname: ${skill.name}\ndescription: ${skill.description}\n---\n`),
+      `${skill.name}: frontmatter differs from the index`);
   }
 });

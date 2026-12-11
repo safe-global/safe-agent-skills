@@ -3,15 +3,12 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import {
-  closeSync, existsSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync,
-} from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { IncomingHttpHeaders, IncomingMessage, ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { Readable } from 'node:stream';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { TLSSocket } from 'node:tls';
 import { fileURLToPath } from 'node:url';
@@ -19,7 +16,7 @@ import { fileURLToPath } from 'node:url';
 const SCRIPT = fileURLToPath(new URL('../scripts/safe-api.sh', import.meta.url));
 const KEY = `test-key-${randomUUID()}`;
 const UA = 'safe-agent-skill/1.0 (+https://github.com/safe-global/safe-agent-skills)';
-const SAFES = ['0x' + '1'.repeat(40), '0x' + '2'.repeat(40), '0x' + '3'.repeat(40)];
+const SAFES = ['0x' + '1'.repeat(40), '0x' + '2'.repeat(40), '0x' + '3'.repeat(40)] as const;
 const ESTIMATE = `/api/v1/safes/${SAFES[0]}/multisig-transactions/estimations/`;
 const BODY = `{"to":"${SAFES[1]}","value":"0","operation":0}`;
 const DIR = mkdtempSync(join(tmpdir(), 'safe-api-'));
@@ -35,7 +32,7 @@ let origin = '';
 
 function stub(req: IncomingMessage, res: ServerResponse) {
   let body = '';
-  req.on('data', (chunk: Buffer) => (body += chunk));
+  req.on('data', (chunk: Buffer) => (body += String(chunk)));
   req.on('end', () => {
     const { method = '', url = '', headers } = req;
     seen.push({ method, url, headers, body, at: performance.now() });
@@ -97,15 +94,20 @@ async function run(args: string[], env = hosted(), input = ''): Promise<Result> 
   child.stdin.end(input);
   let stdout = '';
   let stderr = '';
-  child.stdout.on('data', (chunk: Buffer) => (stdout += chunk));
-  child.stderr.on('data', (chunk: Buffer) => (stderr += chunk));
+  child.stdout.on('data', (chunk: Buffer) => (stdout += String(chunk)));
+  child.stderr.on('data', (chunk: Buffer) => (stderr += String(chunk)));
   const [code] = (await once(child, 'close')) as [number | null];
   assert.ok(!stdout.includes(KEY), 'the key appears in stdout');
   assert.ok(!stderr.includes(KEY), 'the key appears in stderr');
   return { code, stdout, stderr };
 }
 
-const gap = (i: number) => seen[i].at - seen[i - 1].at;
+function req(i: number): Seen {
+  const s = seen[i];
+  assert.ok(s, `no request ${i}`);
+  return s;
+}
+const gap = (i: number) => req(i).at - req(i - 1).at;
 
 test('sends the exact User-Agent and the Bearer key to the hosted URL', async () => {
   const headers = { 'x-ratelimit-remaining': '4999', 'x-ratelimit-limit': '5000',
@@ -114,9 +116,9 @@ test('sends the exact User-Agent and the Bearer key to the hosted URL', async ()
   const r = await run(['sep', 'GET', '/api/v1/about/?probe=[1]']);
   assert.equal(r.code, 0);
   assert.equal(r.stdout, '{"version":"6.13.0"}');
-  assert.equal(seen[0].url, '/tx-service/sep/api/v1/about/?probe=[1]');
-  assert.equal(seen[0].headers['user-agent'], UA);
-  assert.equal(seen[0].headers.authorization, `Bearer ${KEY}`);
+  assert.equal(req(0).url, '/tx-service/sep/api/v1/about/?probe=[1]');
+  assert.equal(req(0).headers['user-agent'], UA);
+  assert.equal(req(0).headers.authorization, `Bearer ${KEY}`);
   const line = /sep GET \/api\/v1\/about\/\?probe=\[1\] -> 200 \(rate limit: 4999 of 5000 left\)/;
   assert.match(r.stderr, line);
   assert.ok(r.stderr.includes('safe-api: X-RateLimit-Warning: 82% of the monthly quota is used\n'));
@@ -156,6 +158,38 @@ test('a malformed SAFE_API_KEY is refused before any request', async () => {
   assert.equal(seen.length, 0);
 });
 
+/** A HOME whose config of safe init holds apiKey, with this file mode. */
+function savedKeyHome(apiKey: string, mode = 0o600): string {
+  const home = mkdtempSync(join(DIR, 'home-'));
+  const file = join(home, '.config', 'safe-cli', 'config.json');
+  mkdirSync(join(home, '.config', 'safe-cli'), { recursive: true });
+  writeFileSync(file, JSON.stringify({ apiKey }));
+  chmodSync(file, mode);
+  return home;
+}
+
+test('without SAFE_API_KEY, the key that safe init saved goes to the hosted URL', async () => {
+  const r = await run(['sep', 'GET', '/api/v1/about/'],
+    { ...hosted(), SAFE_API_KEY: '', HOME: savedKeyHome(KEY) });
+  assert.equal(r.code, 0);
+  assert.equal(req(0).headers.authorization, `Bearer ${KEY}`);
+});
+
+test('SAFE_API_KEY wins over the saved key', async () => {
+  const r = await run(['sep', 'GET', '/api/v1/about/'],
+    { ...hosted(), HOME: savedKeyHome('test-key-saved') });
+  assert.equal(r.code, 0);
+  assert.equal(req(0).headers.authorization, `Bearer ${KEY}`);
+});
+
+test('a saved key in a file open to other users is refused before any request', async () => {
+  const r = await run(['sep', 'GET', '/api/v1/about/'],
+    { ...hosted(), SAFE_API_KEY: '', HOME: savedKeyHome(KEY, 0o644) });
+  assert.equal(r.code, 2);
+  assert.match(r.stderr, /is open to other users: run chmod 600 /);
+  assert.equal(seen.length, 0);
+});
+
 test('a dot segment, a control character or a bad base URL is refused before any request',
   async () => {
     const paths = ['/api/v1/../../x/', '/api/v1/%2E%2e/x/', '/api/v1/./about/',
@@ -181,22 +215,22 @@ test('a dot segment, a control character or a bad base URL is refused before any
 
 test('SAFE_TX_SERVICE_URL sets the base URL and makes the key optional', async () => {
   assert.equal((await run(['gno', 'GET', '/api/v1/about/'], local())).code, 0);
-  assert.equal(seen[0].url, '/tx-base/api/v1/about/');
+  assert.equal(req(0).url, '/tx-base/api/v1/about/');
 });
 
 test('SAFE_TX_SERVICE_URL never receives SAFE_API_KEY', async () => {
   const r = await run(['gno', 'GET', '/api/v1/about/'], { ...local(), SAFE_API_KEY: KEY });
   assert.equal(r.code, 0);
-  assert.equal(seen[0].url, '/tx-base/api/v1/about/');
-  assert.equal(seen[0].headers.authorization, undefined);
+  assert.equal(req(0).url, '/tx-base/api/v1/about/');
+  assert.equal(req(0).headers.authorization, undefined);
   assert.match(r.stderr, /SAFE_API_KEY is not sent/);
 });
 
 test('/decoder paths go only to the hosted Safe Decoder Service', async () => {
   const decode = ['sep', 'POST', '/decoder/api/v1/data-decoder', '{"data":"0x","chainId":1}'];
   assert.equal((await run(decode)).code, 0);
-  assert.equal(seen[0].url, '/decoder/api/v1/data-decoder');
-  assert.equal(seen[0].headers.authorization, `Bearer ${KEY}`);
+  assert.equal(req(0).url, '/decoder/api/v1/data-decoder');
+  assert.equal(req(0).headers.authorization, `Bearer ${KEY}`);
   assert.equal((await run(decode, { ...local(), SAFE_API_KEY: KEY })).code, 2);
   assert.equal(seen.length, 1);
 });
@@ -204,8 +238,8 @@ test('/decoder paths go only to the hosted Safe Decoder Service', async () => {
 test('/queue paths go to the hosted Safe Queue Service with the key', async () => {
   const r = await run(['sep', 'GET', '/queue/api/v1/delegates?safe=' + SAFES[0]]);
   assert.equal(r.code, 0);
-  assert.equal(seen[0].url, `/queue/api/v1/delegates?safe=${SAFES[0]}`);
-  assert.equal(seen[0].headers.authorization, `Bearer ${KEY}`);
+  assert.equal(req(0).url, `/queue/api/v1/delegates?safe=${SAFES[0]}`);
+  assert.equal(req(0).headers.authorization, `Bearer ${KEY}`);
 });
 
 test('a self-hosted Transaction Service needs SAFE_QUEUE_SERVICE_URL for /queue paths',
@@ -224,89 +258,15 @@ test('a self-hosted Transaction Service needs SAFE_QUEUE_SERVICE_URL for /queue 
     assert.equal(seen.length, 0);
     const both = { ...local(), SAFE_QUEUE_SERVICE_URL: `${origin}/queue-base/`, SAFE_API_KEY: KEY };
     assert.equal((await run(['gno', 'GET', path], both)).code, 0);
-    assert.equal(seen[0].url, `/queue-base/api/v1/delegates?safe=${SAFES[0]}`);
-    assert.equal(seen[0].headers.authorization, undefined);
+    assert.equal(req(0).url, `/queue-base/api/v1/delegates?safe=${SAFES[0]}`);
+    assert.equal(req(0).headers.authorization, undefined);
   });
 
 test('SAFE_AGENT_SKILL_TEST=1 marks the User-Agent as test traffic', async () => {
   assert.equal((await run(['sep', 'GET', '/api/v1/about/'],
     { ...hosted(), SAFE_AGENT_SKILL_TEST: '1' })).code, 0);
-  assert.equal(seen[0].headers['user-agent'],
+  assert.equal(req(0).headers['user-agent'],
     'safe-agent-skill/1.0 (+https://github.com/safe-global/safe-agent-skills; test)');
-});
-
-/** Runs the script with fd 3 open, as scripts/lib.ts does; returns the exit code and fd 3. */
-async function runWithFd3(args: string[], env: Record<string, string>) {
-  const child = spawn('bash', [SCRIPT, ...args], { env: { PATH: process.env.PATH ?? '', ...env },
-    stdio: ['pipe', 'pipe', 'pipe', 'pipe'] });
-  child.stdin?.end();
-  let fd3 = '';
-  (child.stdio[3] as Readable).on('data', (chunk: Buffer) => (fd3 += chunk));
-  child.stdout?.resume();
-  child.stderr?.resume();
-  const [code] = (await once(child, 'close')) as [number | null];
-  return { code, fd3 };
-}
-
-test('with SAFE_API_STATUS_FD=3 the final HTTP status goes to fd 3 for every outcome',
-  async () => {
-    const get = ['gno', 'GET', '/api/v1/about/'];
-    const post = ['gno', 'POST', ESTIMATE, BODY];
-    const now = { 'retry-after': '0' };
-    const cases: [string, Reply[], string[], number, string][] = [
-      ['200', [{ status: 200, body: '{}' }], get, 0, '200\n'],
-      ['201', [{ status: 201, body: '{}' }], post, 0, '201\n'],
-      ['204', [{ status: 204 }], ['gno', 'DELETE', '/api/v1/about/'], 0, '204\n'],
-      ['301', [{ status: 301, headers: { location: '/x' } }], get, 4, '301\n'],
-      ['403', [{ status: 403, body: '{}' }], get, 4, '403\n'],
-      ['404', [{ status: 404, body: '{}' }], get, 4, '404\n'],
-      ['409', [{ status: 409, body: '{"detail":"exists"}' }], post, 4, '409\n'],
-      ['422', [{ status: 422, body: '{"detail":"no"}' }], post, 4, '422\n'],
-      ['429 x3', [1, 2, 3].map(() => ({ status: 429, headers: now })), get, 3, '429\n'],
-      ['503 then 200', [{ status: 503, headers: now }, { status: 200, body: '{}' }], get, 0,
-        '200\n'],
-      ['500 on POST', [{ status: 500, body: '{}' }], post, 5, '500\n'],
-      ['dropped connection', [{ status: 0 }], post, 5, '000\n'],
-      ['409 cut after the headers', [{ status: 409, cut: true }], post, 5, '409\n'],
-    ];
-    for (const [name, reply, args, code, fd3] of cases) {
-      replies = reply;
-      const r = await runWithFd3(args, { ...local(), SAFE_API_STATUS_FD: '3' });
-      assert.deepEqual(r, { code, fd3 }, name);
-    }
-    const usage = await runWithFd3(['gno', 'GET', '/api/v1/../x/'],
-      { ...local(), SAFE_API_STATUS_FD: '3' });
-    assert.deepEqual(usage, { code: 2, fd3: '' }, 'no request, no status');
-    replies = [{ status: 409, body: '{}' }];
-    assert.deepEqual(await runWithFd3(post, local()), { code: 4, fd3: '' }, 'not asked for');
-  });
-
-test('a direct call with SAFE_API_STATUS_FD=3 but no fd 3 keeps its exit code and output',
-  async () => {
-    replies = [{ status: 409, body: '{"detail":"exists"}' }];
-    const r = await run(['gno', 'POST', ESTIMATE, BODY], { ...local(), SAFE_API_STATUS_FD: '3' });
-    assert.equal(r.code, 4);
-    assert.equal(r.stdout, '{"detail":"exists"}');
-    assert.doesNotMatch(r.stderr, /Bad file descriptor/);
-  });
-
-test('an fd 3 that cannot be written leaves stdout and the exit code unchanged', async () => {
-  // macOS ships bash 3.2 as /bin/bash; it buffers a failed builtin write into stdout.
-  const shells = ['bash', ...(existsSync('/bin/bash') ? ['/bin/bash'] : [])];
-  for (const shell of shells) {
-    replies = [{ status: 409, body: '{"detail":"exists"}' }];
-    const readOnly = openSync('/dev/null', 'r');
-    const env = { PATH: process.env.PATH ?? '', ...local(), SAFE_API_STATUS_FD: '3' };
-    const child = spawn(shell, [SCRIPT, 'gno', 'POST', ESTIMATE, BODY],
-      { env, stdio: ['pipe', 'pipe', 'pipe', readOnly] });
-    child.stdin?.end();
-    let stdout = '';
-    child.stdout?.on('data', (chunk: Buffer) => (stdout += chunk));
-    child.stderr?.resume();
-    const [code] = (await once(child, 'close')) as [number | null];
-    closeSync(readOnly);
-    assert.deepEqual({ code, stdout }, { code: 4, stdout: '{"detail":"exists"}' }, shell);
-  }
 });
 
 test('429 with Retry-After is retried after the delay, then succeeds', async () => {
@@ -318,7 +278,7 @@ test('429 with Retry-After is retried after the delay, then succeeds', async () 
   assert.ok(gap(1) >= 1000, `retried after ${gap(1)} ms`);
 });
 
-// The gateway's bodies since PLA-2209 (2026-10-26), and the older quota body.
+// The gateway's bodies since 2026-10-26, and the older quota body.
 const MONTHLY = '{"error_msg":"The monthly quota of 50000 requests on the Builder plan is used. ' +
   'It resets on 2026-12-01."}';
 const PER_SECOND = '{"error_msg":"This account is limited to 5 requests per second on the ' +
@@ -408,7 +368,7 @@ test('a connection dropped after the request exits with the network code', async
 test('the body is read from a string, @file and stdin', async () => {
   const file = join(DIR, 'body.json');
   writeFileSync(file, BODY);
-  for (const [body, input] of [[BODY, ''], [`@${file}`, ''], ['-', BODY]]) {
+  for (const [body, input] of [[BODY, ''], [`@${file}`, ''], ['-', BODY]] as const) {
     assert.equal((await run(['sep', 'POST', ESTIMATE, body], hosted(), input)).code, 0);
   }
   const got = seen.map((s) => [s.method, s.body, s.headers['content-type']]);

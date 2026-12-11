@@ -1,0 +1,28 @@
+{
+  "version": "1.0",
+  "chainId": "11155111",
+  "createdAt": 1764892800000,
+  "meta": {
+    "name": "Revoke the USDC allowance of Permit2",
+    "description": "Set the USDC allowance of Permit2 to 0."
+  },
+  "transactions": [
+    {
+      "to": "0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238",
+      "value": "0",
+      "data": null,
+      "contractMethod": {
+        "inputs": [
+          { "internalType": "address", "name": "spender", "type": "address" },
+          { "internalType": "uint256", "name": "value", "type": "uint256" }
+        ],
+        "name": "approve",
+        "payable": false
+      },
+      "contractInputsValues": {
+        "spender": "0x000000000022D473030F116dDEE9F6B43aC78BA3",
+        "value": "0"
+      }
+    }
+  ]
+}

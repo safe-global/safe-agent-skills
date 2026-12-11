@@ -2,11 +2,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import {
-  attribution, buildNote, dataLine, delegateStatus, explainRefusal, nextNonce, nonceLine,
-  rowsByOwners, rowsForChain, rowsForSafe, safeTxHash, serviceLines, serviceName, summaryLines,
-  valueLine, wantedNonce,
-} from '../scripts/propose.ts';
-import type { DelegateRow, SafeTx, Summary } from '../scripts/propose.ts';
+  buildNote, dataLine, delegateStatus, explainRefusal, nextNonce, nonceLine, rowsByOwners,
+  rowsForChain, rowsForSafe, safeTxHash, serviceLines, serviceName, summaryLines, valueLine,
+  wantedNonce,
+} from '../src/proposal.ts';
+import type { DelegateRow, SafeTx, Summary } from '../src/proposal.ts';
 import type { Hex } from 'viem';
 
 // Sepolia Safe 1.4.1, nonce 9, read from GET /api/v2/safes/{SAFE}/multisig-transactions/.
@@ -58,15 +58,6 @@ test('the note is at most 200 characters on one line, and an empty note is refus
   assert.ok(long.endsWith('…'));
   assert.equal(buildNote('x'.repeat(200)), 'x'.repeat(200));
   assert.throws(() => buildNote(' \n '), /--note is empty/);
-});
-
-test('attribution names the skills, and a test run adds -test to both names', () => {
-  const url = 'https://github.com/safe-global/safe-agent-skills';
-  assert.deepEqual(attribution(false), { originName: 'safe-agent-skill/1.0', originUrl: url,
-    declared: { channel: 'CLI', appName: 'safe-agent-skill/1.0', appUrl: url } });
-  const test = attribution(true);
-  assert.equal(test.originName, 'safe-agent-skill/1.0-test');
-  assert.equal(test.declared.appName, 'safe-agent-skill/1.0-test');
 });
 
 test('only rows for this Safe, this chain and an owner count as a registration', () => {
@@ -158,11 +149,12 @@ test('the summary lines show value, data and nonce in plain words', () => {
 test('the skill says that the note is public, and no example note has personal details', () => {
   const root = new URL('../', import.meta.url);
   const read = (path: string) => readFileSync(new URL(path, root), 'utf8');
-  assert.ok(read('skills/propose-transaction.md').includes('The note is public and permanent.'));
-  const skills = readdirSync(new URL('skills/', root)).map((name) => `skills/${name}`);
+  assert.ok(read('skills/propose-transaction/SKILL.md')
+    .includes('The note is public and permanent.'));
+  const skills = readdirSync(new URL('skills/', root)).map((name) => `skills/${name}/SKILL.md`);
   // Built from parts so that this file does not contain them.
   const forbidden = [['Al', 'ice'].join(''), ['in', 'voice 42'].join('')];
-  for (const path of [...skills, 'README.md', 'scripts/propose.ts']) {
+  for (const path of [...skills, 'README.md', 'src/propose.ts']) {
     const text = read(path).toLowerCase();
     for (const word of forbidden) assert.ok(!text.includes(word.toLowerCase()), `${path}: ${word}`);
   }

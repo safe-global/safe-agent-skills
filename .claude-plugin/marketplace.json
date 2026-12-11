@@ -1,0 +1,12 @@
+{
+  "name": "safe-agent-skills",
+  "owner": { "name": "Safe" },
+  "description": "The Safe agent skills for the Safe Transaction Service API and the Safe Queue Service API.",
+  "plugins": [
+    {
+      "name": "safe",
+      "source": "./",
+      "description": "Read Safe state, explain calldata, register a delegate and propose Safe transactions; owners confirm and execute them in Safe{Wallet}."
+    }
+  ]
+}

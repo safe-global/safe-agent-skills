@@ -28,10 +28,31 @@ EOF
   exit "$EX_USAGE"
 }
 
+# The config of safe init, at the path that the CLI reads.
+config_file() {
+  local dir=${XDG_CONFIG_HOME:-}
+  [[ $dir == /* ]] || dir="$HOME/.config"
+  printf '%s\n' "$dir/safe-cli/config.json"
+}
+
+# The key that safe init saved, or nothing. A message never quotes the file: it holds the key.
+saved_key() {
+  local file mode
+  file=$(config_file)
+  [ -e "$file" ] || [ -L "$file" ] || return 0
+  [ ! -L "$file" ] || die "$file: symlink not allowed. Replace it: safe init --yes"
+  [ -f "$file" ] || die "$file: not a regular file. Replace it: safe init --yes"
+  mode=$(ls -ld "$file") || die "cannot read $file"
+  [ "${mode:4:6}" = ------ ] || die "$file is open to other users: run chmod 600 $file"
+  jq -r '.apiKey | strings' "$file" 2>/dev/null ||
+    die "$file: not a JSON object. Correct the file, or replace it: safe init --yes"
+}
+
 missing_key() {
   die "SAFE_API_KEY is not set. The hosted Safe Transaction Service needs an API key.
   1. Create a key at https://developer.safe.global (API Keys section).
   2. Export it in the environment, never as an argument: export SAFE_API_KEY=<your key>
+     Or save it with safe init: the config $(config_file) has no API key.
   For a self-hosted service, set SAFE_TX_SERVICE_URL instead."
 }
 
@@ -88,7 +109,11 @@ else
   [ -z "${SAFE_QUEUE_SERVICE_URL:-}" ] ||
     die "SAFE_QUEUE_SERVICE_URL works only together with SAFE_TX_SERVICE_URL: set both or neither."
   key=${SAFE_API_KEY:-}
-  [ -n "$key" ] || missing_key
+  if [ -z "$key" ]; then
+    key=$(saved_key) || exit "$EX_USAGE"
+    [ -n "$key" ] || missing_key
+    [[ $key =~ $TOKEN_RE ]] || die "$(config_file): apiKey is not a valid bearer token"
+  fi
   [[ $key =~ $TOKEN_RE ]] || die "SAFE_API_KEY is not a valid bearer token"
   case $path in /decoder/* | /queue/*) base=$API ;; *) base="$API/tx-service/$chain" ;; esac
 fi
@@ -140,6 +165,7 @@ send() {
   : >"$tmp/headers"
   curl_rc=0
   if [ -n "$key" ]; then
+    args+=(--proto '=https' --tlsv1.2)
     status=$(curl "${args[@]}" -H @<(printf 'Authorization: Bearer %s\n' "$key") "$1" \
       2>"$tmp/err") || curl_rc=$?
   else
@@ -232,7 +258,8 @@ outcome() {
 }
 
 emit_line() {
-  local code=$((10#$status))
+  local code=0
+  if [[ ${status:-} =~ ^[0-9]+$ ]]; then code=$((10#$status)); fi
   if [ -s "$tmp/body" ] && jq empty "$tmp/body" 2>/dev/null; then
     jq -c --arg safe "$1" --argjson status "$code" \
       '{safe: $safe, status: $status, body: .}' "$tmp/body"
@@ -246,11 +273,6 @@ if [ "$each" = 0 ]; then
   request "$path"
   rc=0
   outcome "$path" || rc=$?
-  # scripts/lib.ts asks for the final HTTP status (000: no response) on fd 3. The external
-  # printf: bash 3.2 keeps a failed builtin write in its stdout buffer.
-  if [ "${SAFE_API_STATUS_FD:-}" = 3 ]; then
-    { env printf '%s\n' "$status" >&3; } 2>/dev/null || true
-  fi
   cat "$tmp/body"
   exit "$rc"
 fi

@@ -1,23 +1,64 @@
 {
-  "name": "safe-agent-skills",
-  "version": "1.0.0",
+  "name": "@safe-global/cli",
+  "version": "1.1.0",
+  "mcpName": "io.github.safe-global/safe-cli",
   "description": "Agent skills to read Safe state and propose transactions through the Safe Transaction Service API",
   "license": "MIT",
-  "private": true,
   "type": "module",
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/safe-global/safe-agent-skills.git"
+  },
+  "homepage": "https://github.com/safe-global/safe-agent-skills#readme",
+  "bugs": {
+    "url": "https://github.com/safe-global/safe-agent-skills/issues"
+  },
+  "keywords": [
+    "safe",
+    "safe-global",
+    "multisig",
+    "smart-account",
+    "cli",
+    "mcp",
+    "agent-skills",
+    "ethereum"
+  ],
+  "bin": {
+    "safe": "dist/safe.mjs"
+  },
+  "files": [
+    "dist/safe.mjs",
+    "README.md",
+    "LICENSE"
+  ],
   "engines": {
     "node": ">=24.0.0"
   },
   "scripts": {
+    "docs": "node scripts/docs.ts",
+    "build": "node scripts/build.ts",
+    "mcpb": "node scripts/mcpb.ts",
+    "prepack": "npm run build",
+    "prepare": "sh scripts/hooks.sh",
     "test": "node --test test/*.test.ts",
     "typecheck": "tsc --noEmit",
-    "lint": "shellcheck scripts/*.sh"
-  },
-  "dependencies": {
-    "viem": "2.58.10"
+    "lint": "eslint . --max-warnings 0 && shellcheck scripts/*.sh .githooks/* && knip",
+    "lint:fix": "eslint . --fix"
   },
   "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@noble/curves": "1.9.1",
+    "@stylistic/eslint-plugin": "6.0.1",
     "@types/node": "24.19.4",
-    "typescript": "6.0.3"
+    "esbuild": "0.28.2",
+    "eslint": "10.16.0",
+    "knip": "6.48.0",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.74.0",
+    "viem": "2.58.10"
   }
 }

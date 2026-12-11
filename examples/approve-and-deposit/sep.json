@@ -1,0 +1,49 @@
+{
+  "version": "1.0",
+  "chainId": "11155111",
+  "createdAt": 1764892800000,
+  "meta": {
+    "name": "Approve and deposit 10 LINK",
+    "description": "Approve the lending pool for 10 LINK, then supply 10 LINK for the Safe."
+  },
+  "transactions": [
+    {
+      "to": "0xf8Fb3713D459D7C1018BD0A49D19b4C44290EBE5",
+      "value": "0",
+      "data": null,
+      "contractMethod": {
+        "inputs": [
+          { "internalType": "address", "name": "spender", "type": "address" },
+          { "internalType": "uint256", "name": "value", "type": "uint256" }
+        ],
+        "name": "approve",
+        "payable": false
+      },
+      "contractInputsValues": {
+        "spender": "0x6Ae43d3271ff6888e7Fc43Fd7321a503ff738951",
+        "value": "10000000000000000000"
+      }
+    },
+    {
+      "to": "0x6Ae43d3271ff6888e7Fc43Fd7321a503ff738951",
+      "value": "0",
+      "data": null,
+      "contractMethod": {
+        "inputs": [
+          { "internalType": "address", "name": "asset", "type": "address" },
+          { "internalType": "uint256", "name": "amount", "type": "uint256" },
+          { "internalType": "address", "name": "onBehalfOf", "type": "address" },
+          { "internalType": "uint16", "name": "referralCode", "type": "uint16" }
+        ],
+        "name": "supply",
+        "payable": false
+      },
+      "contractInputsValues": {
+        "asset": "0xf8Fb3713D459D7C1018BD0A49D19b4C44290EBE5",
+        "amount": "10000000000000000000",
+        "onBehalfOf": "0x49F2AB64a6741733B60d1d7a1417F0aD47A8CB5b",
+        "referralCode": "0"
+      }
+    }
+  ]
+}

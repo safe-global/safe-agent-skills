@@ -1,0 +1,30 @@
+{
+  "version": "1.0",
+  "chainId": "11155111",
+  "createdAt": 1764892800000,
+  "meta": {
+    "name": "Upgrade a proxy",
+    "description": "Placeholders: 0x1111... is the ProxyAdmin, 0x2222... the proxy, 0x3333... the new implementation."
+  },
+  "transactions": [
+    {
+      "to": "0x1111111111111111111111111111111111111111",
+      "value": "0",
+      "data": null,
+      "contractMethod": {
+        "inputs": [
+          { "internalType": "contract ITransparentUpgradeableProxy", "name": "proxy", "type": "address" },
+          { "internalType": "address", "name": "implementation", "type": "address" },
+          { "internalType": "bytes", "name": "data", "type": "bytes" }
+        ],
+        "name": "upgradeAndCall",
+        "payable": true
+      },
+      "contractInputsValues": {
+        "proxy": "0x2222222222222222222222222222222222222222",
+        "implementation": "0x3333333333333333333333333333333333333333",
+        "data": "0x"
+      }
+    }
+  ]
+}

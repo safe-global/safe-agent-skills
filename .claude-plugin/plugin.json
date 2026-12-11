@@ -1,0 +1,13 @@
+{
+  "name": "safe",
+  "description": "Read Safe state, explain calldata, register a delegate and propose Safe transactions; owners confirm and execute them in Safe{Wallet}.",
+  "author": { "name": "Safe" },
+  "repository": "https://github.com/safe-global/safe-agent-skills",
+  "license": "MIT",
+  "mcpServers": {
+    "safe": {
+      "command": "safe",
+      "args": ["mcp", "--allow-writes"]
+    }
+  }
+}
