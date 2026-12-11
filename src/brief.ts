@@ -31,8 +31,8 @@ export type BriefChainSnapshot = {
   nonce: string;
   guard: string | null;
   moduleCount: number;
-  pendingCount: number;
-  proposerCount: number;
+  pendingCount: number | null;
+  proposerCount: number | null;
   topBalances: { symbol: Untrusted<string>; balance: string }[];
   pendingNotes: { nonce: string; safeTxHash: string; note: Untrusted<string> }[];
 };
@@ -135,14 +135,29 @@ async function fetchChainSnapshot(
   ]);
   const topBalances = extractBalances(balBody, limit);
   const pendingNotes = extractPending(qBody, limit);
-  const proposers = isObject(propBody) && Array.isArray(propBody.results)
-    ? propBody.results.length : 0;
+  const pendingCount = qBody === null ? null : pendingNotes.length;
+  const proposerCount = isObject(propBody) && Array.isArray(propBody.results)
+    ? propBody.results.length : null;
   return {
     chain: c.chain, shortName: c.shortName ?? c.chain, chainId: c.chainId, version: c.version,
     threshold: String(c.threshold), ownerCount: c.owners.length, nonce: String(c.nonce),
-    guard: c.guard, moduleCount: c.modules.length, pendingCount: pendingNotes.length,
-    proposerCount: proposers, topBalances, pendingNotes,
+    guard: c.guard, moduleCount: c.modules.length, pendingCount,
+    proposerCount, topBalances, pendingNotes,
   };
+}
+
+function chainActions(
+  s: BriefChainSnapshot, safe: Address, simulateHint: boolean,
+): string[] {
+  const out: string[] = [];
+  if (s.pendingCount !== null && s.pendingCount > 0) {
+    const sim = simulateHint ? ' --simulate' : '';
+    out.push(`safe queue --chain ${s.chain} --safe ${safe}${sim}`);
+  }
+  if (s.proposerCount === 0) {
+    out.push(`safe proposer new-key --keychain safe-proposer-${s.chain}`);
+  }
+  return out;
 }
 
 /** Builds a trust-partitioned single-turn brief envelope from collected chain snapshots. */
@@ -158,18 +173,19 @@ export function buildBriefEnvelope(opts: {
   const balancesByChain: BriefEnvelope['untrusted']['balancesByChain'] = {};
   const queueNotesByChain: BriefEnvelope['untrusted']['queueNotesByChain'] = {};
   const nextActions: string[] = [];
+  let missingApiData = opts.authSource === 'none';
   for (const s of opts.snapshots) {
     balancesByChain[s.chain] = s.topBalances;
     queueNotesByChain[s.chain] = s.pendingNotes;
     for (const b of s.topBalances) entries.push([`${s.chain}:token.symbol`, b.symbol]);
     for (const p of s.pendingNotes) entries.push([`${s.chain}:queue.note#${p.nonce}`, p.note]);
-    if (s.pendingCount > 0) {
-      const sim = opts.simulateHint ? ' --simulate' : '';
-      nextActions.push(`safe queue --chain ${s.chain} --safe ${opts.safe}${sim}`);
-    }
-    if (s.proposerCount === 0) {
-      nextActions.push(`safe proposer setup --chain ${s.chain} --safe ${opts.safe}`);
-    }
+    nextActions.push(...chainActions(s, opts.safe, opts.simulateHint));
+    if (s.pendingCount === null || s.proposerCount === null) missingApiData = true;
+  }
+  if (missingApiData) {
+    nextActions.push(
+      'safe init  # configure Safe API key to read pending queue, proposers, and full balances',
+    );
   }
   const securitySignals = collectSecuritySignals(entries);
   const chains = opts.snapshots.map((s) => ({
@@ -258,7 +274,8 @@ async function brief(values: Values): Promise<Result> {
     `Safe Brief: ${safe} (${envelope.trusted.deployedOn.join(', ') || 'not deployed'})`,
     ...envelope.trusted.chains.map(
       (c) => `  ${c.chain}: v${c.version ?? '?'} ${c.threshold}/${c.ownerCount} ` +
-        `nonce ${c.nonce}, pending ${c.pendingCount}, proposers ${c.proposerCount}`,
+        `nonce ${c.nonce}, pending ${c.pendingCount ?? 'n/a'}, ` +
+        `proposers ${c.proposerCount ?? 'n/a'}`,
     ),
     ...(envelope.securitySignals.length > 0
       ? [`Security signals: ${envelope.securitySignals.length} suspected untrusted field(s)`] : []),

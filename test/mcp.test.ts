@@ -148,6 +148,8 @@ test('MCP 2.0 serves ui:// review app and safe:// resources', async () => {
   assert.ok(uiContent.text.includes('--on-accent:#0a0a0a'));
   assert.ok(uiContent.text.includes('0px'));
   assert.ok(uiContent.text.includes('<svg'));
+  assert.ok(!uiContent.text.includes('badge ok'));
+  assert.ok(uiContent.text.includes('badge neutral'));
 
   const statusRead = await handleMcpMessage({
     jsonrpc: '2.0', id: 131, method: 'resources/read', params: { uri: 'safe://status' },

@@ -121,7 +121,12 @@ mv "${TMP_DIR}/safe.mjs" "${BUNDLE_PATH}"
 chmod 0755 "${BUNDLE_PATH}"
 
 if [[ -d "${HOME}/.local/bin" ]]; then
-  ln -sf "${BUNDLE_PATH}" "${HOME}/.local/bin/safe"
+  rm -f "${HOME}/.local/bin/safe"
+  cat > "${HOME}/.local/bin/safe" <<EOF
+#!/bin/sh
+exec "${NODE_BIN}" "${BUNDLE_PATH}" "\$@"
+EOF
+  chmod 0755 "${HOME}/.local/bin/safe"
 fi
 
 install_skills_dir() {

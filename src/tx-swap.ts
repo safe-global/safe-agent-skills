@@ -409,9 +409,18 @@ function formatSwapResult(s: SwapSummaryInput): Result {
   };
 }
 
+async function requireProposerKey(values: Values, ctx: Context): Promise<void> {
+  try {
+    await resolveProposerKey(values, ctx);
+  } catch (error) {
+    if (error instanceof CliError) throw error;
+    throw usage(error instanceof Error ? error.message : String(error));
+  }
+}
+
 async function runTxSwap(values: Values, ctx: Context): Promise<Result> {
   const inp = parseSwapInputs(values);
-  await resolveProposerKey(values, ctx);
+  await requireProposerKey(values, ctx);
   const ep = await connect({ chain: inp.chain, chainId: inp.chainId, ep: rpcOption(values) },
     CONFIG_URL);
   const [sellToken, buyToken] = await Promise.all([

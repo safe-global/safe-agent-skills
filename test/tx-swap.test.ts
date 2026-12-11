@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { getAddress, keccak256, toHex } from 'viem';
 import type { Address, Hex } from 'viem';
+import { CliError } from '../src/errors.ts';
 import {
   buildCowAppData, buildCowSubCalls, computeCowOrderUid, COW_API_BASE, COW_SETTLEMENT,
   forwardProposeValues, KNOWN_TOKENS, parseSlippageBps, SAFE_APP_CODE, SAFE_FEE_RECIPIENT,
@@ -142,7 +143,8 @@ test('tx swap fails fast on missing proposer key before touching network', async
     await assert.rejects(
       () => TX_SWAP.run({ chain: 'base', safe: SAFE, sell: 'USDC', buy: 'EURC',
         amount: '1000', 'dry-run': true }, ctx),
-      /SAFE_DELEGATE_PRIVATE_KEY|--key-file/,
+      (err: unknown) => err instanceof CliError && err.code === 'usage' && err.exit === 2 &&
+        /SAFE_DELEGATE_PRIVATE_KEY|--key-file/.test(err.message),
     );
   } finally {
     if (prev !== undefined) process.env.SAFE_DELEGATE_PRIVATE_KEY = prev;

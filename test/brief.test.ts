@@ -30,5 +30,25 @@ test('buildBriefEnvelope partitions trusted vs untrusted data and flags injectio
   assert.equal(env.securitySignals.length, 1);
   assert.equal(env.securitySignals[0]?.field, 'sep:token.symbol');
   assert.ok(env.nextActions.includes(`safe queue --chain sep --safe ${SAFE} --simulate`));
-  assert.ok(env.nextActions.includes(`safe proposer setup --chain sep --safe ${SAFE}`));
+  assert.ok(env.nextActions.includes('safe proposer new-key --keychain safe-proposer-sep'));
+});
+
+test('buildBriefEnvelope reports null counts and safe init hint when API key is missing', () => {
+  const env = buildBriefEnvelope({
+    safe: SAFE,
+    timestampMs: 1_700_000_000_000,
+    authSource: 'none',
+    quotaRemaining: null,
+    simulateHint: false,
+    snapshots: [{
+      chain: 'base', shortName: 'base', chainId: 8453, version: '1.4.1', threshold: '2',
+      ownerCount: 3, nonce: '3', guard: null, moduleCount: 1, pendingCount: null,
+      proposerCount: null, topBalances: [], pendingNotes: [],
+    }],
+  });
+  const [chain] = env.trusted.chains;
+  assert.ok(chain !== undefined);
+  assert.equal(chain.pendingCount, null);
+  assert.equal(chain.proposerCount, null);
+  assert.ok(env.nextActions.some((a) => a.startsWith('safe init')));
 });
