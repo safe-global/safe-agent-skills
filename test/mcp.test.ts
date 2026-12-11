@@ -147,6 +147,8 @@ test('MCP 2.0 exposes safe_review_dashboard entrypoint and app-only confirm tool
   const rw = mcpTools(COMMANDS, true);
   const dash = rw.find((t) => t.name === 'safe_review_dashboard');
   assert.ok(dash?._meta !== undefined && 'com.google.antigravity/ui' in dash._meta);
+  const ob = rw.find((t) => t.name === 'safe_onboard');
+  assert.deepEqual(ob?._meta, { ui: { resourceUri: 'ui://safe/tx-review' } });
   const confirm = rw.find((t) => t.name === 'safe_tx_propose_confirm');
   assert.deepEqual(confirm?._meta, { ui: { visibility: ['app'] } });
   assert.equal(mcpTools(COMMANDS, false).some((t) => t.name === 'safe_tx_propose_confirm'), false);

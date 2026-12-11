@@ -120,6 +120,20 @@ const REVIEW_DASHBOARD_TOOL: McpTool = {
   },
 };
 
+const ONBOARD_TOOL: McpTool = {
+  name: 'safe_onboard',
+  description: 'Render the interactive 3-step Safe{Labs} onboarding wizard inline in chat ' +
+    '(API key, Safe discovery/selection, and vault-backed proposer setup).',
+  inputSchema: {
+    type: 'object',
+    properties: {},
+    required: [],
+    additionalProperties: false,
+  },
+  annotations: READ_ANNOT,
+  _meta: { ui: { resourceUri: REVIEW_APP_URI } },
+};
+
 const ONBOARD_ACTION_TOOL: McpTool = {
   name: ONBOARD_ACTION_NAME,
   description: 'App-only in-chat onboarding action (save API key, import clipboard, save Safe, ' +
@@ -207,6 +221,7 @@ export function mcpTools(
 ): McpTool[] {
   const custom = [
     REVIEW_DASHBOARD_TOOL,
+    ONBOARD_TOOL,
     AUTH_SETUP_TOOL,
     PROPOSER_SETUP_TOOL,
     ONBOARD_ACTION_TOOL,
@@ -303,6 +318,15 @@ function proposerSetupArgv(rawArgs: Record<string, unknown>): string[] {
   return argv;
 }
 
+function runProposeConfirm(id: unknown, rawArgs: Record<string, unknown>, runner: McpRunner) {
+  const argv = proposeConfirmArgv(rawArgs);
+  if (argv === null) {
+    return Promise.resolve(jsonRpcError(id, -32602,
+      'safe_tx_propose_confirm requires a 32-byte 0x expect-hash pinned to the reviewed plan'));
+  }
+  return runMcpArgv(id, argv, runner);
+}
+
 async function callCustomTool(
   id: unknown, name: string, rawArgs: Record<string, unknown>, allowWrites: boolean,
   runner: McpRunner,
@@ -310,6 +334,7 @@ async function callCustomTool(
   if (name === AUTH_SETUP_TOOL.name) return runMcpArgv(id, authSetupArgv(rawArgs), runner);
   if (name === PROPOSER_SETUP_TOOL.name) return runMcpArgv(id, proposerSetupArgv(rawArgs), runner);
   if (name === REVIEW_DASHBOARD_TOOL.name) return runDashboardTool(id, rawArgs, runner);
+  if (name === ONBOARD_TOOL.name) return runDashboardTool(id, {}, runner);
   if (name === ONBOARD_ACTION_NAME) {
     const res = await runOnboardAction(rawArgs, runner);
     return jsonRpcOk(id, {
@@ -318,14 +343,7 @@ async function callCustomTool(
       isError: res.isError,
     });
   }
-  if (name === PROPOSE_CONFIRM_NAME && allowWrites) {
-    const argv = proposeConfirmArgv(rawArgs);
-    if (argv === null) {
-      return jsonRpcError(id, -32602,
-        'safe_tx_propose_confirm requires a 32-byte 0x expect-hash pinned to the reviewed plan');
-    }
-    return runMcpArgv(id, argv, runner);
-  }
+  if (name === PROPOSE_CONFIRM_NAME && allowWrites) return runProposeConfirm(id, rawArgs, runner);
   return null;
 }
 
