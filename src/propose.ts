@@ -3,6 +3,7 @@ import type { Address, Hex } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 import { batchPlan, readBatches } from './batch-propose.ts';
 import type { Batch } from './build.ts';
+import { CHAINS } from './chains.ts';
 import { CHAIN_LIST_DEADLINE_MS, checkOne, proposeChains } from './chains-propose.ts';
 import type { Executed } from './chains-propose.ts';
 import type { Command, Context, Io, Option, Result, Values } from './cli.ts';
@@ -157,6 +158,10 @@ export async function chainIdOf(chain: string): Promise<number> {
   const id = (await read<{ chain_id?: unknown } | null>(chain, '/api/v1/about/ethereum-rpc/'))
     ?.chain_id;
   if (typeof id !== 'number') throw new CliError('server_error', 'the service gave no chain_id');
+  if (!process.env.SAFE_TX_SERVICE_URL && Object.hasOwn(CHAINS, chain) && CHAINS[chain] !== id) {
+    throw new CliError('server_error',
+      `service chain_id ${id} does not match ${chain} (${String(CHAINS[chain])})`);
+  }
   return id;
 }
 
@@ -480,25 +485,63 @@ async function loadDelegate(values: Values, ctx: Context) {
   return guard('usage', () => privateKeyToAccount(key), BAD_KEY);
 }
 
-async function finalizeProposal(p: {
-  ctx: Context; plan: Plan; o: Input;
-  delegate: { sign: (arg: { hash: Hex }) => Promise<Hex> };
+export type PreparedSingle = {
+  plan: Plan;
+  o: Input;
+  delegate: { address: Address; sign: (arg: { hash: Hex }) => Promise<Hex> };
   list: ChainListRead;
-}): Promise<Result> {
-  const { ctx, plan, o, delegate, list } = p;
-  const { t, hash, body, status } = plan;
-  checkExpectedHash(o.expectHash, hash, plan.nonce);
-  if (o.dryRun) return dryRun(ctx.io, plan, o.allowSafeChanges);
-  checkSafeChanges(plan.changes, o.allowSafeChanges);
-  if (status.kind === 'not-registered') throw new CliError('rejected', status.message);
-  if (!ctx.yes && !(await ctx.io.confirm(QUESTION))) {
-    throw new CliError('refused', 'not confirmed; nothing was signed or sent');
+};
+
+/** Plans and validates a single-chain proposal (including confirmation) before signing/sending. */
+export async function prepareSingleProposal(
+  values: Values, ctx: Context,
+): Promise<PreparedSingle> {
+  const o = input(values);
+  const delegate = await loadDelegate(values, ctx);
+  const tx: Tx = { to: o.to, value: o.value, data: o.data, operation: o.delegatecall ? 1 : 0 };
+  const list = chainListOnce(CHAIN_LIST_DEADLINE_MS);
+  const plan = await checkOne(ctx.io, await planChain({ ...o, tx }, delegate), false, list);
+  checkExpectedHash(o.expectHash, plan.hash, plan.nonce);
+  if (!o.dryRun) {
+    checkSafeChanges(plan.changes, o.allowSafeChanges);
+    if (plan.status.kind === 'not-registered') {
+      throw new CliError('rejected', plan.status.message);
+    }
+    if (!ctx.yes && !(await ctx.io.confirm(QUESTION))) {
+      throw new CliError('refused', 'not confirmed; nothing was signed or sent');
+    }
   }
+  return { plan, o, delegate, list };
+}
+
+/** Completes a prepared single-chain proposal (returns dry-run result or signs & posts). */
+export async function completeSingleProposal(
+  prep: PreparedSingle, ctx: Context,
+): Promise<Result> {
+  const { plan, o, delegate, list } = prep;
+  if (o.dryRun) return dryRun(ctx.io, plan, o.allowSafeChanges);
+  const { t, hash, body } = plan;
   const link = linkOf(shortNameOf(ctx.io, t.chainId, await list()), o.safe, hash);
   const rerun = `--nonce ${plan.nonce} --expect-hash ${hash} in place of any --nonce or ` +
     '--expect-hash';
   const signature = await delegate.sign({ hash });
   return send(ctx.io, t, hash, { ...body, signatures: [signature] }, { ...plan, rerun, link });
+}
+
+async function finalizeProposal(p: {
+  ctx: Context; plan: Plan; o: Input;
+  delegate: { address: Address; sign: (arg: { hash: Hex }) => Promise<Hex> };
+  list: ChainListRead;
+}): Promise<Result> {
+  const { ctx, plan, o, delegate, list } = p;
+  checkExpectedHash(o.expectHash, plan.hash, plan.nonce);
+  if (o.dryRun) return dryRun(ctx.io, plan, o.allowSafeChanges);
+  checkSafeChanges(plan.changes, o.allowSafeChanges);
+  if (plan.status.kind === 'not-registered') throw new CliError('rejected', plan.status.message);
+  if (!ctx.yes && !(await ctx.io.confirm(QUESTION))) {
+    throw new CliError('refused', 'not confirmed; nothing was signed or sent');
+  }
+  return completeSingleProposal({ plan, o, delegate, list }, ctx);
 }
 
 async function propose(values: Values, ctx: Context): Promise<Result> {

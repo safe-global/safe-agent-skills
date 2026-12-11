@@ -1,15 +1,15 @@
 import { execFileSync } from 'node:child_process';
 import { createCipheriv, createDecipheriv, randomBytes, scryptSync } from 'node:crypto';
-import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, statSync, unlinkSync,
+import { closeSync, constants, fchmodSync, fstatSync, fsyncSync, mkdirSync, openSync, unlinkSync,
   writeFileSync, writeSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { createInterface } from 'node:readline';
+import { addAbortSignal } from 'node:stream';
 import { getAddress, isAddress } from 'viem';
 import type { Address, Hex } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 import type { Context, Option, Values } from './cli.ts';
 import { CliError } from './errors.ts';
-import { loadKey } from './lib.ts';
+import { loadKey, readPrivateKeyFile } from './lib.ts';
 import { isObject } from './rpc.ts';
 
 export type KeystoreV1 = {
@@ -39,9 +39,10 @@ const SCRYPT_MAXMEM = 256 * 1024 * 1024;
 const EXEC_TIMEOUT_MS = 30_000;
 const EXEC_MAX_BYTES = 8 * 1024;
 const STDIN_TIMEOUT_MS = 10_000;
+const PASSPHRASE_MAX_BYTES = 4096;
+const SHRED_CHUNK_BYTES = 64 * 1024;
 const KEY_DIR_MODE = 0o700;
 const KEY_FILE_MODE = 0o600;
-const OPEN_TO_OTHERS = 0o077;
 
 export const KEY_SOURCE_OPTIONS = {
   'key-file': { type: 'string',
@@ -107,21 +108,33 @@ export function encryptKey(privateKey: Hex, passphrase: string, scryptN = SCRYPT
 
 const isHexLen = (s: string, len: number) => HEX_RE.test(s) && s.length === len;
 
-function checkKdf(kdf: KeystoreV1['kdfParams']): boolean {
+const inIntRange = (v: unknown, min: number, max: number): v is number =>
+  typeof v === 'number' && Number.isInteger(v) && v >= min && v <= max;
+
+function validKdfNumbers(N: unknown, r: unknown, p: unknown, dklen: unknown): boolean {
+  if (typeof N !== 'number' || !isPowerOfTwo(N) || dklen !== SCRYPT_DKLEN) return false;
+  if (!inIntRange(r, 1, 16) || !inIntRange(p, 1, 4)) return false;
+  return 128 * N * r <= SCRYPT_MAXMEM;
+}
+
+function checkKdf(kdf: unknown): kdf is KeystoreV1['kdfParams'] {
+  if (!isObject(kdf)) return false;
   const { N, r, p, dklen, salt } = kdf;
-  return isPowerOfTwo(N) && r >= 1 && r <= 16 && p >= 1 && p <= 4 &&
-    dklen === SCRYPT_DKLEN && isHexLen(salt, 64);
+  return typeof salt === 'string' && isHexLen(salt, 64) && validKdfNumbers(N, r, p, dklen);
 }
 
 function checkCipher(store: KeystoreV1): boolean {
+  if (!isObject(store.cipherParams)) return false;
   const { iv, tag } = store.cipherParams;
-  return isHexLen(iv, 24) && isHexLen(tag, 32) && HEX_RE.test(store.ciphertext);
+  return typeof iv === 'string' && typeof tag === 'string' &&
+    typeof store.ciphertext === 'string' &&
+    isHexLen(iv, 24) && isHexLen(tag, 32) && HEX_RE.test(store.ciphertext);
 }
 
 function checkKeystoreShape(store: KeystoreV1): void {
   const raw = store as Record<string, unknown>;
   const okHeader = raw.format === 'safe-cli-keystore-v1' && raw.kdf === 'scrypt' &&
-    raw.cipher === 'aes-256-gcm' && isAddress(store.address);
+    raw.cipher === 'aes-256-gcm' && typeof store.address === 'string' && isAddress(store.address);
   if (!okHeader || !checkKdf(store.kdfParams) || !checkCipher(store)) {
     throw usage('invalid encrypted keystore format');
   }
@@ -132,10 +145,11 @@ export function decryptKey(store: KeystoreV1, passphrase: string): Hex {
   checkKeystoreShape(store);
   if (passphrase.length === 0) throw usage('keystore passphrase cannot be empty');
   const { N, r, p, dklen, salt } = store.kdfParams;
-  const derived = scryptSync(passphrase, Buffer.from(salt, 'hex'), dklen,
-    { N, r, p, maxmem: SCRYPT_MAXMEM });
+  let derived: Buffer | undefined;
   const plain: Buffer[] = [];
   try {
+    derived = scryptSync(passphrase, Buffer.from(salt, 'hex'), dklen,
+      { N, r, p, maxmem: SCRYPT_MAXMEM });
     const decipher = createDecipheriv('aes-256-gcm', derived,
       Buffer.from(store.cipherParams.iv, 'hex'));
     decipher.setAAD(aadOf(getAddress(store.address)));
@@ -153,7 +167,7 @@ export function decryptKey(store: KeystoreV1, passphrase: string): Hex {
     if (error instanceof CliError) throw error;
     throw refused('cannot decrypt keystore: wrong passphrase or corrupted file');
   } finally {
-    derived.fill(0);
+    derived?.fill(0);
     for (const buf of plain) buf.fill(0);
   }
 }
@@ -263,6 +277,7 @@ export function writeKeychain(name: string, key: Hex, exec: ExecRunner = default
   if (platform !== 'darwin') {
     throw usage('macOS Keychain is only available on macOS; use --onepassword or --encrypt');
   }
+  if (!KEY_RE.test(key)) throw usage('private key must be 32-byte 0x-prefixed hex');
   const account = validateKeychainName(name);
   let exists: boolean;
   try {
@@ -282,16 +297,32 @@ export function writeKeychain(name: string, key: Hex, exec: ExecRunner = default
   }
 }
 
-async function readLineStdin(): Promise<string> {
-  const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
-  const timer = setTimeout(() => { rl.close(); }, STDIN_TIMEOUT_MS);
-  try {
-    for await (const line of rl) return line;
-    throw usage('--passphrase-stdin: stdin ended with no passphrase');
-  } finally {
-    clearTimeout(timer);
-    rl.close();
+async function readBoundedLine(input: AsyncIterable<Buffer>): Promise<string> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of input) {
+    const end = chunk.indexOf('\n');
+    const part = end === -1 ? chunk : chunk.subarray(0, end);
+    size += part.length;
+    if (size > PASSPHRASE_MAX_BYTES) {
+      throw usage(`--passphrase-stdin exceeds ${PASSPHRASE_MAX_BYTES} bytes`);
+    }
+    chunks.push(part);
+    if (end !== -1) break;
   }
+  if (chunks.length === 0) throw usage('--passphrase-stdin: stdin ended with no passphrase');
+  return Buffer.concat(chunks).toString('utf8').replace(/\r$/, '');
+}
+
+async function readLineStdin(): Promise<string> {
+  if (process.stdin.isTTY) {
+    throw usage('--passphrase-stdin reads a pipe, not a terminal');
+  }
+  const deadline = AbortSignal.timeout(STDIN_TIMEOUT_MS);
+  addAbortSignal(deadline, process.stdin);
+  return readBoundedLine(process.stdin).catch((error: unknown) => {
+    throw deadline.aborted ? usage('--passphrase-stdin: timed out waiting for passphrase') : error;
+  });
 }
 
 async function promptPassphrase(ctx: Context, confirmNew: boolean): Promise<string> {
@@ -320,7 +351,14 @@ export async function readPassphrase(ctx: Context, fromStdin: boolean,
 export function writeEncryptedKeyFile(out: string, store: KeystoreV1): void {
   try {
     mkdirSync(dirname(out), { recursive: true, mode: KEY_DIR_MODE });
-    writeFileSync(out, `${JSON.stringify(store, null, 2)}\n`, { mode: KEY_FILE_MODE, flag: 'wx' });
+    const fd = openSync(out, 'wx', KEY_FILE_MODE);
+    try {
+      fchmodSync(fd, KEY_FILE_MODE);
+      writeFileSync(fd, `${JSON.stringify(store, null, 2)}\n`);
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
   } catch (error) {
     const { code, syscall, message } = error as NodeJS.ErrnoException;
     if (code === 'EEXIST' && syscall === 'open') {
@@ -332,10 +370,16 @@ export function writeEncryptedKeyFile(out: string, store: KeystoreV1): void {
 
 /** Overwrites a plaintext key file with zeros, fsyncs, and unlinks it. */
 export function shredFile(path: string): void {
-  const size = Math.max(statSync(path).size, 1);
-  const fd = openSync(path, 'r+');
+  const fd = openSync(path, constants.O_RDWR | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
-    writeSync(fd, Buffer.alloc(size, 0), 0, size, 0);
+    const stat = fstatSync(fd);
+    if (!stat.isFile()) throw usage(`cannot shred ${path}: not a regular file`);
+    const total = Math.max(stat.size, 1);
+    const chunk = Buffer.alloc(Math.min(total, SHRED_CHUNK_BYTES), 0);
+    for (let pos = 0; pos < total; pos += chunk.length) {
+      const len = Math.min(chunk.length, total - pos);
+      writeSync(fd, chunk, 0, len, pos);
+    }
     fsyncSync(fd);
   } finally {
     closeSync(fd);
@@ -345,12 +389,14 @@ export function shredFile(path: string): void {
 
 function readKeyFileSmart(file: string): { kind: 'keystore'; store: KeystoreV1 }
   | { kind: 'plain'; key: Hex } {
-  if ((statSync(file).mode & OPEN_TO_OTHERS) !== 0) {
-    throw usage(`${file} is readable by others: chmod 600`);
-  }
-  const raw = readFileSync(file, 'utf8');
+  const raw = readPrivateKeyFile(file);
   if (isKeystoreJson(raw)) return { kind: 'keystore', store: JSON.parse(raw) as KeystoreV1 };
-  return { kind: 'plain', key: loadKey(file) };
+  const key = raw.trim();
+  if (!KEY_RE.test(key)) {
+    throw usage('set SAFE_DELEGATE_PRIVATE_KEY or pass --key-file <path> ' +
+      '(from safe proposer new-key)');
+  }
+  return { kind: 'plain', key: key as Hex };
 }
 
 const optStr = (values: Values, name: string) =>

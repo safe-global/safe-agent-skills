@@ -34,6 +34,8 @@ const OPTIONS = {
     description: 'Refuse unless the transaction calldata matches this hex.' },
   'expect-nonce': { type: 'string',
     description: 'Refuse unless the transaction nonce matches this number.' },
+  'expect-operation': { type: 'string',
+    description: 'Refuse unless the transaction operation matches 0 (call) or 1 (delegatecall).' },
 } satisfies Record<string, Option>;
 
 const usage = (msg: string) => new CliError('usage', msg);
@@ -150,22 +152,38 @@ function checkWholeExpect(values: Values, name: string, actual: bigint): string 
     `actual ${actual}`;
 }
 
+function checkToExpect(values: Values, actual: Address): string | null {
+  if (values['expect-to'] === undefined) return null;
+  const exp = address(values, 'expect-to');
+  return actual.toLowerCase() === exp.toLowerCase()
+    ? null : `to: expected ${exp}, actual ${actual}`;
+}
+
+function checkDataExpect(values: Values, actual: Hex): string | null {
+  if (values['expect-data'] === undefined) return null;
+  const raw = given(values, 'expect-data') ?? '';
+  if (!isHex(raw)) throw usage('--expect-data must be 0x-prefixed hex');
+  return actual.toLowerCase() === raw.toLowerCase() ? null
+    : `data: expected ${raw}, actual ${actual}`;
+}
+
+function checkOpExpect(values: Values, actual: 0 | 1): string | null {
+  if (values['expect-operation'] === undefined) return null;
+  const raw = given(values, 'expect-operation') ?? '';
+  if (raw !== '0' && raw !== '1') {
+    throw usage('--expect-operation must be 0 (call) or 1 (delegatecall)');
+  }
+  return String(actual) === raw ? null : `operation: expected ${raw}, actual ${actual}`;
+}
+
 function checkExpectations(values: Values, tx: SafeTx): string[] {
   const out: (string | null)[] = [
     checkWholeExpect(values, 'expect-value', tx.value),
     checkWholeExpect(values, 'expect-nonce', tx.nonce),
+    checkToExpect(values, tx.to),
+    checkDataExpect(values, tx.data),
+    checkOpExpect(values, tx.operation),
   ];
-  if (values['expect-to'] !== undefined) {
-    const exp = address(values, 'expect-to');
-    if (tx.to.toLowerCase() !== exp.toLowerCase()) out.push(`to: expected ${exp}, actual ${tx.to}`);
-  }
-  if (values['expect-data'] !== undefined) {
-    const raw = given(values, 'expect-data') ?? '';
-    if (!isHex(raw)) throw usage('--expect-data must be 0x-prefixed hex');
-    if (tx.data.toLowerCase() !== raw.toLowerCase()) {
-      out.push(`data: expected ${raw}, actual ${tx.data}`);
-    }
-  }
   return out.filter((m): m is string => m !== null);
 }
 
@@ -197,6 +215,7 @@ async function txVerify(values: Values): Promise<Result> {
     undefined, signal);
   const infoErr = failure(infoReply);
   if (infoErr !== null) throw infoErr;
+  if (!isObject(infoReply.body)) throw new CliError('server_error', 'bad Safe info response');
   const info = infoReply.body as SafeInfo;
   const q = await fetchQueued(target.chain, target.safe, chainId, target.hash, signal);
   const { tx, refund } = parseQueuedTx(q);

@@ -5,8 +5,8 @@ import type { Address, Hex } from 'viem';
 import { CliError } from '../src/errors.ts';
 import {
   buildCowAppData, buildCowSubCalls, computeCowOrderUid, COW_API_BASE, COW_SETTLEMENT,
-  forwardProposeValues, KNOWN_TOKENS, parseSlippageBps, SAFE_APP_CODE, SAFE_FEE_RECIPIENT,
-  SAFE_PARTNER_FEE_BPS, TX_SWAP,
+  COW_VAULT_RELAYER, forwardProposeValues, KNOWN_TOKENS, parseSlippageBps, SAFE_APP_CODE,
+  SAFE_FEE_RECIPIENT, SAFE_PARTNER_FEE_BPS, TX_SWAP,
 } from '../src/tx-swap.ts';
 
 const SAFE: Address = '0x10Fe547873dE05DB85E2488023D7402deA8762CC';
@@ -85,6 +85,15 @@ test('buildCowSubCalls includes exact approve only when allowance is insufficien
   });
   assert.equal(noApprove.length, 1);
   assert.equal(noApprove[0]?.to, COW_SETTLEMENT);
+
+  const resetApprove = buildCowSubCalls({
+    sellToken: USDC_BASE, vaultRelayer: RELAYER,
+    currentAllowance: 500n, requiredAllowance: 1_000_000_000n, orderUid,
+  });
+  assert.equal(resetApprove.length, 3);
+  assert.equal(resetApprove[0]?.method, 'approve');
+  assert.equal(resetApprove[1]?.method, 'approve');
+  assert.equal(resetApprove[2]?.method, 'setPreSignature');
 });
 
 test('parseSlippageBps validates bounds and KNOWN_TOKENS have valid EIP-55 checksums', () => {
@@ -96,6 +105,7 @@ test('parseSlippageBps validates bounds and KNOWN_TOKENS have valid EIP-55 check
   assert.throws(() => parseSlippageBps('abc'), /integer/);
 
   assert.equal(getAddress(COW_SETTLEMENT), COW_SETTLEMENT);
+  assert.equal(getAddress(COW_VAULT_RELAYER), COW_VAULT_RELAYER);
   assert.equal(getAddress(SAFE_FEE_RECIPIENT), SAFE_FEE_RECIPIENT);
   for (const [chain, tokens] of Object.entries(KNOWN_TOKENS)) {
     assert.ok(COW_API_BASE[chain] !== undefined, `missing COW_API_BASE for ${chain}`);

@@ -353,14 +353,15 @@ usage: safe tx verify [options]
 Independently compute domainHash, messageHash, and safeTxHash for hardware-wallet signing verification. Read only.
 
 Options:
-  --url <value>           Safe{Wallet} transaction URL (provides chain, safe, and safeTxHash).
-  --chain <value>         The chain slug, for example sep (in place of --url).
-  --safe <value>          The address of the Safe (in place of --url).
-  --hash <value>          The 32-byte safeTxHash to verify (in place of --url).
-  --expect-to <value>     Refuse unless the transaction target matches this address.
-  --expect-value <value>  Refuse unless the transaction value (wei) matches this number.
-  --expect-data <value>   Refuse unless the transaction calldata matches this hex.
-  --expect-nonce <value>  Refuse unless the transaction nonce matches this number.
+  --url <value>               Safe{Wallet} transaction URL (provides chain, safe, and safeTxHash).
+  --chain <value>             The chain slug, for example sep (in place of --url).
+  --safe <value>              The address of the Safe (in place of --url).
+  --hash <value>              The 32-byte safeTxHash to verify (in place of --url).
+  --expect-to <value>         Refuse unless the transaction target matches this address.
+  --expect-value <value>      Refuse unless the transaction value (wei) matches this number.
+  --expect-data <value>       Refuse unless the transaction calldata matches this hex.
+  --expect-nonce <value>      Refuse unless the transaction nonce matches this number.
+  --expect-operation <value>  Refuse unless the transaction operation matches 0 (call) or 1 (delegatecall).
 
 Global options:
   --json  Print exactly one JSON object on stdout.

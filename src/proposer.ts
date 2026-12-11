@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { closeSync, fchmodSync, fsyncSync, mkdirSync, openSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { hashTypedData, recoverAddress, zeroAddress } from 'viem';
 import type { Address, Hex } from 'viem';
@@ -16,7 +16,8 @@ import {
   decryptKey, encryptKey, KEY_SOURCE_OPTIONS, readKeychain, readOnePassword, readPassphrase,
   resolveProposerKey, shredFile, writeEncryptedKeyFile, writeKeychain, writeOnePassword,
 } from './key-vault.ts';
-import { addressArg, loadKey } from './lib.ts';
+import type { KeystoreV1 } from './key-vault.ts';
+import { addressArg, loadKey, readPrivateKeyFile } from './lib.ts';
 import {
   BAD_KEY, READ_BACK_EXITS, chainIdOf, given, guard, linesOf, read,
 } from './propose.ts';
@@ -439,7 +440,14 @@ async function remove(values: Values, ctx: Context): Promise<Result> {
 function writePlainKey(out: string, key: Hex): void {
   try {
     mkdirSync(dirname(out), { recursive: true, mode: KEY_DIR_MODE });
-    writeFileSync(out, `${key}\n`, { mode: KEY_FILE_MODE, flag: 'wx' });
+    const fd = openSync(out, 'wx', KEY_FILE_MODE);
+    try {
+      fchmodSync(fd, KEY_FILE_MODE);
+      writeFileSync(fd, `${key}\n`);
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
   } catch (error) {
     const { code, syscall, message } = error as NodeJS.ErrnoException;
     if (code === 'EEXIST' && syscall === 'open') {
@@ -490,7 +498,8 @@ async function migrateToTarget(key: Hex, address: Address, values: Values, ctx: 
     const pass = await readPassphrase(ctx, values['passphrase-stdin'] === true, true);
     const store = encryptKey(key, pass);
     writeEncryptedKeyFile(toEnc, store);
-    return { target: toEnc, verifiedKey: decryptKey(store, pass) };
+    const onDisk = JSON.parse(readPrivateKeyFile(toEnc)) as KeystoreV1;
+    return { target: toEnc, verifiedKey: decryptKey(onDisk, pass) };
   }
   if (toKc !== undefined) {
     writeKeychain(toKc, key);
@@ -520,7 +529,10 @@ async function keyMigrate(values: Values, ctx: Context): Promise<Result> {
   return {
     data: { address, from, target, shredded },
     text: [`Migrated proposer key ${address} -> ${target}.`,
-      ...(shredded ? [`Shredded plaintext source file ${from}.`] : [])],
+      ...(shredded
+        ? [`Overwrote and unlinked plaintext source file ${from} (note: copy-on-write ` +
+          'filesystems such as APFS/Btrfs/ZFS or SSD wear-leveling may retain prior blocks).']
+        : [])],
   };
 }
 

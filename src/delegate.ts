@@ -45,13 +45,18 @@ function statusAt(totp: number, current: number): SignatureStatus {
 
 /** Finds the hour the delegator signed in: the current or previous one is valid. */
 export async function checkDelegateSignature(
-  signature: Hex, delegate: Address, delegator: Address, scope: Scope, now: number,
+  signature: Hex, delegate: Address, delegator: Address,
+  scope: Scope & { action?: DelegateAction }, now: number,
 ): Promise<SignatureCheck> {
   const current = totpAt(now);
+  const want = delegator.toLowerCase();
+  const action = scope.action ?? 'add';
   for (let totp = current + 1; totp >= current - SIGNED_HOURS_BACK_MAX; totp--) {
-    const hash = hashTypedData(delegateTypedData(delegate, totp, scope.chainId, scope.safe));
+    const hash = hashTypedData(
+      delegateTypedData(delegate, totp, scope.chainId, scope.safe, action),
+    );
     const signer = await recoverAddress({ hash, signature }).catch(() => null);
-    if (signer !== delegator) continue;
+    if (signer?.toLowerCase() !== want) continue;
     return { status: statusAt(totp, current), deadline: deadlineOf(totp) };
   }
   return { status: 'mismatch' };

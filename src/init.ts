@@ -175,7 +175,24 @@ async function initLocal(values: Values, ctx: Context): Promise<Result> {
     safe: next.safe ?? null }, text: [] };
 }
 
-async function initClipboard(values: Values): Promise<Result> {
+function clearOsClipboard(isDarwin: boolean): boolean {
+  try {
+    if (isDarwin) {
+      execFileSync('/usr/bin/pbcopy', [], {
+        input: '', timeout: 5000, stdio: ['pipe', 'ignore', 'ignore'],
+      });
+    } else {
+      execFileSync('/usr/bin/xclip', ['-i', '-selection', 'clipboard'], {
+        input: '', timeout: 5000, stdio: ['pipe', 'ignore', 'ignore'],
+      });
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function initClipboard(values: Values, ctx: Context): Promise<Result> {
   const isDarwin = process.platform === 'darwin';
   const [readCmd, readArgs] = isDarwin
     ? ['/usr/bin/pbpaste', []] : ['/usr/bin/xclip', ['-o', '-selection', 'clipboard']];
@@ -185,25 +202,28 @@ async function initClipboard(values: Values): Promise<Result> {
   } catch {
     throw usage(`could not read OS clipboard via ${readCmd}`);
   }
-  const key = checkKey(raw);
-  const check = await verifyApiKey(key);
-  if (!check.ok) throw new CliError('refused', `${check.error} ${NOTHING}`);
-  const safe = typeof values.safe === 'string'
-    ? safeOf(values.safe, '--safe') : configForInit().config.safe;
-  saveConfig({ apiKey: key, safe });
-  clearApiKeySource();
+  let cleared = false;
   try {
-    if (isDarwin) execFileSync('/usr/bin/pbcopy', [], { input: '', timeout: 5000 });
-    else {
-      execFileSync('/usr/bin/xclip', ['-i', '-selection', 'clipboard'], {
-        input: '', timeout: 5000,
-      });
-    }
-  } catch { /* non-fatal clipboard clear */ }
-  return {
-    data: { verified: true, backend: 'config', safe: safe ?? null, quota: check.quota },
-    text: ['API key verified from clipboard, saved to 0600 config, and clipboard cleared.'],
-  };
+    const key = checkKey(raw);
+    const check = await verifyApiKey(key);
+    if (!check.ok) throw new CliError('refused', `${check.error} ${NOTHING}`);
+    const saved = configForInit();
+    const safe = typeof values.safe === 'string'
+      ? safeOf(values.safe, '--safe') : saved.config.safe;
+    const next: Config = { apiKey: key, safe };
+    await confirm(saved, summary(saved, next), ctx, configPath());
+    saveConfig(next);
+    clearApiKeySource();
+    cleared = clearOsClipboard(isDarwin);
+    const clipNote = cleared ? 'clipboard cleared' : 'warning: could not clear clipboard';
+    return {
+      data: { verified: true, backend: 'config', safe: safe ?? null, quota: check.quota,
+        clipboardCleared: cleared },
+      text: [`API key verified from clipboard, saved to 0600 config (${clipNote}).`],
+    };
+  } finally {
+    if (!cleared) clearOsClipboard(isDarwin);
+  }
 }
 
 const strOpt = (values: Values, key: string) =>
@@ -234,7 +254,7 @@ function initAuthPointer(values: Values): Result {
 }
 
 async function init(values: Values, ctx: Context): Promise<Result> {
-  if (values['from-clipboard'] === true) return initClipboard(values);
+  if (values['from-clipboard'] === true) return initClipboard(values, ctx);
   if (values['api-key-ref'] !== undefined || values['api-key-keychain'] !== undefined) {
     return initAuthPointer(values);
   }

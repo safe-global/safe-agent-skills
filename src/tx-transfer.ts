@@ -1,7 +1,7 @@
 import { lstatSync, readFileSync, statSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { decodeFunctionResult, encodeFunctionData, erc20Abi, formatUnits, getAddress, isAddress,
-  parseUnits } from 'viem';
+  maxUint256, parseUnits, zeroAddress } from 'viem';
 import type { Address, Hex } from 'viem';
 import { findMultiSend, toSafeTx } from './build.ts';
 import type { Call } from './build.ts';
@@ -42,23 +42,39 @@ const OPTIONS = {
 const usage = (msg: string) => new CliError('usage', msg);
 
 function checkAddr(raw: unknown, where: string): Address {
-  if (typeof raw !== 'string' || !isAddress(raw, { strict: false })) {
-    throw usage(`${where}: not a valid address`);
+  if (typeof raw !== 'string' || !isAddress(raw)) {
+    throw usage(`${where}: not a valid address (wrong EIP-55 checksum?)`);
   }
-  return getAddress(raw);
+  const addr = getAddress(raw);
+  if (addr === zeroAddress) throw usage(`${where}: zero address is not allowed`);
+  return addr;
 }
 
 function checkAmount(raw: unknown, where: string): string {
   if (typeof raw !== 'string' || !DECIMAL_RE.test(raw)) {
-    throw usage(`${where}: amount must be a positive decimal number`);
+    throw usage(`${where}: amount must be a positive decimal string`);
   }
   if (/^0(?:\.0+)?$/.test(raw)) throw usage(`${where}: amount must be greater than 0`);
   return raw;
 }
 
+/** Scales a positive decimal string to base units without silent truncation or uint256 overflow. */
+export function parseExactUnits(amount: string, decimals: number, where = 'amount'): bigint {
+  const dot = amount.indexOf('.');
+  if (dot !== -1 && amount.length - dot - 1 > decimals) {
+    throw usage(`${where}: "${amount}" has more than ${decimals} decimal places`);
+  }
+  const raw = parseUnits(amount, decimals);
+  if (raw <= 0n || raw > maxUint256) {
+    throw usage(`${where}: "${amount}" is out of uint256 range`);
+  }
+  return raw;
+}
+
 /** Parses a CSV payout list: `to,amount[,token]` with optional header row. */
 export function parsePayoutCsv(text: string): PayoutInput[] {
-  const lines = text.replaceAll('\r\n', '\n').split('\n')
+  const clean = text.startsWith('\uFEFF') ? text.slice(1) : text;
+  const lines = clean.replaceAll('\r\n', '\n').split('\n')
     .map((l) => l.trim()).filter((l) => l !== '' && !l.startsWith('#'));
   if (lines.length === 0) throw usage('--batch CSV file is empty');
   const start = /^to\s*,\s*amount/i.test(lines[0] ?? '') ? 1 : 0;
@@ -98,13 +114,14 @@ export function parsePayoutJson(text: string): PayoutInput[] {
   return parsed.map((item, idx) => {
     if (!isObject(item)) throw usage(`JSON entry ${idx + 1}: expected an object`);
     const rawTok = item.token ?? null;
-    const rawAmt = typeof item.amount === 'string' || typeof item.amount === 'number'
-      ? String(item.amount) : '';
+    if (typeof item.amount !== 'string') {
+      throw usage(`JSON entry ${idx + 1}.amount: must be a decimal string, not a JSON number`);
+    }
     const token = rawTok === null || rawTok === '' ? null
       : checkAddr(rawTok, `JSON entry ${idx + 1}.token`);
     return {
       to: checkAddr(item.to, `JSON entry ${idx + 1}.to`),
-      amount: checkAmount(rawAmt, `JSON entry ${idx + 1}.amount`),
+      amount: checkAmount(item.amount, `JSON entry ${idx + 1}.amount`),
       token,
     };
   });
@@ -148,9 +165,9 @@ function payoutsFromValues(values: Values): PayoutInput[] {
   if (values.to === undefined || values.amount === undefined) {
     throw usage('give --to and --amount, or --batch <file>');
   }
-  const token = values.token === undefined ? null : address(values, 'token');
-  return [{ to: address(values, 'to'), amount: checkAmount(given(values, 'amount'), '--amount'),
-    token }];
+  const token = values.token === undefined ? null : checkAddr(given(values, 'token'), '--token');
+  return [{ to: checkAddr(given(values, 'to'), '--to'),
+    amount: checkAmount(given(values, 'amount'), '--amount'), token }];
 }
 
 async function readTokenMeta(ep: RpcEndpoint, token: Address): Promise<TokenMeta> {
@@ -239,7 +256,7 @@ async function scalePayouts(ep: RpcEndpoint, inputs: PayoutInput[]) {
   const payouts: ScaledPayout[] = inputs.map((p) => {
     const meta = p.token === null ? { decimals: 18, symbol: null }
       : (tokens.get(p.token.toLowerCase()) ?? { decimals: 18, symbol: null });
-    return { ...p, raw: parseUnits(p.amount, meta.decimals),
+    return { ...p, raw: parseExactUnits(p.amount, meta.decimals, `payout to ${p.to}`),
       decimals: meta.decimals, symbol: meta.symbol };
   });
   return { payouts, tokens };

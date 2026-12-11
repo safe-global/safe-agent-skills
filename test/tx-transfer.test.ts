@@ -5,11 +5,11 @@ import type { AddressInfo } from 'node:net';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { encodeAbiParameters, getAddress, parseAbiParameters, toHex } from 'viem';
+import { encodeAbiParameters, getAddress, parseAbiParameters, toHex, zeroAddress } from 'viem';
 import { parseBatch } from '../src/build.ts';
 import { COMMANDS, main } from '../src/cli.ts';
 import type { Io } from '../src/cli.ts';
-import { parsePayoutCsv, parsePayoutJson } from '../src/tx-transfer.ts';
+import { parseExactUnits, parsePayoutCsv, parsePayoutJson } from '../src/tx-transfer.ts';
 
 const DIR = mkdtempSync(join(tmpdir(), 'tx-transfer-'));
 const SAFE = getAddress(`0x${'5a'.repeat(20)}`);
@@ -79,6 +79,13 @@ test('parsePayoutCsv and parsePayoutJson parse valid payouts and reject bad rows
   assert.deepEqual(parsePayoutJson(json), [{ to: ALICE, amount: '2', token: USDC }]);
   assert.throws(() => parsePayoutCsv(`${ALICE},0`), /greater than 0/);
   assert.throws(() => parsePayoutJson('[]'), /non-empty array/);
+  assert.deepEqual(parsePayoutCsv(`\uFEFFto,amount\n${ALICE},1.5\n`),
+    [{ to: ALICE, amount: '1.5', token: null }]);
+  assert.throws(() => parsePayoutCsv(`${zeroAddress},1`), /zero address/);
+  assert.throws(() => parsePayoutJson(JSON.stringify([{ to: ALICE, amount: 1.5 }])),
+    /decimal string/);
+  assert.equal(parseExactUnits('1.234567', 6), 1_234_567n);
+  assert.throws(() => parseExactUnits('1.1234567', 6), /more than 6 decimal places/);
 });
 
 test('tx transfer scales ERC-20 decimals, checks balance, and writes builder JSON', async () => {

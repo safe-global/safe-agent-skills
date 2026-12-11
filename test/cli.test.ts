@@ -540,7 +540,8 @@ function expectedCommands() {
     { name: 'tx verify', summary: 'string', writes: false, preview: null, options: [
       option('url', 'string'), option('chain', 'string'), option('safe', 'string'),
       option('hash', 'string'), option('expect-to', 'string'), option('expect-value', 'string'),
-      option('expect-data', 'string'), option('expect-nonce', 'string')] },
+      option('expect-data', 'string'), option('expect-nonce', 'string'),
+      option('expect-operation', 'string')] },
     { name: 'tx transfer', summary: 'string', writes: false, preview: null, options: [
       option('chain', 'string', true), option('safe', 'string', true), option('to', 'string'),
       option('amount', 'string'), option('token', 'string'), option('batch', 'string'),

@@ -97,4 +97,9 @@ test('safeTxDigests matches safeTxHash and tx verify checks expectations and for
       '--hash', digests.safeTxHash, '--expect-to', OTHER]);
     assert.equal(badExp.code, 2);
     assert.match(badExp.stderr, /Expectation mismatch/);
+
+    const badOp = await run(['tx', 'verify', '--chain', 'sep', '--safe', SAFE,
+      '--hash', digests.safeTxHash, '--expect-operation', '1']);
+    assert.equal(badOp.code, 2);
+    assert.match(badOp.stderr, /operation: expected 1, actual 0/);
   });

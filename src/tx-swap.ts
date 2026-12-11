@@ -1,7 +1,7 @@
 import { resolve } from 'node:path';
 import {
   concat, decodeFunctionResult, encodeAbiParameters, encodeFunctionData, erc20Abi, formatUnits,
-  getAddress, isAddress, keccak256, pad, parseAbi, parseUnits, toHex,
+  getAddress, hashDomain, isAddress, keccak256, pad, parseAbi, toHex, zeroAddress,
 } from 'viem';
 import type { Address, Hex } from 'viem';
 import { findMultiSend, toSafeTx } from './build.ts';
@@ -11,20 +11,26 @@ import type { Command, Context, Option, Result, Values } from './cli.ts';
 import { CliError } from './errors.ts';
 import { writeNew } from './export.ts';
 import { KEY_SOURCE_OPTIONS, resolveProposerKey } from './key-vault.ts';
-import { given, TX_PROPOSE } from './propose.ts';
-import { CONFIG_URL, isObject, rpc } from './rpc.ts';
+import { completeSingleProposal, given, prepareSingleProposal } from './propose.ts';
+import { CONFIG_URL, isObject, readText, rpc } from './rpc.ts';
 import type { RpcEndpoint } from './rpc.ts';
 import { address, connect, resultOf, rpcOption } from './simulate.ts';
+import { parseExactUnits } from './tx-transfer.ts';
 
 export const COW_SETTLEMENT: Address = '0x9008D19f58AAbD9eD0D60971565AA8510560ab41';
+export const COW_VAULT_RELAYER: Address = '0xC92E8bdf79f0507f65a392b0ab4667716BFE0110';
 export const SAFE_APP_CODE = 'Safe Wallet Swaps';
 export const SAFE_PARTNER_FEE_BPS = 35;
 export const SAFE_FEE_RECIPIENT: Address = '0xE344241493D573428076c022835856a221dB3E26';
 
 const MAX_SLIPPAGE_BPS = 1000;
+const MAX_VALID_TO_DELTA_S = 7200;
+const UINT32_MAX = 0xffff_ffff;
+const DECIMALS_MAX = 36;
 const COW_TIMEOUT_MS = 15_000;
 const COW_MAX_BYTES = 256 * 1024;
 const DECIMAL_RE = /^(?:0|[1-9][0-9]*)(?:\.[0-9]+)?$/;
+const UINT_RE = /^[0-9]{1,78}$/;
 
 export const COW_API_BASE: Record<string, string> = {
   eth: 'https://api.cow.fi/mainnet/api/v1',
@@ -186,10 +192,17 @@ export function computeCowOrderUid(p: OrderUidParams): { orderDigest: Hex; order
   return { orderDigest, orderUid: concat([orderDigest, p.receiver, validToBytes]) };
 }
 
-/** Builds exact approve (only when allowance < required) + GPv2Settlement.setPreSignature calls. */
+/** Builds exact approve (with 0-reset if non-zero < required) + setPreSignature calls. */
 export function buildCowSubCalls(p: SubCallParams): Call[] {
   const calls: Call[] = [];
   if (p.currentAllowance < p.requiredAllowance) {
+    if (p.currentAllowance > 0n) {
+      const resetData = encodeFunctionData({
+        abi: erc20Abi, functionName: 'approve', args: [p.vaultRelayer, 0n],
+      });
+      calls.push({ to: p.sellToken, value: 0n, data: resetData.toLowerCase() as Hex,
+        method: 'approve', args: null });
+    }
     const approveData = encodeFunctionData({
       abi: erc20Abi, functionName: 'approve', args: [p.vaultRelayer, p.requiredAllowance],
     });
@@ -211,6 +224,17 @@ function checkAmount(raw: string): string {
   return raw;
 }
 
+async function readTokenSymbol(ep: RpcEndpoint, addr: Address): Promise<string> {
+  try {
+    const symRaw = resultOf(ep, 'eth_call symbol()', await rpc(ep, 'eth_call',
+      [{ to: addr, data: encodeFunctionData({ abi: erc20Abi, functionName: 'symbol' }) },
+        'latest']));
+    return decodeFunctionResult({ abi: erc20Abi, functionName: 'symbol', data: symRaw });
+  } catch {
+    return addr;
+  }
+}
+
 async function resolveToken(
   ep: RpcEndpoint, chain: string, input: string,
 ): Promise<TokenEntry> {
@@ -219,21 +243,44 @@ async function resolveToken(
     (t) => t.symbol.toLowerCase() === needle || t.address.toLowerCase() === needle,
   );
   if (known !== undefined) return known;
-  if (!isAddress(input, { strict: false })) {
-    throw usage(`unknown token "${input}" on ${chain}: pass a known symbol or 0x ERC-20 address`);
+  if (!isAddress(input)) {
+    throw usage(`unknown token "${input}" on ${chain}: pass a known symbol or checksummed 0x ` +
+      'ERC-20 address');
   }
   const addr = getAddress(input);
-  const decRaw = resultOf(ep, 'eth_call decimals()', await rpc(ep, 'eth_call',
-    [{ to: addr, data: encodeFunctionData({ abi: erc20Abi, functionName: 'decimals' }) },
-      'latest']));
+  if (addr === zeroAddress) throw usage('token address cannot be the zero address');
+  const [decRes, symbol] = await Promise.all([
+    rpc(ep, 'eth_call',
+      [{ to: addr, data: encodeFunctionData({ abi: erc20Abi, functionName: 'decimals' }) },
+        'latest']),
+    readTokenSymbol(ep, addr),
+  ]);
+  const decRaw = resultOf(ep, 'eth_call decimals()', decRes);
   const decimals = decodeFunctionResult({ abi: erc20Abi, functionName: 'decimals', data: decRaw });
-  const symRaw = resultOf(ep, 'eth_call symbol()', await rpc(ep, 'eth_call',
-    [{ to: addr, data: encodeFunctionData({ abi: erc20Abi, functionName: 'symbol' }) }, 'latest']));
-  const symbol = decodeFunctionResult({ abi: erc20Abi, functionName: 'symbol', data: symRaw });
+  if (!Number.isInteger(decimals) || decimals < 0 || decimals > DECIMALS_MAX) {
+    throw new CliError('refused', `token ${addr} returned invalid decimals: ${decimals}`);
+  }
   return { symbol, address: addr, decimals };
 }
 
-async function readOnchainSwapContext(ep: RpcEndpoint, safe: Address, sellToken: TokenEntry) {
+function expectedCowDomain(chainId: number): Hex {
+  return hashDomain({
+    domain: {
+      name: 'Gnosis Protocol', version: 'v2', chainId: BigInt(chainId),
+      verifyingContract: COW_SETTLEMENT,
+    },
+    types: {
+      EIP712Domain: [
+        { name: 'name', type: 'string' }, { name: 'version', type: 'string' },
+        { name: 'chainId', type: 'uint256' }, { name: 'verifyingContract', type: 'address' },
+      ],
+    },
+  });
+}
+
+async function readOnchainSwapContext(
+  ep: RpcEndpoint, chainId: number, safe: Address, sellToken: TokenEntry,
+) {
   const balData = encodeFunctionData({ abi: erc20Abi, functionName: 'balanceOf', args: [safe] });
   const relData = encodeFunctionData({ abi: GPV2_ABI, functionName: 'vaultRelayer' });
   const domData = encodeFunctionData({ abi: GPV2_ABI, functionName: 'domainSeparator' });
@@ -245,13 +292,22 @@ async function readOnchainSwapContext(ep: RpcEndpoint, safe: Address, sellToken:
   const balance = decodeFunctionResult({
     abi: erc20Abi, functionName: 'balanceOf', data: resultOf(ep, 'balanceOf()', balHex),
   });
-  const vaultRelayer = decodeFunctionResult({
+  const vaultRelayer = getAddress(decodeFunctionResult({
     abi: GPV2_ABI, functionName: 'vaultRelayer', data: resultOf(ep, 'vaultRelayer()', relHex),
-  });
+  }));
+  if (vaultRelayer !== COW_VAULT_RELAYER) {
+    throw new CliError('refused',
+      `unexpected CoW vaultRelayer ${vaultRelayer} (expected ${COW_VAULT_RELAYER})`);
+  }
   const domainSeparator = decodeFunctionResult({
     abi: GPV2_ABI, functionName: 'domainSeparator', data: resultOf(ep, 'domainSeparator()', domHex),
   });
-  return { balance, vaultRelayer: getAddress(vaultRelayer), domainSeparator };
+  const expectedDomain = expectedCowDomain(chainId);
+  if (domainSeparator.toLowerCase() !== expectedDomain.toLowerCase()) {
+    throw new CliError('refused',
+      `CoW domainSeparator mismatch: onchain ${domainSeparator}, expected ${expectedDomain}`);
+  }
+  return { balance, vaultRelayer, domainSeparator };
 }
 
 async function readAllowance(
@@ -270,16 +326,21 @@ async function postCowJson(url: string, body: Record<string, unknown>): Promise<
     method: 'POST',
     headers: { 'content-type': 'application/json', accept: 'application/json' },
     body: JSON.stringify(body),
+    redirect: 'manual',
     signal: AbortSignal.timeout(COW_TIMEOUT_MS),
   });
-  const text = await res.text();
-  if (Buffer.byteLength(text, 'utf8') > COW_MAX_BYTES) {
+  const text = await readText(res.body, COW_MAX_BYTES);
+  if (text === null) {
     throw new CliError('server_error', `CoW API response exceeded ${COW_MAX_BYTES} bytes`);
   }
   if (!res.ok) {
     throw new CliError('rejected', `CoW API HTTP ${res.status}: ${text.slice(0, 200)}`);
   }
-  return JSON.parse(text) as unknown;
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    throw new CliError('server_error', 'CoW API returned invalid JSON');
+  }
 }
 
 function writeSwapBuilderFile(outFile: string, chainId: number, safe: Address, calls: Call[]) {
@@ -291,11 +352,44 @@ function writeSwapBuilderFile(outFile: string, chainId: number, safe: Address, c
   writeNew(resolve(outFile), `${JSON.stringify(doc, null, 2)}\n`);
 }
 
-function parseQuoteReply(raw: unknown): CowQuoteReply {
+function parseCowUint(v: unknown, name: string): bigint {
+  if (typeof v !== 'string' || !UINT_RE.test(v)) {
+    throw new CliError('server_error', `CoW quote returned invalid ${name}`);
+  }
+  return BigInt(v);
+}
+
+function validateQuoteTiming(validTo: unknown, qAppHash: unknown, appDataHash: Hex): number {
+  const nowS = Math.floor(Date.now() / 1000);
+  if (typeof validTo !== 'number' || !Number.isInteger(validTo) || validTo <= nowS ||
+    validTo > nowS + MAX_VALID_TO_DELTA_S || validTo > UINT32_MAX) {
+    throw new CliError('refused', `CoW quote validTo (${String(validTo)}) is out of range`);
+  }
+  if (typeof qAppHash === 'string' && qAppHash.toLowerCase() !== appDataHash.toLowerCase()) {
+    throw new CliError('refused', 'CoW quote appDataHash does not match requested appData');
+  }
+  return validTo;
+}
+
+function validateCowQuote(
+  raw: unknown, sellRaw: bigint, slippageBps: number, appDataHash: Hex,
+): { id?: number; totalSellRaw: bigint; quotedBuyRaw: bigint; minBuyRaw: bigint; validTo: number } {
   if (!isObject(raw) || !isObject(raw.quote)) {
     throw new CliError('server_error', 'CoW API returned an invalid quote payload');
   }
-  return raw as CowQuoteReply;
+  const q = raw.quote as CowQuoteReply['quote'];
+  const totalSellRaw = parseCowUint(q.sellAmount, 'sellAmount') +
+    parseCowUint(q.feeAmount, 'feeAmount');
+  if (totalSellRaw !== sellRaw) {
+    throw new CliError('refused',
+      `CoW quote sellAmount+feeAmount (${totalSellRaw}) != requested (${sellRaw})`);
+  }
+  const quotedBuyRaw = parseCowUint(q.buyAmount, 'buyAmount');
+  const minBuyRaw = (quotedBuyRaw * BigInt(10_000 - slippageBps)) / 10_000n;
+  if (minBuyRaw <= 0n) throw new CliError('refused', 'CoW quote minBuyAmount must be > 0');
+  const validTo = validateQuoteTiming(q.validTo, q.appDataHash, appDataHash);
+  const id = typeof raw.id === 'number' ? raw.id : undefined;
+  return { id, totalSellRaw, quotedBuyRaw, minBuyRaw, validTo };
 }
 
 const FORWARD_KEYS = [
@@ -317,34 +411,13 @@ export function forwardProposeValues(
   return out;
 }
 
-type PreflightData = {
-  safeTxHash?: string;
-  delegate?: { status?: string; message?: string };
-};
-
-async function preflightBeforeOrder(
-  proposeVals: Values, ctx: Context,
-): Promise<string | undefined> {
-  const check = await TX_PROPOSE.run({ ...proposeVals, 'dry-run': true }, ctx);
-  const data = isObject(check.data) ? (check.data as PreflightData) : {};
-  if (data.delegate?.status === 'not-registered') {
-    throw new CliError('rejected',
-      data.delegate.message ?? 'delegate is not registered for this Safe and chain');
-  }
-  return data.safeTxHash;
-}
-
 async function submitSwapProposal(p: {
   dryRun: boolean; cowBase: string; orderUid: Hex;
   orderPayload: Record<string, unknown>; proposeVals: Values; ctx: Context;
 }): Promise<Result> {
-  if (p.dryRun) return TX_PROPOSE.run(p.proposeVals, p.ctx);
-  const pinnedHash = await preflightBeforeOrder(p.proposeVals, p.ctx);
-  await postPresignOrder(p.cowBase, p.orderUid, p.orderPayload);
-  const finalVals: Values = pinnedHash === undefined
-    ? p.proposeVals
-    : { ...p.proposeVals, 'expect-hash': pinnedHash };
-  return TX_PROPOSE.run(finalVals, p.ctx);
+  const prep = await prepareSingleProposal(p.proposeVals, p.ctx);
+  if (!p.dryRun) await postPresignOrder(p.cowBase, p.orderUid, p.orderPayload);
+  return completeSingleProposal(prep, p.ctx);
 }
 
 async function postPresignOrder(
@@ -426,33 +499,35 @@ async function runTxSwap(values: Values, ctx: Context): Promise<Result> {
   const [sellToken, buyToken] = await Promise.all([
     resolveToken(ep, inp.chain, inp.sellInput), resolveToken(ep, inp.chain, inp.buyInput),
   ]);
-  const sellRaw = parseUnits(inp.amountStr, sellToken.decimals);
-  const onchain = await readOnchainSwapContext(ep, inp.safe, sellToken);
+  if (sellToken.address === buyToken.address) {
+    throw usage('sell token and buy token must be different');
+  }
+  const sellRaw = parseExactUnits(inp.amountStr, sellToken.decimals, '--amount');
+  const onchain = await readOnchainSwapContext(ep, inp.chainId, inp.safe, sellToken);
   if (onchain.balance < sellRaw) {
     throw new CliError('refused', `insufficient ${sellToken.symbol}: need ${inp.amountStr}, ` +
       `Safe holds ${formatUnits(onchain.balance, sellToken.decimals)}`);
   }
 
   const { appData, appDataHash } = buildCowAppData(inp.slippageBps);
-  const quoteJson = parseQuoteReply(await postCowJson(`${inp.cowBase}/quote`, {
-    sellToken: sellToken.address, buyToken: buyToken.address, from: inp.safe, receiver: inp.safe,
-    sellAmountBeforeFee: sellRaw.toString(), kind: 'sell', signingScheme: 'presign',
-    priceQuality: 'verified', appData, appDataHash,
-  }));
-  const q = quoteJson.quote;
-  const totalSellRaw = BigInt(q.sellAmount) + BigInt(q.feeAmount);
-  const quotedBuyRaw = BigInt(q.buyAmount);
-  const minBuyRaw = (quotedBuyRaw * BigInt(10_000 - inp.slippageBps)) / 10_000n;
+  const [allowance, rawQuote] = await Promise.all([
+    readAllowance(ep, sellToken.address, inp.safe, onchain.vaultRelayer),
+    postCowJson(`${inp.cowBase}/quote`, {
+      sellToken: sellToken.address, buyToken: buyToken.address, from: inp.safe, receiver: inp.safe,
+      sellAmountBeforeFee: sellRaw.toString(), kind: 'sell', signingScheme: 'presign',
+      priceQuality: 'verified', appData, appDataHash,
+    }),
+  ]);
+  const q = validateCowQuote(rawQuote, sellRaw, inp.slippageBps, appDataHash);
   const { orderDigest, orderUid } = computeCowOrderUid({
     domainSeparator: onchain.domainSeparator, sellToken: sellToken.address,
-    buyToken: buyToken.address, receiver: inp.safe, sellAmount: totalSellRaw,
-    buyAmount: minBuyRaw, validTo: q.validTo, appDataHash, feeAmount: 0n,
+    buyToken: buyToken.address, receiver: inp.safe, sellAmount: q.totalSellRaw,
+    buyAmount: q.minBuyRaw, validTo: q.validTo, appDataHash, feeAmount: 0n,
   });
 
-  const allowance = await readAllowance(ep, sellToken.address, inp.safe, onchain.vaultRelayer);
   const calls = buildCowSubCalls({
     sellToken: sellToken.address, vaultRelayer: onchain.vaultRelayer,
-    currentAllowance: allowance, requiredAllowance: totalSellRaw, orderUid,
+    currentAllowance: allowance, requiredAllowance: q.totalSellRaw, orderUid,
   });
   const safeTx = await packSwapCalls(ep, inp.chain, inp.chainId, inp.safe, calls);
   if (inp.outFile !== undefined) writeSwapBuilderFile(inp.outFile, inp.chainId, inp.safe, calls);
@@ -462,16 +537,17 @@ async function runTxSwap(values: Values, ctx: Context): Promise<Result> {
   const proposeVals = forwardProposeValues(values, safeTx, note);
   const orderPayload = {
     sellToken: sellToken.address, buyToken: buyToken.address, receiver: inp.safe,
-    sellAmount: totalSellRaw.toString(), buyAmount: minBuyRaw.toString(),
+    sellAmount: q.totalSellRaw.toString(), buyAmount: q.minBuyRaw.toString(),
     validTo: q.validTo, appData, appDataHash, feeAmount: '0', kind: 'sell',
     partiallyFillable: false, sellTokenBalance: 'erc20', buyTokenBalance: 'erc20',
-    signingScheme: 'presign', signature: '0x', from: inp.safe, quoteId: quoteJson.id,
+    signingScheme: 'presign', signature: '0x', from: inp.safe, quoteId: q.id,
   };
   const proposeRes = await submitSwapProposal({
     dryRun: inp.dryRun, cowBase: inp.cowBase, orderUid, orderPayload, proposeVals, ctx,
   });
   return formatSwapResult({
-    chain: inp.chain, safe: inp.safe, sellToken, buyToken, totalSellRaw, quotedBuyRaw, minBuyRaw,
+    chain: inp.chain, safe: inp.safe, sellToken, buyToken, totalSellRaw: q.totalSellRaw,
+    quotedBuyRaw: q.quotedBuyRaw, minBuyRaw: q.minBuyRaw,
     slippageBps: inp.slippageBps, validTo: q.validTo, vaultRelayer: onchain.vaultRelayer,
     orderDigest, orderUid, dryRun: inp.dryRun, proposeRes,
   });

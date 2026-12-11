@@ -35,6 +35,7 @@ type ParsedSubmission = {
 const VERIFY_TIMEOUT_MS = 10_000;
 const EXEC_TIMEOUT_MS = 30_000;
 const EXEC_MAX_BYTES = 8192;
+const KEY_CACHE_TTL_MS = 5 * 60_000;
 const API_KEY_KEYCHAIN_SERVICE = 'safe-cli-api-key';
 const DEFAULT_VERIFY_URL = 'https://api.safe.global/tx-service/eth/api/v1/about/';
 const OP_SPEC_RE = /^([A-Za-z0-9._-]+)\/([A-Za-z0-9._ -]+)$/;
@@ -45,7 +46,7 @@ const FILE_MODE = 0o600;
 const OPEN_TO_OTHERS = 0o077;
 const BACKENDS = new Set<ApiKeyBackend>(['keychain', 'onepassword', 'config']);
 
-let cachedKey: { path: string; mtimeMs: number; key: string } | undefined;
+let cachedKey: { path: string; mtimeMs: number; expiresAt: number; key: string } | undefined;
 
 const usage = (msg: string) => new CliError('usage', msg);
 const refused = (msg: string) => new CliError('refused', msg);
@@ -67,14 +68,17 @@ function authPointerPaths(): [string, string] {
   return [join(dir, 'auth.json'), join(dir, 'api-key-source.json')];
 }
 
-function apiKeySourcePath(): string {
-  const [primary, legacy] = authPointerPaths();
-  try {
-    closeSync(openSync(primary, constants.O_RDONLY | constants.O_NONBLOCK));
-    return primary;
-  } catch {
-    return legacy;
+function openPointerFd(): { fd: number; path: string } | null {
+  const flags = constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW;
+  for (const path of authPointerPaths()) {
+    try {
+      return { fd: openSync(path, flags), path };
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue;
+      throw usage(`cannot read ${path}: ${String(error)}`);
+    }
   }
+  return null;
 }
 
 function writeApiKeySource(source: ApiKeySource): void {
@@ -144,14 +148,9 @@ function parseSource(path: string, raw: string): ApiKeySource {
 }
 
 function readApiKeySource(): { source: ApiKeySource; path: string; mtimeMs: number } | null {
-  const path = apiKeySourcePath();
-  let fd: number;
-  try {
-    fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
-    throw usage(`cannot read ${path}: ${String(error)}`);
-  }
+  const opened = openPointerFd();
+  if (opened === null) return null;
+  const { fd, path } = opened;
   try {
     const stat = fstatSync(fd);
     if ((stat.mode & OPEN_TO_OTHERS) !== 0) {
@@ -199,23 +198,42 @@ function loadKeyFromSource(source: ApiKeySource, exec: ExecRunner, platform: str
   return key;
 }
 
-function cachedApiKeyFor(path: string, mtimeMs: number): string | undefined {
-  return cachedKey?.path === path && cachedKey.mtimeMs === mtimeMs ? cachedKey.key : undefined;
+function cachedApiKeyHit(): string | undefined {
+  if (cachedKey === undefined || Date.now() >= cachedKey.expiresAt) return undefined;
+  const [primary] = authPointerPaths();
+  if (cachedKey.path !== primary) {
+    try {
+      lstatSync(primary);
+      return undefined;
+    } catch { /* primary still absent */ }
+  }
+  try {
+    const st = lstatSync(cachedKey.path);
+    return !st.isSymbolicLink() && st.mtimeMs === cachedKey.mtimeMs ? cachedKey.key : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /** Reads the Safe API key from auth.json (Keychain or 1Password) when configured. */
 export function readStoredApiKey(
   exec: ExecRunner = defaultExec, platform: string = process.platform,
 ): string | undefined {
-  const entry = readApiKeySource();
-  if (entry === null) return undefined;
   const cacheable = exec === defaultExec && platform === process.platform;
   if (cacheable) {
-    const hit = cachedApiKeyFor(entry.path, entry.mtimeMs);
+    const hit = cachedApiKeyHit();
     if (hit !== undefined) return hit;
   }
+  const entry = readApiKeySource();
+  if (entry === null) {
+    cachedKey = undefined;
+    return undefined;
+  }
   const key = loadKeyFromSource(entry.source, exec, platform);
-  if (cacheable) cachedKey = { path: entry.path, mtimeMs: entry.mtimeMs, key };
+  if (cacheable) {
+    cachedKey = { path: entry.path, mtimeMs: entry.mtimeMs,
+      expiresAt: Date.now() + KEY_CACHE_TTL_MS, key };
+  }
   return key;
 }
 
@@ -315,11 +333,11 @@ function verifyResponseStatus(res: Response): VerifyReply {
 /** Verifies an API key live against /api/v1/about/ and extracts rate-limit quota headers. */
 export async function verifyApiKey(key: string, verifyUrl?: string): Promise<VerifyReply> {
   if (!TOKEN_RE.test(key)) return { ok: false, error: 'API key is not a valid bearer token.' };
-  const txBase = process.env.SAFE_TX_SERVICE_URL?.replace(/\/$/, '');
-  const url = verifyUrl ?? (txBase ? `${txBase}/api/v1/about/` : DEFAULT_VERIFY_URL);
+  const url = verifyUrl ?? DEFAULT_VERIFY_URL;
   try {
     const res = await fetch(url, {
       method: 'GET',
+      redirect: 'manual',
       headers: {
         Accept: 'application/json',
         Authorization: `Bearer ${key}`,
@@ -327,7 +345,9 @@ export async function verifyApiKey(key: string, verifyUrl?: string): Promise<Ver
       },
       signal: AbortSignal.timeout(VERIFY_TIMEOUT_MS),
     });
-    return verifyResponseStatus(res);
+    const reply = verifyResponseStatus(res);
+    await res.body?.cancel().catch(() => undefined);
+    return reply;
   } catch (error) {
     const msg = error instanceof Error ? error.message : String(error);
     return { ok: false, error: `could not reach Safe API: ${msg}` };

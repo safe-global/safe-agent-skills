@@ -52,6 +52,14 @@ test('encryptKey and decryptKey round-trip and reject wrong passphrase or tamper
   const tampered = { ...store, address: '0x000000000000000000000000000000000000dEaD' as const };
   assert.throws(() => decryptKey(tampered, PASS), /wrong passphrase/);
   assert.throws(() => encryptKey(key, 'too-short', 1024), /at least 12 characters/);
+  assert.throws(
+    () => decryptKey({ ...store, kdfParams: null as never }, PASS),
+    /invalid encrypted keystore format/,
+  );
+  assert.throws(
+    () => decryptKey({ ...store, cipherParams: null as never }, PASS),
+    /invalid encrypted keystore format/,
+  );
 });
 
 test('1Password helpers validate refs, pass secrets on stdin only, and read keys', () => {
@@ -99,6 +107,9 @@ test('macOS Keychain helpers validate names, refuse non-darwin, and refuse dupli
   writeKeychain('prod', key, exec, 'darwin');
   assert.equal(readKeychain('prod', exec, 'darwin'), key);
   assert.throws(() => { writeKeychain('prod', key, exec, 'darwin'); }, /already has proposer key/);
+  assert.throws(() => {
+    writeKeychain('prod2', '0xbad\nadd-generic-password', exec, 'darwin');
+  }, /32-byte 0x-prefixed hex/);
 });
 
 test('proposer new-key --encrypt and key-migrate --shred-source work end-to-end', async () => {

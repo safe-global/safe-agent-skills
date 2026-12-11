@@ -65,14 +65,16 @@ export const quote = (text: string) => cut(text, JSON.stringify);
 const isRevert = (error: RpcError) => error.code === 3 ||
   typeof error.data === 'string' || REVERT_RE.test(error.message);
 
-/** The body as text, or null when it has more than MAX_BODY_BYTES (the rest is not read). */
-async function readText(body: Response['body']): Promise<string | null> {
+/** The body as text, or null when it has more than maxBytes (the rest is not read). */
+export async function readText(
+  body: Response['body'], maxBytes = MAX_BODY_BYTES,
+): Promise<string | null> {
   const decoder = new TextDecoder();
   let text = '';
   let size = 0;
   for await (const chunk of body ?? []) {
     size += chunk.byteLength;
-    if (size > MAX_BODY_BYTES) return null;
+    if (size > maxBytes) return null;
     text += decoder.decode(chunk, { stream: true });
   }
   return text + decoder.decode();

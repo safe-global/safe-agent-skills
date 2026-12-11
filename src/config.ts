@@ -79,11 +79,13 @@ function checkFile(path: string, stat: Stats, strict: boolean): void {
 }
 
 /** The file and its mode; {} when it does not exist. strict: refuses a file open to others. */
-function readFile(path: string, strict: boolean): { config: Config; mode?: number } {
+function readFile(
+  path: string, strict: boolean,
+): { config: Config; mode?: number; mtimeMs?: number } {
   let fd: number;
   try {
-    // Not blocking: a FIFO at the path is refused by checkFile, not waited on.
-    fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK);
+    // Not blocking and no symlink following: a FIFO or symlink is refused, never waited on.
+    fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW);
   } catch (error) {
     const { code } = error as NodeJS.ErrnoException;
     if (code === 'ENOENT') return { config: {} };
@@ -92,7 +94,8 @@ function readFile(path: string, strict: boolean): { config: Config; mode?: numbe
   try {
     const stat = fstatSync(fd);
     checkFile(path, stat, strict);
-    return { config: parse(path, readFileSync(fd, 'utf8')), mode: stat.mode & 0o777 };
+    return { config: parse(path, readFileSync(fd, 'utf8')),
+      mode: stat.mode & 0o777, mtimeMs: stat.mtimeMs };
   } finally {
     closeSync(fd);
   }
@@ -118,11 +121,10 @@ export function config(): Config {
   if (loaded?.path === path && mtimeMs >= 0 && loaded.mtimeMs === mtimeMs) {
     return loaded.config;
   }
-  const next = readFile(path, true).config;
-  const freshMtime = currentMtime(path);
-  loaded = freshMtime !== null && freshMtime >= 0 ? { path, mtimeMs: freshMtime, config: next }
-    : undefined;
-  return next;
+  const read = readFile(path, true);
+  loaded = read.mtimeMs !== undefined
+    ? { path, mtimeMs: read.mtimeMs, config: read.config } : undefined;
+  return read.config;
 }
 
 /** The config for safe init. open: the mode of a file that others can open; init keeps its

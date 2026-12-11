@@ -235,6 +235,9 @@ export async function checkGuard(ep: RpcEndpoint, safe: Address, tx: Tx,
   signal?: AbortSignal): Promise<GuardCheck> {
   const guard = await slotAddress(ep, safe, GUARD_SLOT, { signal });
   if (guard === zeroAddress) return { guard: null, allowed: true, revertText: null };
+  if (await codeAt(ep, guard, signal) === '0x') {
+    return { guard, allowed: false, revertText: `guard ${guard} has no contract code` };
+  }
   const data = encodeFunctionData({
     abi: GUARD_CHECK_ABI, functionName: 'checkTransaction',
     args: [tx.to, tx.value, tx.data, tx.operation, 0n, 0n, 0n, zeroAddress,
@@ -249,21 +252,27 @@ export async function checkGuard(ep: RpcEndpoint, safe: Address, tx: Tx,
   return { guard, allowed: false, revertText: text };
 }
 
+const innerTarget = (to: Address, safe: Address, replaceZero: boolean): Address =>
+  (replaceZero && to === zeroAddress ? safe : to);
+
 /** Simulates each decoded inner call of a MultiSend batch to pinpoint which call reverts. */
 export async function pinpointBatch(ep: RpcEndpoint, safe: Address, tx: Tx, chain: string,
   signal?: AbortSignal): Promise<BatchPinpoint[]> {
-  if (tx.operation !== 1 || !BATCH_CONTRACTS.has(tx.to.toLowerCase())) return [];
+  const contract = BATCH_CONTRACTS.get(tx.to.toLowerCase());
+  if (tx.operation !== 1 || contract === undefined) return [];
   const decoded = decodeBatch(tx.data);
   if ('error' in decoded) return [];
   const steps: BatchPinpoint[] = [];
   const limit = Math.min(decoded.calls.length, PINPOINT_MAX);
+  const replaceZero = contract.version === '1.5.0';
   for (let i = 0; i < limit; i++) {
     const inner = decoded.calls[i];
     if (inner === undefined) break;
-    const innerTx: Tx = { to: inner.to, value: inner.value, data: inner.data,
+    const to = innerTarget(inner.to, safe, replaceZero);
+    const innerTx: Tx = { to, value: inner.value, data: inner.data,
       operation: inner.operation === 1 ? 1 : 0 };
     const sim = await simulateTx(ep, safe, innerTx, chain, signal);
-    steps.push({ index: i + 1, to: inner.to, success: sim.success, estimate: sim.estimate,
+    steps.push({ index: i + 1, to, success: sim.success, estimate: sim.estimate,
       revertText: sim.revertText });
   }
   return steps;
