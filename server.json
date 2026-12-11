@@ -13,7 +13,7 @@
       "registryType": "mcpb",
       "identifier": "https://github.com/safe-global/safe-agent-skills/releases/download/v1.1.0/safe-cli.mcpb",
       "version": "1.1.0",
-      "fileSha256": "2bee1dcac02eb7983c473b2341410276fd87819c5d3495a06680276c7df0c0af",
+      "fileSha256": "5eeeb15695f9a93bbb8d13f993e5527492b73082b51430621fb17481e48fb578",
       "transport": {
         "type": "stdio"
       }

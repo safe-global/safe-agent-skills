@@ -138,6 +138,8 @@ skill). The new registration has no expiry.
 
 ## CLI documentation
 
+- [Features](docs/features.md): complete overview of CLI commands, MCP 2.0 UI, vaults, CoW swaps,
+  and zero-npm distribution.
 - [Quickstart](docs/quickstart.md): install the CLI and send a first proposal.
 - [Commands](docs/cli/README.md): a page for each command, with its `--help` and examples.
 - [Examples](examples/): a contract upgrade, the same change on several chains, and an
