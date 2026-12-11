@@ -7,33 +7,66 @@ An agent reads Safe state, explains calldata and proposes transactions.
 
 ## Install
 
-Install the skills with one of these methods. You do not have to build or package them.
+Everything runs **100% locally on your machine** — no hosted MCP server sits between you and
+Safe{Wallet}, and no API key, private key, or passphrase ever enters chat. Pick the option that
+matches your AI client:
 
-- Any agent (Claude Code, Codex, Cursor, Antigravity and others):
+### 1. Claude Desktop (1-click, zero terminal)
+
+1. Download **`safe-cli.mcpb`** from
+   [GitHub Releases](https://github.com/safe-global/safe-agent-skills/releases) (or build it
+   locally from a checkout with `npm run mcpb`).
+2. Double-click `safe-cli.mcpb` to install the local **Safe{Labs} CLI** MCP 2.0 server and
+   interactive review UI in Claude Desktop.
+3. Restart Claude Desktop (`Cmd+Q`) and send: **`Start Safe onboarding`**.
+
+### 2. Claude Code (Plugin — installs skills + local MCP server)
+
+Type these commands in Claude Code:
+
+```text
+/plugin marketplace add safe-global/safe-agent-skills
+/plugin install safe@safe-agent-skills
+```
+
+This installs both the 4 skills (`safe:read-safe-state`, `safe:decode-and-explain`,
+`safe:propose-transaction`, `safe:register-delegate`) and the local `safe mcp --allow-writes`
+server automatically.
+
+### 3. Any Agent (Claude Desktop, Claude Code, Codex, Cursor, Antigravity, omp)
+
+- Skills only (zero build):
 
   ```sh
   npx skills add safe-global/safe-agent-skills
   ```
 
-- Claude Code, as a plugin. Type these commands in Claude Code:
+- Full local MCP 2.0 server + Safe{Labs} UI + skills from a checkout:
 
-  ```text
-  /plugin marketplace add safe-global/safe-agent-skills
-  /plugin install safe@safe-agent-skills
+  ```sh
+  bash scripts/install-agent.sh --target claude-desktop --allow-writes
   ```
 
-  The plugin adds the prefix `safe:` to the name of each skill, for example
-  `safe:read-safe-state`.
+  Supported targets: `claude-desktop`, `claude`, `antigravity`, `codex`, `omp`, or `all`.
 
-- By hand: copy a folder `skills/<name>/` into the skills folder of your agent.
+- By hand: copy a folder `skills/<name>/` into the skills folder of your agent. Each skill folder
+  holds the skill (`SKILL.md`), the CLI (`safe.mjs`) and `scripts/safe-api.sh`.
 
-Each skill folder holds the skill (`SKILL.md`), the CLI (`safe.mjs`) and
-`scripts/safe-api.sh`. Then:
+### First-time onboarding (zero secrets in chat)
 
-1. Install Node.js 24 or later.
-2. Give the skills an API key: export `SAFE_API_KEY` (see Setup), or save it once with
-   `node safe.mjs init` (run it in a skill folder). The CLI and `scripts/safe-api.sh` read the
-   saved key when `SAFE_API_KEY` is not set.
+Once installed, send **`Start Safe onboarding`** (or run `safe_onboard`) to walk through the 3
+local steps without pasting secrets into chat:
+
+1. **Safe API key** (`safe init --web`): saves and verifies your key from
+   [developer.safe.global](https://developer.safe.global) over a localhost-only `127.0.0.1`
+   handoff into macOS Keychain, 1Password, or `0600` config. (You can also export `SAFE_API_KEY`.)
+2. **Safe discovery**: lists Safes by owner address (`safe owner safes`) or saves a Safe address
+   directly, then inspects owners, threshold, nonce, balances, and queue locally.
+3. **Proposer setup** (`safe proposer setup`): creates a local vault-backed proposer key (macOS
+   Keychain or 1Password) and opens your browser wallet to sign the EIP-712 proposer
+   authorization. Owners always verify EIP-712 hashes and confirm/execute in Safe{Wallet}.
+
+Node.js 24 or later is required when running from a checkout or CLI skill folder.
 
 ## Boundary
 
