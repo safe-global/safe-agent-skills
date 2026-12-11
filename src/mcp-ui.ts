@@ -1,4 +1,5 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { closeSync, constants, fstatSync, openSync, readFileSync } from 'node:fs';
+import { isAbsolute } from 'node:path';
 import { getAddress, isAddress } from 'viem';
 import { currentAuthStatus } from './auth.ts';
 import { configForInit } from './config.ts';
@@ -178,10 +179,13 @@ export const MCP_PROMPTS: McpPrompt[] = [
   },
 ];
 
-function renderAppScriptHelpers(): string {
+function renderAppScriptHelpers(appToken: string): string {
   return [
     `const MARK = ${JSON.stringify(SAFE_SYMBOL_SVG)};`,
-    'const post = (m) => window.parent.postMessage(m, "*");',
+    `const APP_TOKEN = ${JSON.stringify(appToken)};`,
+    'const ALLOWED_HOSTS = new Set(["app.safe.global","developer.safe.global","explorer.cow.fi"]);',
+    'let hostOrigin = null;',
+    'const post = (m) => window.parent.postMessage(m, hostOrigin || "*");',
     'let rpcId = 1, lastInput = {}, lastRows = [], activeRow = 0, pendingCalls = new Map();',
     'let editAuth = false, discoveredSafes = [], genProposer = null, statusBanner = null;',
     'function callRpc(method, params) {',
@@ -190,7 +194,12 @@ function renderAppScriptHelpers(): string {
     '}',
     'const notify = (method, params) => post({ jsonrpc: "2.0", method, params });',
     'const esc = (s) => String(s ?? "").replaceAll("&","&amp;").replaceAll("<","&lt;")',
-    '  .replaceAll(">","&gt;").replaceAll("\\"","&quot;");',
+    '  .replaceAll(">","&gt;").replaceAll("\\"","&quot;").replaceAll("\'","&#39;");',
+    'function safeUrl(raw) {',
+    '  try { const u = new URL(String(raw || ""));',
+    '    return u.protocol === "https:" && ALLOWED_HOSTS.has(u.hostname) ? u.href : null;',
+    '  } catch { return null; }',
+    '}',
     'function applyTheme(ctx) {',
     '  if (ctx && (ctx.theme === "dark" || ctx.theme === "light")) {',
     '    document.documentElement.setAttribute("data-theme", ctx.theme);',
@@ -199,7 +208,9 @@ function renderAppScriptHelpers(): string {
     'function applyVars(vars) {',
     '  if (!vars) return;',
     '  for (const [k, v] of Object.entries(vars)) {',
-    '    document.documentElement.style.setProperty(k, v);',
+    '    if (typeof k === "string" && k.startsWith("--") && typeof v === "string") {',
+    '      document.documentElement.style.setProperty(k, v);',
+    '    }',
     '  }',
     '}',
     'function copyVal(val, btn) {',
@@ -209,7 +220,8 @@ function renderAppScriptHelpers(): string {
     'function walletUrl(prefix, safe, txHash, view) {',
     '  if (prefix && safe && txHash) {',
     '    return "https://app.safe.global/transactions/tx?safe=" +',
-    '      encodeURIComponent(prefix + ":" + safe) + "&id=multisig_" + safe + "_" + txHash;',
+    '      encodeURIComponent(prefix + ":" + safe) + "&id=" +',
+    '      encodeURIComponent("multisig_" + safe + "_" + txHash);',
     '  }',
     '  if (prefix && safe && view === "queue") {',
     '    return "https://app.safe.global/transactions/queue?safe=" +',
@@ -245,12 +257,12 @@ function renderAppScriptBrief(): string {
     '    const bals = ((u.balancesByChain && u.balancesByChain[c.chain]) || [])',
     '      .map((b) => esc(b.symbol) + ": " + esc(b.balance)).join(", ") || "0";',
     '    const url = walletUrl(pfx, safe, null, "home");',
-    '    return `<div class="ccard"><div class="hdr"><strong>${esc(c.chain)} (${c.chainId})` +',
-    '      `</strong><span class="meta">v${esc(c.version||"?")} · ${esc(c.threshold)}/` +',
-    '      `${c.ownerCount} owners · nonce ${esc(c.nonce)}</span></div>` +',
-    '      `<div class="meta">Guard: ${esc(c.guard||"none")} · Modules: ${c.moduleCount}` +',
-    '      ` · Pending: ${c.pendingCount ?? "n/a"} · Proposers: ` +',
-    '      `${c.proposerCount ?? "n/a"}</div>` +',
+    '    return `<div class="ccard"><div class="hdr"><strong>${esc(c.chain)} ` +',
+    '      `(${esc(c.chainId)})</strong><span class="meta">v${esc(c.version||"?")} · ` +',
+    '      `${esc(c.threshold)}/${esc(c.ownerCount)} owners · nonce ${esc(c.nonce)}</span></div>`+',
+    '      `<div class="meta">Guard: ${esc(c.guard||"none")} · Modules: ${esc(c.moduleCount)}`+',
+    '      ` · Pending: ${esc(c.pendingCount ?? "n/a")} · Proposers: ` +',
+    '      `${esc(c.proposerCount ?? "n/a"}</div>` +',
     '      `<div class="meta">Balances (untrusted): ${bals}</div>` +',
     '      `<div class="acts">` +',
     '      `<button data-qchain="${esc(c.chain)}" data-qsafe="${esc(safe)}">Queue</button>` +',
@@ -261,7 +273,7 @@ function renderAppScriptBrief(): string {
     '    `<span class="badge ${tone}">${lbl}</span></div>` + signalBanner(d) +',
     '    `<div class="hrow"><span>Safe</span><code>${esc(safe)}</code>` +',
     '    `<button data-copy="${esc(safe)}">Copy</button></div>` +',
-    '    `<div class="meta">Auth: ${esc(t.authSource||"none")} · API quota: ${qTxt}</div>` +',
+    '    `<div class="meta">Auth: ${esc(t.authSource||"none")} · API quota: ${esc(qTxt)}</div>` +',
     '    (cards || `<div class="meta">Not deployed on scanned chains.</div>`) +',
     '    `<div class="acts"><button id="backFleet">← Onboarding &amp; Fleet</button></div>`;',
     '}',
@@ -328,8 +340,9 @@ function renderAppScriptOnboard(): string {
     '}',
     'function renderFleet(d) {',
     '  const ob = (d && d.onboarding) || { step: 1 };',
-    '  const lbl = ob.step >= 3 ? "READY" : ("STEP " + ob.step + " / 3");',
-    '  const tone = ob.step >= 3 ? "success" : "warning";',
+    '  const stepNum = Number(ob.step) || 1;',
+    '  const lbl = stepNum >= 3 ? "READY" : ("STEP " + stepNum + " / 3");',
+    '  const tone = stepNum >= 3 ? "success" : "warning";',
     '  const msg = statusBanner ? `<div class="${statusBanner.ok?"okmsg":"alert"}">` +',
     '    `${esc(statusBanner.text)}</div>` : "";',
     '  return `<div class="hdr"><div class="title"><span class="brand-mark">${MARK}</span>` +',
@@ -357,8 +370,8 @@ function renderAppScriptOnboardWire(): string {
     '    const storage = (document.getElementById("obBackend") || {}).value || "config";',
     '    const target = (document.getElementById("obTarget") || {}).value || "";',
     '    const res = unpackTool(await callRpc("tools/call", {',
-    '      name: "safe_onboard_action",',
-    '      arguments: { action: "save_auth", apiKey, storage, target },',
+    '      name: "safe_onboard_action", arguments: { action: "save_auth",',
+    '        apiKey, storage, target, _appToken: APP_TOKEN },',
     '    }));',
     '    if (res.ok && res.fleet) {',
     '      editAuth = false; setStatus(true, res.message || "API key verified and saved.");',
@@ -368,9 +381,8 @@ function renderAppScriptOnboardWire(): string {
     '  const clipBtn = document.getElementById("obClip");',
     '  if (clipBtn) clipBtn.addEventListener("click", async () => {',
     '    setStatus(true, "Importing API key from clipboard...");',
-    '    const res = unpackTool(await callRpc("tools/call", {',
-    '      name: "safe_onboard_action", arguments: { action: "import_clipboard" },',
-    '    }));',
+    '    const res = unpackTool(await callRpc("tools/call", { name: "safe_onboard_action",',
+    '      arguments: { action: "import_clipboard", _appToken: APP_TOKEN } }));',
     '    if (res.ok && res.fleet) {',
     '      editAuth = false; setStatus(true, "API key imported from clipboard and cleared.");',
     '      render(res.fleet);',
@@ -396,9 +408,8 @@ function renderAppScriptOnboardWire(): string {
     '    const chain = (document.getElementById("qChain") || {}).value.trim();',
     '    const safe = (document.getElementById("qSafe") || {}).value.trim();',
     '    setStatus(true, "Saving Safe & loading brief...");',
-    '    const saved = unpackTool(await callRpc("tools/call", {',
-    '      name: "safe_onboard_action", arguments: { action: "save_safe", safe, chain },',
-    '    }));',
+    '    const saved = unpackTool(await callRpc("tools/call", { name: "safe_onboard_action",',
+    '      arguments: { action: "save_safe", safe, chain, _appToken: APP_TOKEN } }));',
     '    if (!saved.ok) {',
     '      setStatus(false, saved.error || "Invalid Safe address."); render(d); return;',
     '    }',
@@ -414,10 +425,9 @@ function renderAppScriptOnboardWire(): string {
     '    const chain = (document.getElementById("qChain") || {}).value.trim();',
     '    const safe = (document.getElementById("qSafe") || {}).value.trim();',
     '    setStatus(true, "Generating proposer key in local vault...");',
-    '    const res = unpackTool(await callRpc("tools/call", {',
-    '      name: "safe_onboard_action",',
-    '      arguments: { action: "new_proposer", storage, target, chain, safe },',
-    '    }));',
+    '    const res = unpackTool(await callRpc("tools/call", { name: "safe_onboard_action",',
+    '      arguments: { action: "new_proposer", storage, target, chain, safe,',
+    '        _appToken: APP_TOKEN } }));',
     '    if (res.ok) {',
     '      genProposer = res;',
     '      setStatus(true, "Key stored in " + storage + ". Add proposer in Safe{Wallet}.");',
@@ -566,8 +576,10 @@ function renderAppScriptMain(): string {
     '    const body = r && r.result && r.result.structuredContent;',
     '    render(body && body.data ? body.data : (body || { error: "Queue load failed" }));',
     '  });',
-    '  root.querySelectorAll("[data-open]").forEach((b) => b.addEventListener("click", () =>',
-    '    callRpc("ui/open-link", { url: b.getAttribute("data-open") })));',
+    '  root.querySelectorAll("[data-open]").forEach((b) => b.addEventListener("click", () => {',
+    '    const u = safeUrl(b.getAttribute("data-open"));',
+    '    if (u) callRpc("ui/open-link", { url: u });',
+    '  }));',
     '  root.querySelectorAll("[data-qchain]").forEach((b) => {',
     '    b.addEventListener("click", async () => {',
     '      const chain = b.getAttribute("data-qchain"), safe = b.getAttribute("data-qsafe");',
@@ -582,7 +594,8 @@ function renderAppScriptMain(): string {
     '  if (propBtn) propBtn.addEventListener("click", () => {',
     '    const t = (d && d.trusted) || d || {};',
     '    if (!t.safeTxHash) return;',
-    '    const args = Object.assign({}, lastInput, { "expect-hash": t.safeTxHash });',
+    '    const args = Object.assign({}, lastInput,',
+    '      { "expect-hash": t.safeTxHash, _appToken: APP_TOKEN });',
     '    delete args["dry-run"]; delete args.yes;',
     '    if (t.nonce != null) args.nonce = String(t.nonce);',
     '    callRpc("tools/call", { name: "safe_tx_propose_confirm", arguments: args });',
@@ -600,11 +613,14 @@ function renderAppScriptMain(): string {
     '  notify("ui/notifications/size-changed", { height: document.body.scrollHeight + 14 });',
     '}',
     'window.addEventListener("message", (ev) => {',
+    '  if (ev.source !== window.parent) return;',
+    '  if (hostOrigin !== null && ev.origin !== hostOrigin) return;',
     '  const m = ev.data; if (!m || m.jsonrpc !== "2.0") return;',
     '  if (m.id && pendingCalls.has(m.id)) {',
     '    pendingCalls.get(m.id)(m); pendingCalls.delete(m.id);',
     '  }',
     '  if (m.result && m.result.hostContext) {',
+    '    if (hostOrigin === null && ev.origin && ev.origin !== "null") hostOrigin = ev.origin;',
     '    const hc = m.result.hostContext; applyTheme(hc);',
     '    applyVars(hc.styles && hc.styles.variables); notify("ui/notifications/initialized", {});',
     '  }',
@@ -627,8 +643,11 @@ function renderAppScriptMain(): string {
   ].join('\n');
 }
 
-function renderReviewAppHtml(): string {
-  return [
+let cachedReviewHtml: { token: string; html: string } | undefined;
+
+function renderReviewAppHtml(appToken = ''): string {
+  if (cachedReviewHtml?.token === appToken) return cachedReviewHtml.html;
+  const html = [
     '<!doctype html><html lang="en"><head><meta charset="utf-8">',
     '<title>Safe{Labs} — Review UI</title><style>',
     SAFE_LABS_TOKENS_CSS,
@@ -688,11 +707,13 @@ function renderReviewAppHtml(): string {
     '  text-transform:uppercase}',
     'button.pri:hover{background:var(--mint-400)}',
     '</style></head><body><div id="root">Loading Safe Review UI...</div>',
-    `<script>\n${renderAppScriptHelpers()}\n${renderAppScriptBrief()}\n` +
+    `<script>\n${renderAppScriptHelpers(appToken)}\n${renderAppScriptBrief()}\n` +
       `${renderAppScriptOnboard()}\n${renderAppScriptOnboardWire()}\n` +
       `${renderAppScriptViews()}\n${renderAppScriptSwap()}\n${renderAppScriptMain()}\n` +
       '</script></body></html>',
   ].join('\n');
+  cachedReviewHtml = { token: appToken, html };
+  return html;
 }
 
 /** Aggregates local auth status, onboarding state, and default Safe. */
@@ -705,10 +726,21 @@ export function readFleetJson(): string {
   }, null, 2);
 }
 
-function loadReviewHtml(): string {
+const MAX_UI_HTML_BYTES = 512 * 1024;
+
+function loadReviewHtml(appToken = ''): string {
   const override = process.env.SAFE_MCP_APP_HTML;
-  if (override && existsSync(override)) return readFileSync(override, 'utf8');
-  return renderReviewAppHtml();
+  if (override && isAbsolute(override)) {
+    let fd: number | undefined;
+    try {
+      fd = openSync(override, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW);
+      const stat = fstatSync(fd);
+      if (stat.isFile() && stat.size <= MAX_UI_HTML_BYTES) return readFileSync(fd, 'utf8');
+    } catch { /* fall back to built-in UI */ } finally {
+      if (fd !== undefined) closeSync(fd);
+    }
+  }
+  return renderReviewAppHtml(appToken);
 }
 
 async function readSafeTemplateResource(
@@ -764,10 +796,10 @@ function readStaticSafeResource(uri: string): string | null {
 
 /** Reads an MCP resource (`ui://...` or `safe://...`). */
 export async function readMcpResource(
-  uri: string, runner: McpRunner,
+  uri: string, runner: McpRunner, appToken = '',
 ): Promise<{ contents: { uri: string; mimeType: string; text: string }[] } | { error: string }> {
   if (uri === REVIEW_APP_URI || uri === LEGACY_APP_URI) {
-    return { contents: [{ uri, mimeType: REVIEW_APP_MIME, text: loadReviewHtml() }] };
+    return { contents: [{ uri, mimeType: REVIEW_APP_MIME, text: loadReviewHtml(appToken) }] };
   }
   const staticText = readStaticSafeResource(uri);
   if (staticText !== null) {
@@ -776,14 +808,27 @@ export async function readMcpResource(
   return readSafeTemplateResource(uri, runner);
 }
 
+const DIGITS_RE = /^[0-9]{1,78}$/;
+const CHAINS_CSV_RE = /^[a-z0-9_-]{1,24}(,[a-z0-9_-]{1,24})*$/;
 const argStr = (args: Record<string, unknown>, key: string) =>
   (typeof args[key] === 'string' ? args[key].trim() : '');
 
+function validSafeUrl(raw: string): string | null {
+  try {
+    const u = new URL(raw);
+    return u.protocol === 'https:' && u.hostname === 'app.safe.global' ? u.href : null;
+  } catch {
+    return null;
+  }
+}
+
 const PROMPT_BUILDERS: Record<string, (a: Record<string, unknown>) => string | null> = {
   onboard: (args) => {
-    const safe = argStr(args, 'safe');
+    const safeRaw = argStr(args, 'safe');
     const chain = argStr(args, 'chain');
-    const target = safe === '' ? 'the user Safe' : `Safe ${safe}`;
+    if (safeRaw !== '' && !isAddress(safeRaw, { strict: false })) return null;
+    if (chain !== '' && !CHAIN_RE.test(chain)) return null;
+    const target = safeRaw === '' ? 'the user Safe' : `Safe ${getAddress(safeRaw)}`;
     const scope = chain === '' ? '' : ` on ${chain}`;
     return [
       `Onboard the user to Safe CLI for ${target}${scope} using the agent-native zero-leak flow:`,
@@ -795,8 +840,9 @@ const PROMPT_BUILDERS: Record<string, (a: Record<string, unknown>) => string | n
     ].join('\n');
   },
   'review-queue': (args) => {
-    const [chain, safe] = [argStr(args, 'chain'), argStr(args, 'safe')];
-    if (chain === '' || safe === '') return null;
+    const [chain, safeRaw] = [argStr(args, 'chain'), argStr(args, 'safe')];
+    if (!CHAIN_RE.test(chain) || !isAddress(safeRaw, { strict: false })) return null;
+    const safe = getAddress(safeRaw);
     return [
       `Review pending transactions for Safe ${safe} on ${chain}:`,
       `1. Read safe://${chain}/${safe}/brief and run safe_queue with simulate=true.`,
@@ -805,29 +851,32 @@ const PROMPT_BUILDERS: Record<string, (a: Record<string, unknown>) => string | n
     ].join('\n');
   },
   'prepare-transfer': (args) => {
-    const [chain, safe, to, amount] = [
+    const [chain, safeRaw, toRaw, amount] = [
       argStr(args, 'chain'), argStr(args, 'safe'), argStr(args, 'to'), argStr(args, 'amount'),
     ];
-    if ([chain, safe, to, amount].includes('')) return null;
+    if (!CHAIN_RE.test(chain) || !isAddress(safeRaw, { strict: false }) ||
+      !isAddress(toRaw, { strict: false }) || !DIGITS_RE.test(amount)) return null;
     return [
-      `Prepare a transfer of ${amount} wei from Safe ${safe} on ${chain} to ${to}:`,
+      `Prepare a transfer of ${amount} wei from Safe ${getAddress(safeRaw)} on ${chain} to ` +
+        `${getAddress(toRaw)}:`,
       '1. Build the transfer with safe_tx_transfer and simulate/verify it.',
       '2. Propose via safe_tx_propose and present EIP-712 hashes for human sign-off.',
     ].join('\n');
   },
   'audit-governance': (args) => {
-    const [safe, chains] = [argStr(args, 'safe'), argStr(args, 'chains')];
-    if (safe === '') return null;
+    const [safeRaw, chains] = [argStr(args, 'safe'), argStr(args, 'chains')];
+    if (!isAddress(safeRaw, { strict: false })) return null;
+    if (chains !== '' && !CHAINS_CSV_RE.test(chains)) return null;
     const scope = chains === '' ? 'all deployed chains' : `chains: ${chains}`;
     return [
-      `Audit Safe governance for ${safe} across ${scope}:`,
+      `Audit Safe governance for ${getAddress(safeRaw)} across ${scope}:`,
       '1. Run safe_brief and safe_status to inspect owners, threshold, modules, and guards.',
       '2. Run safe_proposer_list on each active chain to inspect registered delegates.',
     ].join('\n');
   },
   'verify-hardware-tx': (args) => {
-    const url = argStr(args, 'url');
-    if (url === '') return null;
+    const url = validSafeUrl(argStr(args, 'url'));
+    if (url === null) return null;
     return [
       `Verify Safe{Wallet} URL before hardware-wallet signing: ${url}`,
       '1. Call safe_tx_verify with url and compare domainHash, messageHash, and safeTxHash.',

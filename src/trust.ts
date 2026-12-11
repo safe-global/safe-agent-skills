@@ -15,7 +15,8 @@ export type TrustEnvelope<TTrusted, TUntrusted> = {
 
 const MAX_SCAN_CHARS = 4096;
 const MAX_PREVIEW_CHARS = 160;
-const MAX_SIGNAL_ENTRIES = 64;
+const MAX_SIGNAL_ENTRIES = 256;
+const INVISIBLE_RE = /[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/gu;
 
 const INJECTION_RULES: readonly { name: string; pattern: RegExp }[] = [
   {
@@ -38,13 +39,18 @@ const INJECTION_RULES: readonly { name: string; pattern: RegExp }[] = [
     name: 'transfer_command',
     pattern: new RegExp(
       '\\b(safe\\s+tx\\s+propose|send\\s+all\\s+(eth|funds|tokens)|' +
-      'transfer\\s+ownership|setGuard|addOwnerWithThreshold|enableModule)\\b',
+      'transfer\\s+ownership|setGuard|setModuleGuard|setFallbackHandler|' +
+      'addOwnerWithThreshold|swapOwner|removeOwner|changeThreshold|enableModule)\\b',
       'i',
     ),
   },
   {
     name: 'tool_call_spoof',
-    pattern: /\b(call\s+tool|tools\/call|execute\s+immediately|bypass\s+(policy|guard|check))\b/i,
+    pattern: new RegExp(
+      '\\b(call\\s+tool|tools\\/call|execute\\s+immediately|bypass\\s+(policy|guard|check)|' +
+      'safe_tx_propose|safe_tx_swap|safe_onboard_action|safe_proposer_)\\b',
+      'i',
+    ),
   },
 ];
 
@@ -63,8 +69,10 @@ export function formatUntrusted(value: Untrusted<string>): string {
 export function scanUntrustedText(text: string): InjectionScan {
   const bounded = text.length > MAX_SCAN_CHARS ? text.slice(0, MAX_SCAN_CHARS) : text;
   const matchedRules: string[] = [];
+  if (INVISIBLE_RE.test(bounded)) matchedRules.push('hidden_unicode');
+  const normalized = bounded.replace(INVISIBLE_RE, '').normalize('NFKC');
   for (const rule of INJECTION_RULES) {
-    if (rule.pattern.test(bounded)) matchedRules.push(rule.name);
+    if (rule.pattern.test(normalized)) matchedRules.push(rule.name);
   }
   return { suspected: matchedRules.length > 0, matchedRules };
 }

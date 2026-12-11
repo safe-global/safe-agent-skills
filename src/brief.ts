@@ -1,4 +1,8 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import {
+  closeSync, existsSync, fchmodSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync,
+  rmSync, writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import type { Address } from 'viem';
 import { currentAuthStatus } from './auth.ts';
@@ -20,6 +24,7 @@ const MAX_LIMIT = 25;
 const DEADLINE_MS = 30_000;
 const CACHE_TTL_MS = 24 * 3600 * 1000;
 const MAX_CACHED_SAFES = 64;
+const BALANCE_RE = /^[0-9]{1,78}$/;
 
 export type BriefChainSnapshot = {
   chain: string;
@@ -90,16 +95,24 @@ const rowsOf = (body: unknown, limit: number): unknown[] =>
   (isObject(body) && Array.isArray(body.results)
     ? (body.results as unknown[]).slice(0, limit) : []);
 
+const validBalance = (v: unknown) => (typeof v === 'string' && BALANCE_RE.test(v) ? v : '0');
+
 function extractBalances(body: unknown, limit: number) {
   const out: { symbol: Untrusted<string>; balance: string }[] = [];
   for (const row of rowsOf(body, limit)) {
     if (!isObject(row)) continue;
     const tok = isObject(row.token) ? row.token : null;
     const sym = typeof tok?.symbol === 'string' && tok.symbol !== '' ? tok.symbol : 'NATIVE';
-    const bal = typeof row.balance === 'string' ? row.balance : '0';
-    out.push({ symbol: asUntrusted(sym), balance: bal });
+    out.push({ symbol: asUntrusted(sym), balance: validBalance(row.balance) });
   }
   return out;
+}
+
+function pendingNoteOf(row: Record<string, unknown>): string {
+  for (const k of ['notes', 'originName', 'origin']) {
+    if (typeof row[k] === 'string') return row[k];
+  }
+  return '';
 }
 
 function extractPending(body: unknown, limit: number) {
@@ -109,8 +122,7 @@ function extractPending(body: unknown, limit: number) {
     const nonce = typeof row.nonce === 'string' || typeof row.nonce === 'number'
       ? String(row.nonce) : '?';
     const hash = typeof row.safeTxHash === 'string' ? row.safeTxHash : '';
-    const origin = typeof row.origin === 'string' ? row.origin : '';
-    out.push({ nonce, safeTxHash: hash, note: asUntrusted(origin) });
+    out.push({ nonce, safeTxHash: hash, note: asUntrusted(pendingNoteOf(row)) });
   }
   return out;
 }
@@ -119,8 +131,9 @@ async function safeGet(chain: string, path: string, signal: AbortSignal): Promis
   try {
     const reply = await call(chain, 'GET', path, undefined, signal);
     return reply.status >= 200 && reply.status < 300 ? reply.body : null;
-  } catch {
-    return null;
+  } catch (error) {
+    if (error instanceof CliError) return null;
+    throw error;
   }
 }
 
@@ -236,10 +249,21 @@ function writeCachedChains(dir: string, safe: Address, chains: string[], now: nu
   const entries = Object.entries(store);
   const trimmed = entries.length > MAX_CACHED_SAFES
     ? Object.fromEntries(entries.slice(entries.length - MAX_CACHED_SAFES)) : store;
+  const tmp = join(dir, `.brief-chains.${randomUUID()}.tmp`);
   try {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
-    writeFileSync(path, `${JSON.stringify(trimmed)}\n`, { mode: 0o600 });
-  } catch { /* non-fatal cache write */ }
+    const fd = openSync(tmp, 'wx', 0o600);
+    try {
+      fchmodSync(fd, 0o600);
+      writeFileSync(fd, `${JSON.stringify(trimmed)}\n`);
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
+    renameSync(tmp, path);
+  } catch {
+    rmSync(tmp, { force: true });
+  }
 }
 
 function pickSlugs(

@@ -20,6 +20,7 @@ export const ONBOARD_ACTION_SCHEMA = {
     target: { type: 'string', description: 'Keychain account name or 1Password Vault/Title.' },
     safe: { type: 'string', description: 'Safe address (0x...).' },
     chain: { type: 'string', description: 'Chain slug (e.g. base, eth, sep).' },
+    _appToken: { type: 'string', description: 'Session token injected into the MCP App UI.' },
   },
   required: ['action'],
   additionalProperties: false as const,

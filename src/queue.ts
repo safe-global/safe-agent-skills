@@ -20,6 +20,7 @@ import { CONFIG_URL, fieldText, isObject, quote } from './rpc.ts';
 import type { RpcEndpoint } from './rpc.ts';
 import { address, connect, isHex, rpcOption, simulateTx } from './simulate.ts';
 import { collectSecuritySignals } from './trust.ts';
+import type { SecuritySignal } from './trust.ts';
 
 const CHAIN_DEADLINE_MS = 120_000;
 const SIM_DEADLINE_MS = 20_000;
@@ -56,7 +57,7 @@ type RowSim = { success: boolean; estimate: string; revertText: string | null;
  * safeTxHash; tokens and names: by address, from the service. */
 export type Row = Head & { hashMatches: boolean; decoded: Node | null; tokens: Shown['tokens'];
   names: Shown['names']; safeChanges: string[] | null; risks: string[] | null;
-  warnings: string[]; simulation?: RowSim };
+  securitySignals?: SecuritySignal[]; warnings: string[]; simulation?: RowSim };
 type Read = { target: Target; rows: Row[] };
 
 const STATE_TEXT: Record<State, (r: Row) => string> = {
@@ -151,37 +152,65 @@ const decodeWarnings = (found: Found) => [
     'and not checked against their data; each says so']),
   ...(found.mismatch ? [MISMATCH] : [])];
 
-function injectionWarnings(
-  note: string | null, names: Shown['names'], tokens: Shown['tokens'],
-): string[] {
+function nodeOwnEntries(
+  node: Node, entries: [string, string | null | undefined][],
+): void {
+  const external = node.paramNames !== 'local ABI';
+  if (external && node.method !== null) entries.push(['decoded.method', node.method]);
+  for (const p of node.parameters) {
+    if (external) entries.push(['decoded.param', p.name]);
+    if (typeof p.value === 'string') entries.push([`decoded.arg:${p.name}`, p.value]);
+  }
+}
+
+function decodeTextEntries(
+  node: Node | null, entries: [string, string | null | undefined][], depth = 0,
+): void {
+  if (node === null || depth > 8) return;
+  nodeOwnEntries(node, entries);
+  for (const child of node.calls ?? []) decodeTextEntries(child, entries, depth + 1);
+  if (node.nested !== null) decodeTextEntries(node.nested.call, entries, depth + 1);
+}
+
+function rowSecuritySignals(
+  note: string | null, names: Shown['names'], tokens: Shown['tokens'], decoded: Node | null,
+  sim?: RowSim,
+): SecuritySignal[] {
   const entries: [string, string | null | undefined][] = [['note', note]];
   for (const [addr, name] of Object.entries(names)) entries.push([`name:${addr}`, name]);
   for (const [addr, tok] of Object.entries(tokens)) {
     entries.push([`token.symbol:${addr}`, tok.symbol]);
   }
-  return collectSecuritySignals(entries).map(
-    (s) => `Possible prompt-injection in external ${s.field} (${s.rules.join(', ')})`,
-  );
+  decodeTextEntries(decoded, entries);
+  if (sim !== undefined) {
+    if ('error' in sim) entries.push(['simulation.error', sim.error]);
+    else entries.push(['simulation.revertText', sim.revertText]);
+  }
+  return collectSecuritySignals(entries);
 }
+
+const signalWarnings = (signals: SecuritySignal[]) => signals.map(
+  (s) => `Possible prompt-injection in external ${s.field} (${s.rules.join(', ')})`,
+);
 
 async function rowOf(c: Chain, p: Parsed, others: Parsed[]): Promise<Row> {
   const head = headOf(c, p, others);
   const mismatch = hashCheck(c, p.f);
   const refund = refundWarning(p.f.refund);
   if (mismatch !== null) {
-    const inj = injectionWarnings(head.note, {}, {});
+    const signals = rowSecuritySignals(head.note, {}, {}, null);
     return { ...head, hashMatches: false, decoded: null, tokens: {}, names: {},
-      safeChanges: null, risks: null, warnings: [
+      safeChanges: null, risks: null, securitySignals: signals, warnings: [
         `${mismatch}. It is not decoded: do not confirm it before you know why.`, ...refund,
-        ...inj] };
+        ...signalWarnings(signals)] };
   }
   const found = newFound();
   const decoded = await decodeTx(c, p.f.tx, found);
-  const inj = injectionWarnings(head.note, found.names, found.tokens);
+  const signals = rowSecuritySignals(head.note, found.names, found.tokens, decoded);
   return { ...head, hashMatches: true, decoded, tokens: found.tokens, names: found.names,
     safeChanges: [...safeChanges(p.f.tx, c.safe, c.trusted), ...found.safeChanges],
-    risks: [...risks(p.f.tx), ...found.risks],
-    warnings: [...refund, ...decodeWarnings(found), ...inj] };
+    risks: [...risks(p.f.tx), ...found.risks], securitySignals: signals,
+    warnings: [...refund, ...decodeWarnings(found), ...signalWarnings(signals)] };
 }
 
 async function get<T>(c: { chain: string; signal: AbortSignal }, path: string): Promise<T> {
@@ -330,7 +359,8 @@ function resultOf(safe: Address, hash: Hex | undefined, reads: Read[], absent: s
     : `Safe ${safe}: the transaction ${hash} on ${on}.`;
   const footer = [...(emptyOn.length > 0 ? [`Empty queue on: ${emptyOn.join(', ')}`] : []),
     ...(absent.length > 0 ? [`Absent on: ${absent.join(', ')}`] : [])];
-  return { data: { safe, rows, emptyOn, absent },
+  const securitySignals = rows.flatMap((r) => r.securitySignals ?? []);
+  return { data: { safe, rows, emptyOn, absent, securitySignals },
     text: [head, ...rows.flatMap((r) => ['', ...rowLines(r)]),
       ...(footer.length > 0 ? ['', ...footer] : [])] };
 }
@@ -355,6 +385,11 @@ async function simulateRows(target: Target, safe: Address, rows: Row[],
         revertText: s.revertText, targetHasCode: s.targetHasCode };
     } catch (error) {
       r.simulation = { error: messageOf(error) };
+    }
+    const simSigs = rowSecuritySignals(null, {}, {}, null, r.simulation);
+    if (simSigs.length > 0) {
+      r.securitySignals = [...(r.securitySignals ?? []), ...simSigs];
+      r.warnings = [...r.warnings, ...signalWarnings(simSigs)];
     }
   }
 }

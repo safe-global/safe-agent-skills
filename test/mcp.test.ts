@@ -301,3 +301,28 @@ test('safe_onboard_action is app-only and handles save_safe and new_proposer', a
   }, COMMANDS, false, mockRunner);
   assert.equal((bad?.result as { isError: boolean }).isError, true);
 });
+
+test('MCP enforces _appToken on app-only tools and blocks flag injection and export --out',
+  async () => {
+    const token = 'session_secret_token_abc';
+    const noTok = await handleMcpMessage({
+      jsonrpc: '2.0', id: 301, method: 'tools/call',
+      params: { name: 'safe_onboard_action', arguments: { action: 'save_safe', safe: '0x1' } },
+    }, COMMANDS, true, runner, { appToken: token });
+    assert.equal((noTok?.error as { code: number }).code, -32602);
+
+    const injected = await handleMcpMessage({
+      jsonrpc: '2.0', id: 302, method: 'tools/call',
+      params: { name: 'safe_status', arguments: { safe: '0x1', 'help=true': true } },
+    }, COMMANDS, false, runner, { appToken: token });
+    assert.equal((injected?.error as { code: number }).code, -32602);
+
+    const exportOut = await handleMcpMessage({
+      jsonrpc: '2.0', id: 303, method: 'tools/call',
+      params: {
+        name: 'safe_export_setup',
+        arguments: { safe: '0x0000000000000000000000000000000000000001', out: '/tmp/x' },
+      },
+    }, COMMANDS, false, runner, { allTools: true, appToken: token });
+    assert.equal((exportOut?.error as { code: number }).code, -32602);
+  });

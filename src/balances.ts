@@ -8,6 +8,7 @@ import { lookup } from './lookup.ts';
 import { chainIdOf, given } from './propose.ts';
 import { isObject, quote } from './rpc.ts';
 import { address } from './simulate.ts';
+import { collectSecuritySignals } from './trust.ts';
 
 type BalanceEntry = {
   tokenAddress: Address | null;
@@ -201,11 +202,22 @@ async function balances(values: Values): Promise<Result> {
   const { targets, absent } = await targetsOf(values, safe);
   const chains: ChainBalances[] = [];
   for (const target of targets) chains.push(await readChain(target, safe, query));
+  const scanEntries: [string, string | null | undefined][] = [];
+  for (const c of chains) {
+    for (const b of c.balances) {
+      if (b.native) continue;
+      scanEntries.push([`${c.chain}:token.symbol`, b.symbol]);
+      scanEntries.push([`${c.chain}:token.name`, b.name]);
+    }
+  }
+  const securitySignals = collectSecuritySignals(scanEntries);
+  const sigLines = securitySignals.length > 0
+    ? [`WARNING Possible prompt-injection in ${securitySignals.length} token field(s)`] : [];
   const head = `Safe ${safe}: balances on ${chains.length} chain(s).`;
   const footer = absent.length > 0 ? ['', `Absent on: ${absent.join(', ')}`] : [];
   return {
-    data: { safe, chains, absent },
-    text: [head, ...chains.flatMap((c) => ['', ...chainLines(c)]), ...footer],
+    data: { safe, chains, absent, securitySignals },
+    text: [head, ...sigLines, ...chains.flatMap((c) => ['', ...chainLines(c)]), ...footer],
   };
 }
 
