@@ -47,7 +47,7 @@ server automatically.
 
 ### 4. Any Agent (Skills only or checkout)
 
-- Skills only (zero build):
+- Skills only:
 
   ```sh
   npx skills add safe-global/safe-agent-skills
@@ -56,25 +56,23 @@ server automatically.
 - From a git checkout:
 
   ```sh
-  bash scripts/install-agent.sh --target claude-desktop --allow-writes
+  npm ci && npm run build && npm run mcpb
   ```
-
-- By hand: copy a folder `skills/<name>/` into the skills folder of your agent. Each skill folder
-  holds the skill (`SKILL.md`), the CLI (`safe.mjs`) and `scripts/safe-api.sh`.
 
 ### First-time onboarding (zero secrets in chat)
 
 Once installed, send **`Start Safe onboarding`** (or run `safe_onboard`) to walk through the 3
-local steps without pasting secrets into chat:
+local steps inline in chat without pasting secrets into chat:
 
-1. **Safe API key** (`safe init --web`): saves and verifies your key from
-   [developer.safe.global](https://developer.safe.global) over a localhost-only `127.0.0.1`
-   handoff into macOS Keychain, 1Password, or `0600` config. (You can also export `SAFE_API_KEY`.)
+1. **Safe API key**: paste and verify your key from
+   [developer.safe.global](https://developer.safe.global) inside the local MCP App card (or via
+   `safe init --from-clipboard` / `safe init` / `SAFE_API_KEY`) into macOS Keychain, 1Password, or
+   `0600` config.
 2. **Safe discovery**: lists Safes by owner address (`safe owner safes`) or saves a Safe address
    directly, then inspects owners, threshold, nonce, balances, and queue locally.
-3. **Proposer setup** (`safe proposer setup`): creates a local vault-backed proposer key (macOS
-   Keychain or 1Password) and opens your browser wallet to sign the EIP-712 proposer
-   authorization. Owners always verify EIP-712 hashes and confirm/execute in Safe{Wallet}.
+3. **Proposer setup**: generates a local vault-backed proposer key (macOS Keychain or 1Password)
+   and opens Safe{Wallet} `Settings → Setup → Proposers` so an owner authorizes it. Owners always
+   verify EIP-712 hashes and confirm/execute in Safe{Wallet}.
 
 Node.js 24 or later is required when running from a checkout or CLI skill folder.
 
@@ -87,7 +85,7 @@ your AI handles setup and opens the 3-step Safe{Labs} onboarding card:
 Set up the official Safe{Labs} local CLI and MCP server from https://github.com/safe-global/safe-agent-skills.
 
 Follow these rules:
-1. Prefer the zero-npm GitHub Release installer (`curl -fsSL https://github.com/safe-global/safe-agent-skills/releases/latest/download/install.sh | bash`) or the 1-click `safe-cli.mcpb` release asset. If no release is published yet, clone the repo into ~/.safe-agent-skills, run `npm ci && npm run build && npm run mcpb`, and run `bash scripts/install-agent.sh --target claude-desktop --allow-writes`.
+1. Prefer the zero-npm GitHub Release installer (`curl -fsSL https://github.com/safe-global/safe-agent-skills/releases/latest/download/install.sh | bash`) or the 1-click `safe-cli.mcpb` release asset. If no release is published yet, clone the repo into ~/.safe-agent-skills, run `npm ci && npm run build && npm run mcpb`, and open `dist/safe-cli.mcpb` (or point Claude Desktop's `mcpServers.safe` at `dist/safe.mjs mcp --allow-writes`).
 2. If you do not have access to my macOS terminal, do not explain internals — just give me ONE single Terminal command (or the direct `safe-cli.mcpb` link to double-click), then tell me to restart Claude Desktop (Cmd+Q) if needed and reply "ready".
 3. Once the `safe` MCP server is connected, immediately call `safe_onboard` to open the 3-step Safe{Labs} onboarding card (Safe API key in Keychain/1Password, Safe discovery, and optional vault-backed proposer setup).
 4. Never ask me to paste an API key, private key, or passphrase into chat, and never write a custom MCP server.
@@ -141,7 +139,7 @@ skill). The new registration has no expiry.
 - [Features](docs/features.md): complete overview of CLI commands, MCP 2.0 UI, vaults, CoW swaps,
   and zero-npm distribution.
 - [Quickstart](docs/quickstart.md): install the CLI and send a first proposal.
-- [Commands](docs/cli/README.md): a page for each command, with its `--help` and examples.
+- [Commands](docs/cli-reference.md): complete CLI reference with `--help` output and exit codes.
 - [Examples](examples/): a contract upgrade, the same change on several chains, and an
   approve-and-deposit batch, as Transaction Builder files.
 

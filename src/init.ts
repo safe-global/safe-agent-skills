@@ -2,9 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { addAbortSignal } from 'node:stream';
 import { getAddress, isAddress } from 'viem';
 import type { Address } from 'viem';
-import {
-  clearApiKeySource, formatWebAuthLine, runWebAuth, saveAuthPointer, verifyApiKey,
-} from './auth-web.ts';
+import { clearApiKeySource, saveAuthPointer, verifyApiKey } from './auth-store.ts';
 import type { Command, Context, Io, Result, Values } from './cli.ts';
 import { TOKEN_RE, configForInit, configPath, saveConfig } from './config.ts';
 import type { Config, Saved } from './config.ts';
@@ -154,19 +152,6 @@ async function showQuota(io: Io): Promise<void> {
     `safe: ${quotaLine(read)} ${UNPROVEN}\n`);
 }
 
-async function initWeb(values: Values, ctx: Context): Promise<Result> {
-  if (values['api-key-stdin'] === true) {
-    throw usage('--web cannot be combined with --api-key-stdin');
-  }
-  const defaultSafe = typeof values.safe === 'string' ? safeOf(values.safe, '--safe') : undefined;
-  const res = await runWebAuth({
-    noOpen: values['no-open'] === true,
-    defaultSafe,
-    ioErr: (t) => { ctx.io.err(t); },
-  });
-  return { data: res, text: [formatWebAuthLine(res)] };
-}
-
 function writeSummaryLines(ctx: Context, path: string, lines: string[]): void {
   for (const line of [`Saved: ${path}`, ...lines]) {
     if (ctx.json) ctx.io.err(`safe: ${line}\n`);
@@ -249,10 +234,6 @@ function initAuthPointer(values: Values): Result {
 }
 
 async function init(values: Values, ctx: Context): Promise<Result> {
-  if (values['no-open'] === true && values.web !== true) {
-    throw usage('--no-open requires --web');
-  }
-  if (values.web === true) return initWeb(values, ctx);
   if (values['from-clipboard'] === true) return initClipboard(values);
   if (values['api-key-ref'] !== undefined || values['api-key-keychain'] !== undefined) {
     return initAuthPointer(values);
@@ -270,12 +251,6 @@ export const INIT: Command = {
         'without --safe.' },
     safe: { type: 'string', description: 'The default Safe of the commands that do not write; ' +
       'ask nothing. Keeps the saved key without --api-key-stdin.' },
-    web: { type: 'boolean',
-      description: 'Open a one-shot localhost browser page (127.0.0.1) to paste, verify, and ' +
-        'store the API key without exposing it to the terminal or agent.' },
-    'no-open': { type: 'boolean',
-      description: 'With --web: print the local setup URL without opening the browser ' +
-        'automatically.' },
     'from-clipboard': { type: 'boolean',
       description: 'Read the API key from the OS clipboard, verify it live, save to 0600 ' +
         'config, and clear the clipboard.' },

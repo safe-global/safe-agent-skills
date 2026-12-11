@@ -6,8 +6,8 @@
   "license": "MIT",
   "mcpServers": {
     "safe": {
-      "command": "node",
-      "args": ["${CLAUDE_PLUGIN_ROOT}/skills/read-safe-state/safe.mjs", "mcp", "--allow-writes"]
+      "command": "safe",
+      "args": ["mcp", "--allow-writes"]
     }
   }
 }

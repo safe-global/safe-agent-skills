@@ -1,5 +1,5 @@
 import { getAddress, isAddress } from 'viem';
-import { verifyAndStoreApiKey } from './auth-web.ts';
+import { verifyAndStoreApiKey } from './auth-store.ts';
 import { configForInit, saveConfig } from './config.ts';
 import { readFleetJson } from './mcp-ui.ts';
 import type { McpRunner } from './mcp-ui.ts';
@@ -20,7 +20,6 @@ export const ONBOARD_ACTION_SCHEMA = {
     target: { type: 'string', description: 'Keychain account name or 1Password Vault/Title.' },
     safe: { type: 'string', description: 'Safe address (0x...).' },
     chain: { type: 'string', description: 'Chain slug (e.g. base, eth, sep).' },
-    name: { type: 'string', description: 'Optional profile name for save_safe.' },
   },
   required: ['action'],
   additionalProperties: false as const,
@@ -33,7 +32,6 @@ type OnboardOutcome = {
 };
 
 const CHAIN_RE = /^[a-z0-9_-]{1,24}$/;
-const PROFILE_RE = /^[A-Za-z0-9_-]{1,32}$/;
 
 const strOpt = (raw: Record<string, unknown>, key: string) =>
   (typeof raw[key] === 'string' ? raw[key].trim() : '');
@@ -56,16 +54,14 @@ function parseJsonObj(raw: string): Record<string, unknown> | null {
   }
 }
 
-async function fleetObj(runner: McpRunner): Promise<Record<string, unknown>> {
-  return parseJsonObj(await readFleetJson(runner)) ?? {};
+function fleetObj(): Record<string, unknown> {
+  return parseJsonObj(readFleetJson()) ?? {};
 }
 
-async function handleSaveAuth(
-  rawArgs: Record<string, unknown>, runner: McpRunner,
-): Promise<OnboardOutcome> {
+async function handleSaveAuth(rawArgs: Record<string, unknown>): Promise<OnboardOutcome> {
   const res = await verifyAndStoreApiKey(rawArgs);
   if (!res.ok) return fail(res.error);
-  return succeed({ ok: true, message: res.message, ...res.result, fleet: await fleetObj(runner) });
+  return succeed({ ok: true, message: res.message, ...res.result, fleet: fleetObj() });
 }
 
 async function handleClipboard(runner: McpRunner): Promise<OnboardOutcome> {
@@ -77,23 +73,16 @@ async function handleClipboard(runner: McpRunner): Promise<OnboardOutcome> {
       ? errObj.message : (run.stderr.trim() || 'clipboard import failed');
     return fail(msg);
   }
-  return succeed({ ok: true, ...(parsed ?? {}), fleet: await fleetObj(runner) });
+  return succeed({ ok: true, ...(parsed ?? {}), fleet: fleetObj() });
 }
 
-async function handleSaveSafe(
-  rawArgs: Record<string, unknown>, runner: McpRunner,
-): Promise<OnboardOutcome> {
+function handleSaveSafe(rawArgs: Record<string, unknown>): OnboardOutcome {
   const rawSafe = strOpt(rawArgs, 'safe');
   if (!isAddress(rawSafe, { strict: false })) return fail('enter a valid 0x Safe address');
   const safe = getAddress(rawSafe);
   const existing = configForInit().config;
   saveConfig({ ...existing, safe });
-  const label = strOpt(rawArgs, 'name') || strOpt(rawArgs, 'chain') || 'default';
-  if (PROFILE_RE.test(label)) {
-    await runner(['profile', 'add', '--name', label, '--safe', safe, '--yes', '--json']);
-    await runner(['profile', 'use', '--name', label, '--yes', '--json']);
-  }
-  return succeed({ ok: true, safe, profile: label, fleet: await fleetObj(runner) });
+  return succeed({ ok: true, safe, fleet: fleetObj() });
 }
 
 type ProposerReq = {
@@ -151,9 +140,9 @@ export async function runOnboardAction(
   rawArgs: Record<string, unknown>, runner: McpRunner,
 ): Promise<OnboardOutcome> {
   const action = strOpt(rawArgs, 'action');
-  if (action === 'save_auth') return handleSaveAuth(rawArgs, runner);
+  if (action === 'save_auth') return handleSaveAuth(rawArgs);
   if (action === 'import_clipboard') return handleClipboard(runner);
-  if (action === 'save_safe') return handleSaveSafe(rawArgs, runner);
+  if (action === 'save_safe') return handleSaveSafe(rawArgs);
   if (action === 'new_proposer') return handleNewProposer(rawArgs, runner);
   return fail(`unknown onboarding action: "${action}"`);
 }

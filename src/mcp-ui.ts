@@ -1,10 +1,49 @@
-import { existsSync, readFileSync, statSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { existsSync, readFileSync } from 'node:fs';
 import { getAddress, isAddress } from 'viem';
 import { currentAuthStatus } from './auth.ts';
-import { configForInit, configPath } from './config.ts';
-import { SAFE_LABS_TOKENS_CSS, SAFE_SYMBOL_SVG } from './ui-theme.ts';
+import { configForInit } from './config.ts';
 import { VERSION } from './version.ts';
+
+const SAFE_SYMBOL_SVG =
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="1.166 13.662 48.17 46.676" ' +
+  'width="18" height="18" aria-hidden="true">' +
+  '<path d="M46.5134 36.9873H41.2903C39.7303 36.9873 38.4663 38.2121 38.4663 39.7236V47.069' +
+  'C38.4663 48.5805 37.2023 49.8053 35.6423 49.8053H14.863C13.3031 49.8053 12.0391 51.0301 ' +
+  '12.0391 52.5416V57.6024C12.0391 59.1139 13.3031 60.3386 14.863 60.3386H36.8451C38.405 ' +
+  '60.3386 39.6511 59.1139 39.6511 57.6024V53.542C39.6511 52.0306 40.9151 50.9584 42.475 ' +
+  '50.9584H46.5123C48.0723 50.9584 49.3363 49.7336 49.3363 48.2221V39.6918C49.3363 38.1803 ' +
+  '48.0723 36.9873 46.5123 36.9873H46.5134Z" fill="currentColor"></path>' +
+  '<path d="M12.0371 26.9317C12.0371 25.4202 13.3011 24.1955 14.861 24.1955H35.6277C37.1876 ' +
+  '24.1955 38.4516 22.9707 38.4516 21.4592V16.3984C38.4516 14.8869 37.1876 13.6621 35.6277 ' +
+  '13.6621H13.6573C12.0973 13.6621 10.8333 14.8869 10.8333 16.3984V20.2979C10.8333 21.8094 ' +
+  '9.56926 23.0342 8.0093 23.0342H3.99C2.43004 23.0342 1.16602 24.2589 1.16602 25.7704V34.31' +
+  'C1.16602 35.8215 2.43533 36.9848 3.99528 36.9848H9.21837C10.7783 36.9848 12.0424 35.76 ' +
+  '12.0424 34.2485L12.0371 26.9327V26.9317Z" fill="currentColor"></path>' +
+  '<path d="M22.7934 31.667H27.8104C29.4454 31.667 30.7718 32.9532 30.7718 34.5364V39.3975' +
+  'C30.7718 40.9817 29.4443 42.2669 27.8104 42.2669H22.7934C21.1584 42.2669 19.832 40.9807 ' +
+  '19.832 39.3975V34.5364C19.832 32.9522 21.1595 31.667 22.7934 31.667Z" ' +
+  'fill="currentColor"></path></svg>';
+
+const DARK_VARS =
+  '--bg:#0a0a0a;--surface:#262626;--surface-strong:#333333;--text:#ffffff;' +
+  '--text-quiet:rgba(255,255,255,0.7);--accent:#7ffab7;--on-accent:#0a0a0a;' +
+  '--rule:rgba(255,255,255,0.2);--logo-ink:#ffffff;--ok-ink:#ffffff;' +
+  '--warn-bg:#2b2106;--warn-ink:#fde68a;--warn-rule:#f59e0b;' +
+  '--danger-bg:#2a0b0b;--danger-ink:#fca5a5;--danger-rule:#ef4444;';
+
+const SAFE_LABS_TOKENS_CSS = [
+  ':root,[data-theme="light"]{',
+  '  --bg:#ffffff;--surface:#e7fff2;--surface-strong:#d0ffe6;--text:#0a0a0a;',
+  '  --text-quiet:rgba(38,38,38,0.7);--accent:#7ffab7;--on-accent:#0a0a0a;',
+  '  --rule:rgba(10,10,10,0.16);--logo-ink:#0a0a0a;--mint-400:#69d89d;--ok-ink:#297352;',
+  '  --warn-bg:#fef3c7;--warn-ink:#92400e;--warn-rule:#d97706;',
+  '  --danger-bg:#fee2e2;--danger-ink:#b91c1c;--danger-rule:#dc2626;--radius-none:0px;',
+  '  --font-sans:"Citerne",-apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif;',
+  '  --font-mono:"IBM Plex Mono",ui-monospace,SFMono-Regular,Menlo,monospace;',
+  '}',
+  `@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){${DARK_VARS}}}`,
+  `[data-theme="dark"]{${DARK_VARS}}`,
+].join('\n');
 
 export type McpRunner = (
   argv: string[],
@@ -35,18 +74,17 @@ export const REVIEW_APP_URI = 'ui://safe/tx-review';
 const LEGACY_APP_URI = 'ui://safe-cli/review-app.html';
 const REVIEW_APP_MIME = 'text/html;profile=mcp-app';
 export const UI_TOOLS = new Set([
-  'safe_queue', 'safe_tx_verify', 'safe_tx_propose', 'safe_tx_swap', 'safe_brief', 'safe_prepare',
+  'safe_queue', 'safe_tx_verify', 'safe_tx_propose', 'safe_tx_swap', 'safe_brief',
 ]);
 
 const CHAIN_RE = /^[a-z0-9_-]{1,24}$/;
 const SAFE_URI_RE = /^safe:\/\/([a-z0-9_-]+)\/(0x[0-9a-fA-F]{40})\/(brief|queue|balances)$/;
-const POLICY_MAX_BYTES = 64 * 1024;
 
 export const MCP_RESOURCES: McpResource[] = [
   {
     uri: REVIEW_APP_URI,
     name: 'Safe Interactive Review UI',
-    description: 'Trust-partitioned review card for Safe queue, verify, brief, prepare, dry-run.',
+    description: 'Trust-partitioned review card for Safe queue, verify, brief, swap, dry-run.',
     mimeType: REVIEW_APP_MIME,
     _meta: { ui: { prefersBorder: false } },
   },
@@ -63,27 +101,9 @@ export const MCP_RESOURCES: McpResource[] = [
     mimeType: 'application/json',
   },
   {
-    uri: 'safe://profiles',
-    name: 'Safe Profiles',
-    description: 'Named local Safe profiles and active profile selection.',
-    mimeType: 'application/json',
-  },
-  {
-    uri: 'safe://labels',
-    name: 'Safe Trusted Labels',
-    description: 'Local trusted address book labels.',
-    mimeType: 'application/json',
-  },
-  {
-    uri: 'safe://policy',
-    name: 'Safe Policy Configuration',
-    description: 'Local Safe transaction policy YAML/JSON file or schema hints.',
-    mimeType: 'application/json',
-  },
-  {
     uri: 'safe://fleet',
-    name: 'Safe Fleet & Labels',
-    description: 'Aggregated local Safe profiles, trusted labels, and default Safe (no secrets).',
+    name: 'Safe Fleet & Onboarding',
+    description: 'Local Safe onboarding state, auth source, and default Safe (no secrets).',
     mimeType: 'application/json',
   },
 ];
@@ -130,8 +150,8 @@ export const MCP_PROMPTS: McpPrompt[] = [
   },
   {
     name: 'prepare-transfer',
-    description: 'Build a declarative transfer intent, check policy & guard, and output an ' +
-      'approval-ready dry-run plan.',
+    description: 'Build a native or ERC-20 transfer, simulate it, and propose it to the Safe ' +
+      'queue.',
     arguments: [
       { name: 'chain', description: 'Chain slug (e.g. eth, base, sep).', required: true },
       { name: 'safe', description: 'Checksummed Safe address.', required: true },
@@ -154,16 +174,6 @@ export const MCP_PROMPTS: McpPrompt[] = [
       'EIP-712 domainHash, messageHash, and safeTxHash for Ledger/Trezor signing.',
     arguments: [
       { name: 'url', description: 'Safe{Wallet} transaction URL.', required: true },
-    ],
-  },
-  {
-    name: 'incident-pause',
-    description: 'Prepare an emergency nonce-replacement (tx reject) dry run to cancel a ' +
-      'suspicious pending Safe transaction.',
-    arguments: [
-      { name: 'chain', description: 'Chain slug (e.g. eth, base).', required: true },
-      { name: 'safe', description: 'Checksummed Safe address.', required: true },
-      { name: 'nonce', description: 'Pending nonce to replace.', required: true },
     ],
   },
 ];
@@ -243,7 +253,6 @@ function renderAppScriptBrief(): string {
     '      `<div class="meta">Balances (untrusted): ${bals}</div>` +',
     '      `<div class="acts">` +',
     '      `<button data-qchain="${esc(c.chain)}" data-qsafe="${esc(safe)}">Queue</button>` +',
-    '      `<button data-pchain="${esc(c.chain)}" data-psafe="${esc(safe)}">Proposer</button>` +',
     '      `<button data-open="${esc(url)}">Open in Safe{Wallet}</button></div></div>`;',
     '  }).join("");',
     '  return `<div class="hdr"><div class="title"><span class="brand-mark">${MARK}</span>` +',
@@ -267,8 +276,7 @@ function renderAppScriptOnboard(): string {
     '      `<span class="step-tag">Step 01</span><strong>Safe API Key</strong></div>` +',
     '      `<span class="badge success">CONNECTED</span></div>` +',
     '      `<div class="meta">Source: ${esc(a.source)} (${esc(a.target||"stored")})</div>` +',
-    '      `<div class="acts"><button id="obEditAuth">Change Key</button>` +',
-    '      `<button id="authBtn">Browser Handoff</button></div></div>`;',
+    '      `<div class="acts"><button id="obEditAuth">Change Key</button></div></div>`;',
     '  }',
     '  const opts = (isMac ? `<option value="keychain">macOS Keychain</option>` : "") +',
     '    `<option value="onepassword">1Password (op CLI)</option>` +',
@@ -282,15 +290,10 @@ function renderAppScriptOnboard(): string {
     '    `<input id="obTarget" value="default" placeholder="account or Vault/Title" /></div>` +',
     '    `<div class="acts"><button id="obSaveAuth" class="pri">Verify &amp; Save Key</button>` +',
     '    `<button id="obClip">From Clipboard</button>` +',
-    '    `<button id="authBtn">Browser Handoff</button>` +',
     '    `<button data-open="https://developer.safe.global">Get Key ↗</button></div></div>`;',
     '}',
     'function renderStep2(d) {',
     '  const defSafe = (d && d.defaultSafe) || "";',
-    '  const profs = (d && d.profiles && d.profiles.data && d.profiles.data.profiles) || {};',
-    '  const chips = Object.entries(profs).map(([n, p]) =>',
-    '    `<button class="chip" data-pick="${esc(p.safe)}">${esc(n)}: ` +',
-    '    `${esc(p.safe.slice(0,10))}…</button>`).join("");',
     '  const disc = discoveredSafes.map((s) => `<button class="chip" ` +',
     '    `data-pick="${esc(s)}">Found: ${esc(s.slice(0,10))}…</button>`).join("");',
     '  const st = defSafe ? `<span class="badge success">LOADED</span>` :',
@@ -299,7 +302,7 @@ function renderAppScriptOnboard(): string {
     '    `<span class="step-tag">Step 02</span><strong>Connect Safe</strong></div>${st}</div>` +',
     '    `<div class="bar"><input id="qChain" value="base" placeholder="chain" />` +',
     '    `<input id="qSafe" value="${esc(defSafe)}" placeholder="0x Safe or owner address" />` +',
-    '    `</div>` + (chips || disc ? `<div class="chips">${chips}${disc}</div>` : "") +',
+    '    `</div>` + (disc ? `<div class="chips">${disc}</div>` : "") +',
     '    `<div class="acts"><button id="obSaveSafe" class="pri">Save &amp; Load Brief</button>` +',
     '    `<button id="obDiscover">Discover by Owner</button>` +',
     '    `<button id="qLoad">Inspect Queue</button></div></div>`;',
@@ -319,8 +322,8 @@ function renderAppScriptOnboard(): string {
     '    `<span class="badge">VAULT ONLY</span></div>` +',
     '    `<div class="bar"><select id="obPVault">${vOpts}</select>` +',
     '    `<input id="obPTarget" value="safe-proposer-base" placeholder="vault target" /></div>` +',
-    '    `<div class="acts"><button id="obNewProp">Generate Key in Vault</button>` +',
-    '    `<button id="propSetupBtn">Browser Wallet Signer</button></div>` + gp + `</div>`;',
+    '    `<div class="acts"><button id="obNewProp">Generate Key in Vault</button></div>` +',
+    '    gp + `</div>`;',
     '}',
     'function renderFleet(d) {',
     '  const ob = (d && d.onboarding) || { step: 1 };',
@@ -560,16 +563,6 @@ function renderAppScriptMain(): string {
     '    const body = r && r.result && r.result.structuredContent;',
     '    render(body && body.data ? body.data : (body || { error: "Queue load failed" }));',
     '  });',
-    '  const authBtn = document.getElementById("authBtn");',
-    '  if (authBtn) authBtn.addEventListener("click", () =>',
-    '    callRpc("tools/call", { name: "safe_auth_setup", arguments: { open: true } }));',
-    '  const psBtn = document.getElementById("propSetupBtn");',
-    '  if (psBtn) psBtn.addEventListener("click", () => {',
-    '    const chain = (document.getElementById("qChain") || {}).value || "sep";',
-    '    const safe = (document.getElementById("qSafe") || {}).value || "";',
-    '    callRpc("tools/call", { name: "safe_proposer_setup",',
-    '      arguments: safe ? { chain, safe, open: true } : { chain, open: true } });',
-    '  });',
     '  root.querySelectorAll("[data-open]").forEach((b) => b.addEventListener("click", () =>',
     '    callRpc("ui/open-link", { url: b.getAttribute("data-open") })));',
     '  root.querySelectorAll("[data-qchain]").forEach((b) => {',
@@ -582,11 +575,6 @@ function renderAppScriptMain(): string {
     '      render(body && body.data ? body.data : (body || { error: "Queue load failed" }));',
     '    });',
     '  });',
-    '  root.querySelectorAll("[data-pchain]").forEach((b) => b.addEventListener("click", () => {',
-    '    const chain = b.getAttribute("data-pchain"), safe = b.getAttribute("data-psafe");',
-    '    callRpc("tools/call", { name: "safe_proposer_setup",',
-    '      arguments: { chain, safe, open: true } });',
-    '  }));',
     '  const propBtn = document.getElementById("proposeBtn");',
     '  if (propBtn) propBtn.addEventListener("click", () => {',
     '    const t = (d && d.trusted) || d || {};',
@@ -702,47 +690,13 @@ function renderReviewAppHtml(): string {
   ].join('\n');
 }
 
-function tryParseJson(raw: string): unknown {
-  try { return JSON.parse(raw); } catch { return null; }
-}
-
-function activeProfileSafe(profiles: unknown): string | null {
-  if (typeof profiles !== 'object' || profiles === null) return null;
-  const data = (profiles as { data?: { active?: unknown; profiles?: Record<string, {
-    safe?: unknown;
-  }> } }).data;
-  if (!data || typeof data.active !== 'string' || !data.profiles) return null;
-  const entry = data.profiles[data.active];
-  return typeof entry?.safe === 'string' ? entry.safe : null;
-}
-
-/** Aggregates local Safe profiles, labels, auth status, onboarding state, and default Safe. */
-export async function readFleetJson(runner: McpRunner): Promise<string> {
-  const [prof, lab] = await Promise.all([
-    runner(['profile', 'list', '--json']),
-    runner(['label', 'list', '--json']),
-  ]);
-  const profiles = tryParseJson(prof.stdout);
+/** Aggregates local auth status, onboarding state, and default Safe. */
+export function readFleetJson(): string {
   const auth = currentAuthStatus();
-  const defaultSafe = configForInit().config.safe ?? activeProfileSafe(profiles);
+  const defaultSafe = configForInit().config.safe ?? null;
   return JSON.stringify({
     defaultSafe, auth, onboarding: onboardingState(auth.configured, defaultSafe),
-    platform: process.platform, profiles, labels: tryParseJson(lab.stdout),
-  }, null, 2);
-}
-
-function readPolicyResource(): string {
-  const dir = dirname(configPath());
-  for (const name of ['policy.yaml', 'policy.json']) {
-    const path = join(dir, name);
-    if (!existsSync(path)) continue;
-    const stat = statSync(path);
-    if (stat.isFile() && stat.size <= POLICY_MAX_BYTES) return readFileSync(path, 'utf8');
-  }
-  return JSON.stringify({
-    configured: false,
-    path: join(dir, 'policy.yaml'),
-    hint: 'Create policy.yaml or pass --policy <file> to policy check / prepare / tx propose.',
+    platform: process.platform,
   }, null, 2);
 }
 
@@ -772,25 +726,24 @@ async function readSafeTemplateResource(
 function onboardingState(configured: boolean, defaultSafe: string | null) {
   if (!configured) {
     return {
-      step: 1, status: 'needs_api_key', nextTool: 'safe_auth_setup',
-      nextHint: 'Run safe_auth_setup to store and verify your Safe API key via browser handoff.',
+      step: 1, status: 'needs_api_key', nextTool: 'safe_onboard',
+      nextHint: 'Call safe_onboard to store and verify your Safe API key in your local vault.',
     };
   }
   if (defaultSafe === null) {
     return {
       step: 2, status: 'needs_safe', nextTool: 'safe_owner_safes',
-      nextHint: 'Load or discover your Safe (safe_owner_safes / safe_profile_add) and run ' +
-        'safe_brief.',
+      nextHint: 'Load or discover your Safe (safe_owner_safes / safe_onboard) and run safe_brief.',
     };
   }
   return {
     step: 3, status: 'ready_for_brief_or_proposer', nextTool: 'safe_brief',
-    nextHint: 'Run safe_brief to inspect chains/queue, or safe_proposer_setup to authorize ' +
-      'an agent proposer.',
+    nextHint: 'Run safe_brief to inspect chains/queue, or open safe_onboard Step 03 for a ' +
+      'vault-backed proposer key.',
   };
 }
 
-async function readStaticSafeResource(uri: string, runner: McpRunner): Promise<string | null> {
+function readStaticSafeResource(uri: string): string | null {
   if (uri === 'safe://status') {
     const auth = currentAuthStatus();
     const defaultSafe = configForInit().config.safe ?? null;
@@ -800,10 +753,7 @@ async function readStaticSafeResource(uri: string, runner: McpRunner): Promise<s
     }, null, 2);
   }
   if (uri === 'safe://auth') return JSON.stringify(currentAuthStatus(), null, 2);
-  if (uri === 'safe://profiles') return (await runner(['profile', 'list', '--json'])).stdout.trim();
-  if (uri === 'safe://labels') return (await runner(['label', 'list', '--json'])).stdout.trim();
-  if (uri === 'safe://policy') return readPolicyResource();
-  if (uri === 'safe://fleet') return readFleetJson(runner);
+  if (uri === 'safe://fleet') return readFleetJson();
   return null;
 }
 
@@ -814,7 +764,7 @@ export async function readMcpResource(
   if (uri === REVIEW_APP_URI || uri === LEGACY_APP_URI) {
     return { contents: [{ uri, mimeType: REVIEW_APP_MIME, text: loadReviewHtml() }] };
   }
-  const staticText = await readStaticSafeResource(uri, runner);
+  const staticText = readStaticSafeResource(uri);
   if (staticText !== null) {
     return { contents: [{ uri, mimeType: 'application/json', text: staticText }] };
   }
@@ -833,11 +783,10 @@ const PROMPT_BUILDERS: Record<string, (a: Record<string, unknown>) => string | n
     return [
       `Onboard the user to Safe CLI for ${target}${scope} using the agent-native zero-leak flow:`,
       '1. Read safe://status to check onboarding.step (never ask the user to paste keys in chat).',
-      '2. If API key is missing, call safe_auth_setup to open the 127.0.0.1 browser handoff.',
-      '3. Once authenticated, discover or load their Safe (safe_owner_safes / safe_brief) and ' +
-        'save a profile/labels if helpful.',
-      '4. If they want the agent to draft & propose transactions, call safe_proposer_setup so ' +
-        'they create a vault-backed proposer key and sign with their owner wallet.',
+      '2. Call safe_onboard to open the 3-step Safe{Labs} onboarding card inline in chat.',
+      '3. Once authenticated, discover or load their Safe (safe_owner_safes / safe_brief).',
+      '4. If they want the agent to draft & propose transactions, use Step 03 in safe_onboard ' +
+        'to create a vault-backed proposer key and add it in Safe{Wallet}.',
     ].join('\n');
   },
   'review-queue': (args) => {
@@ -857,8 +806,8 @@ const PROMPT_BUILDERS: Record<string, (a: Record<string, unknown>) => string | n
     if ([chain, safe, to, amount].includes('')) return null;
     return [
       `Prepare a transfer of ${amount} wei from Safe ${safe} on ${chain} to ${to}:`,
-      '1. Build a declarative intent and run safe_prepare with local policy enforcement.',
-      '2. Present trusted tx fields, EIP-712 hashes, and approve-plan command for human sign-off.',
+      '1. Build the transfer with safe_tx_transfer and simulate/verify it.',
+      '2. Propose via safe_tx_propose and present EIP-712 hashes for human sign-off.',
     ].join('\n');
   },
   'audit-governance': (args) => {
@@ -878,17 +827,6 @@ const PROMPT_BUILDERS: Record<string, (a: Record<string, unknown>) => string | n
       `Verify Safe{Wallet} URL before hardware-wallet signing: ${url}`,
       '1. Call safe_tx_verify with url and compare domainHash, messageHash, and safeTxHash.',
       '2. Highlight any structural warnings, admin calls, or untrusted text securitySignals.',
-    ].join('\n');
-  },
-  'incident-pause': (args) => {
-    const chain = argStr(args, 'chain');
-    const safe = argStr(args, 'safe');
-    const nonce = argStr(args, 'nonce');
-    if (chain === '' || safe === '' || nonce === '') return null;
-    return [
-      `Emergency nonce replacement for Safe ${safe} on ${chain} at nonce ${nonce}:`,
-      '1. Inspect the pending tx via safe_queue and build a 0-value self-call via safe_tx_reject.',
-      '2. Run safe_tx_propose with dry-run=true and show hardware-wallet hashes for sign-off.',
     ].join('\n');
   },
 };

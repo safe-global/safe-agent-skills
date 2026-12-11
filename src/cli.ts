@@ -6,33 +6,21 @@ import { isEntry } from './lib.ts';
 import { config, configPath } from './config.ts';
 import { CliError, EXIT } from './errors.ts';
 import { escapeLine, escapeUnsafe } from './escape.ts';
-import { TX_APPROVE_PLAN } from './approval.ts';
 import { AUTH_STATUS } from './auth.ts';
 import { BALANCES } from './balances.ts';
 import { BRIEF } from './brief.ts';
 import { BUILD } from './build.ts';
 import { EXPORT_SETUP } from './export.ts';
-import { HISTORY } from './history.ts';
 import { INIT } from './init.ts';
-import { LABEL_COMMANDS } from './labels.ts';
 import { createMcpCommand } from './mcp.ts';
-import { MESSAGES } from './messages.ts';
 import { OWNER_SAFES } from './owner-safes.ts';
 import { OWNER } from './owner.ts';
-import { POLICY_CHECK } from './policy.ts';
-import { PREPARE } from './prepare.ts';
-import { activeProfileSafe, PROFILE_COMMANDS } from './profiles.ts';
 import { TX_PROPOSE } from './propose.ts';
 import { PROPOSER_COMMANDS } from './proposer.ts';
 import { QUEUE } from './queue.ts';
-import { SETUP_SYNC } from './setup-sync.ts';
-import { SETUP_VERIFY } from './setup-verify.ts';
 import { SIMULATE } from './simulate.ts';
 import { STATUS } from './status.ts';
-import { TX_APPROVE_HASH } from './tx-approve-hash.ts';
-import { TX_CONFIG_COMMANDS } from './tx-config.ts';
 import { TX_DECODE } from './tx-decode.ts';
-import { TX_REJECT } from './tx-reject.ts';
 import { TX_SWAP } from './tx-swap.ts';
 import { TX_TRANSFER } from './tx-transfer.ts';
 import { TX_VERIFY } from './tx-verify.ts';
@@ -223,16 +211,10 @@ function topLevel(argv: string[], commands: Command[]): Result {
   throw new CliError('usage', ['missing command', '', ...help(commands).split('\n')]);
 }
 
-/** A command that needs --safe and does not write takes the active profile or default Safe. */
+/** A command that needs --safe and does not write takes the default Safe of safe init. */
 function defaultSafe(command: Command, values: Values, io: Io): void {
   const missing = command.options.safe?.required === true && values.safe === undefined;
   if (!missing || command.writes) return;
-  const profile = activeProfileSafe();
-  if (profile !== null) {
-    values.safe = profile.safe;
-    io.err(`safe: no --safe: using profile "${profile.name}" Safe ${profile.safe}\n`);
-    return;
-  }
   const { safe } = config();
   if (safe === undefined) return;
   values.safe = safe;
@@ -351,9 +333,7 @@ export const COMMANDS: Command[] = [{
     return Promise.resolve({ data, text: JSON.stringify(data, null, 2).split('\n') });
   },
 }, INIT, AUTH_STATUS, TX_PROPOSE, ...PROPOSER_COMMANDS, BUILD, OWNER, SIMULATE, TX_DECODE,
-TX_VERIFY, TX_REJECT, TX_TRANSFER, TX_SWAP, ...TX_CONFIG_COMMANDS, TX_APPROVE_HASH, TX_APPROVE_PLAN,
-POLICY_CHECK, STATUS, BRIEF, PREPARE, QUEUE, BALANCES, HISTORY, OWNER_SAFES, MESSAGES,
-EXPORT_SETUP, SETUP_VERIFY, SETUP_SYNC, ...LABEL_COMMANDS, ...PROFILE_COMMANDS,
+TX_VERIFY, TX_TRANSFER, TX_SWAP, STATUS, BRIEF, QUEUE, BALANCES, OWNER_SAFES, EXPORT_SETUP,
 createMcpCommand(() => COMMANDS, runForMcp)];
 
 /** Asks on output and reads one line; hidden: the typed text is not echoed. The end of the

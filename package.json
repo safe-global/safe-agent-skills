@@ -42,7 +42,6 @@
     "docs": "node scripts/docs.ts",
     "build": "node scripts/build.ts",
     "mcpb": "node scripts/mcpb.ts",
-    "skills": "node scripts/skills.ts",
     "prepack": "npm run build",
     "prepare": "sh scripts/hooks.sh",
     "test": "node --test test/*.test.ts",

@@ -16,14 +16,12 @@ type Expected = { to: Address; value: bigint; data: Hex };
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const SCRIPT = join(ROOT, 'scripts', 'docs.ts');
-const PAGES = join(ROOT, 'docs', 'cli');
+const DOC = join(ROOT, 'docs', 'cli-reference.md');
 const EXAMPLES = join(ROOT, 'examples');
 const TMP = mkdtempSync(join(tmpdir(), 'docs-'));
 const RUN_TIMEOUT_MS = 60_000;
-// A row of the file table of an example README: | `file.json` | `slug` (chain ID) | …
 const FILE_ROW_RE = /^\| `([^`]+\.json)` \| `([a-z0-9-]+)` \(([0-9]+)\) \|/gm;
 const ADDRESS_RE = /0x[0-9a-fA-F]{40}/g;
-// A value of an example file that its README must name: an address, or an amount of 2+ digits.
 const NAMED_VALUE_RE = /^(?:0x[0-9a-fA-F]{40}|[0-9]{2,})$/;
 const CODE_BLOCK_RE = /```[\s\S]*?```/g;
 
@@ -66,17 +64,15 @@ function docs(...args: string[]) {
     { encoding: 'utf8', timeout: RUN_TIMEOUT_MS });
 }
 
-/** A copy of the pages in a new directory, to break on purpose. */
-function copyOfPages(name: string): string {
-  const dir = join(TMP, name);
-  cpSync(PAGES, dir, { recursive: true });
-  return dir;
+function copyDoc(name: string): string {
+  const file = join(TMP, `${name}.md`);
+  cpSync(DOC, file);
+  return file;
 }
 
 const EXAMPLE_FILES = readdirSync(EXAMPLES, { recursive: true, encoding: 'utf8' })
   .filter((file) => file.endsWith('.json')).sort();
 
-/** The target and the address or amount arguments of each call of an example file. */
 function namedValues(text: string): string[] {
   const { transactions } = JSON.parse(text) as { transactions:
     { to: string; contractInputsValues: Record<string, string> | null }[] };
@@ -84,75 +80,59 @@ function namedValues(text: string): string[] {
     .filter((value) => NAMED_VALUE_RE.test(value));
 }
 
-/** The rows of the file table of an example README: the file, its chain slug and chain ID. */
 function fileRows(dir: string): [string, { slug: string; chainId: string }][] {
   const text = readFileSync(join(EXAMPLES, dir, 'README.md'), 'utf8');
   return [...text.matchAll(FILE_ROW_RE)].map(([, file = '', slug = '', chainId = '']) =>
     [`${dir}/${file}`, { slug, chainId }]);
 }
 
-test('the committed pages match the CLI', () => {
+test('the committed cli-reference.md matches the CLI', () => {
   const run = docs('--check');
   assert.equal(run.status, 0, run.stderr);
 });
 
-test('one changed character in a generated part fails the check, which writes nothing; a ' +
-  'write restores it', () => {
-  const dir = copyOfPages('changed');
-  const page = join(dir, 'tx-propose.md');
-  const text = readFileSync(page, 'utf8');
+test('one changed character fails the check and writes nothing; a write restores it', () => {
+  const file = copyDoc('changed');
+  const text = readFileSync(file, 'utf8');
   const at = text.indexOf('usage: safe tx propose', text.indexOf(START));
   assert.ok(at > 0);
   const changed = `${text.slice(0, at)}U${text.slice(at + 1)}`;
-  writeFileSync(page, changed);
-  const run = docs('--check', '--dir', dir);
+  writeFileSync(file, changed);
+  const run = docs('--check', '--file', file);
   assert.equal(run.status, 1);
-  assert.match(run.stderr, /^docs: tx-propose\.md: differs from the CLI$/m);
-  assert.equal(readFileSync(page, 'utf8'), changed);
-  const write = docs('--dir', dir);
+  assert.match(run.stderr, /^docs: cli-reference\.md: differs from the CLI$/m);
+  assert.equal(readFileSync(file, 'utf8'), changed);
+  const write = docs('--file', file);
   assert.equal(write.status, 0, write.stderr);
-  assert.equal(readFileSync(page, 'utf8'), text);
+  assert.equal(readFileSync(file, 'utf8'), text);
 });
 
-test('a missing page fails the check; a write creates it with its generated part', () => {
-  const dir = copyOfPages('missing');
-  const page = join(dir, 'queue.md');
-  rmSync(page);
-  const run = docs('--check', '--dir', dir);
+test('a missing file fails the check; a write creates it with its generated part', () => {
+  const file = join(TMP, 'missing.md');
+  const run = docs('--check', '--file', file);
   assert.equal(run.status, 1);
-  assert.match(run.stderr, /^docs: queue\.md: missing$/m);
-  assert.equal(existsSync(page), false);
-  const write = docs('--dir', dir);
+  assert.match(run.stderr, /^docs: cli-reference\.md: missing$/m);
+  assert.equal(existsSync(file), false);
+  const write = docs('--file', file);
   assert.equal(write.status, 0, write.stderr);
-  const text = readFileSync(page, 'utf8');
-  assert.ok(text.startsWith(`${START}\n\n\`\`\`text\nusage: safe queue [options]\n`), text);
-  assert.ok(text.endsWith(`\`\`\`\n\n${END}\n`), text);
-  assert.equal(docs('--check', '--dir', dir).status, 0);
-});
-
-test('a page for an unknown command fails the check', () => {
-  const dir = copyOfPages('unknown');
-  writeFileSync(join(dir, 'tx-send.md'), `# safe tx send\n\n${START}\n`);
-  const run = docs('--check', '--dir', dir);
-  assert.equal(run.status, 1);
-  assert.match(run.stderr, /^docs: tx-send\.md: no command$/m);
+  const text = readFileSync(file, 'utf8');
+  assert.ok(text.includes(START) && text.includes(END));
+  assert.equal(docs('--check', '--file', file).status, 0);
 });
 
 test('a broken marker line fails the check', () => {
-  const dir = copyOfPages('marker');
-  const page = join(dir, 'queue.md');
-  writeFileSync(page, readFileSync(page, 'utf8').replace(END, '<!-- end of generated part-->'));
-  const run = docs('--check', '--dir', dir);
+  const file = copyDoc('marker');
+  writeFileSync(file, readFileSync(file, 'utf8').replace(END, '<!-- end of generated part-->'));
+  const run = docs('--check', '--file', file);
   assert.equal(run.status, 1);
-  assert.ok(run.stderr.includes(`docs: queue.md: no "${START}" line before a "${END}" line\n`),
-    run.stderr);
+  assert.ok(run.stderr.includes(
+    `docs: cli-reference.md: no "${START}" line before a "${END}" line\n`), run.stderr);
 });
 
-test('a page with CRLF line ends passes the check', () => {
-  const dir = copyOfPages('crlf');
-  const page = join(dir, 'status.md');
-  writeFileSync(page, readFileSync(page, 'utf8').replaceAll('\n', '\r\n'));
-  const run = docs('--check', '--dir', dir);
+test('CRLF line ends pass the check', () => {
+  const file = copyDoc('crlf');
+  writeFileSync(file, readFileSync(file, 'utf8').replaceAll('\n', '\r\n'));
+  const run = docs('--check', '--file', file);
   assert.equal(run.status, 0, run.stderr);
 });
 

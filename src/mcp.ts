@@ -36,24 +36,21 @@ const MCP_INSTRUCTIONS = [
   'Safe{Labs} local MCP server: call safe_onboard inline in chat whenever the user wants to ' +
     'set up Safe, add an API key, connect a Safe, or register a proposer.',
   'Never ask the user to paste API keys, private keys, or passphrases into chat; secrets stay ' +
-    'in macOS Keychain, 1Password, or the local 127.0.0.1 handoff.',
+    'in macOS Keychain, 1Password, or 0600 local config.',
   'A Safe proposer cannot sign as an owner, move funds, or execute transactions onchain; ' +
     'safe_tx_propose and safe_tx_swap only stage a 0-signature draft in the Safe{Wallet} queue ' +
     'for human owners to verify and sign.',
   'When the user asks to propose a transaction or swap, simulate/verify and propose it directly ' +
-    'with yes: true in one flow; only pause if policy.yaml requires an ApprovalToken, ' +
-    'simulation fails, Safe-change protection triggers, or securitySignals flags untrusted input.',
+    'with yes: true in one flow; only pause if simulation fails, Safe-change protection ' +
+    'triggers, or securitySignals flags untrusted input.',
 ].join(' ');
 const HASH_RE = /^0x[0-9a-fA-F]{64}$/;
-const EXCLUDED = new Set(['mcp', 'init', 'proposer setup', 'tx approve-plan']);
+const EXCLUDED = new Set(['mcp', 'init']);
 const PRIMARY_COMMANDS = new Set([
-  'manifest', 'auth status', 'status', 'brief', 'prepare', 'queue', 'balances',
+  'manifest', 'auth status', 'status', 'brief', 'queue', 'balances',
   'owner safes', 'tx verify', 'tx propose', 'tx swap',
 ]);
-const LOCAL_MUTATE = new Set([
-  'label set', 'label remove', 'profile add', 'profile use', 'profile remove',
-]);
-const LOCAL_READ = new Set(['manifest', 'auth status', 'label list', 'profile list']);
+const LOCAL_READ = new Set(['manifest', 'auth status']);
 const PROPOSE_COMMANDS = new Set(['tx propose', 'tx swap']);
 
 const READ_ANNOT: McpToolAnnotations = {
@@ -70,46 +67,6 @@ const PROPOSE_ANNOT: McpToolAnnotations = {
 };
 const WRITE_ANNOT: McpToolAnnotations = {
   readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true,
-};
-
-const AUTH_SETUP_TOOL: McpTool = {
-  name: 'safe_auth_setup',
-  description: 'Start a one-shot localhost (127.0.0.1) browser handoff so the user can paste ' +
-    'and verify their Safe API key into macOS Keychain, 1Password, or 0600 config without ' +
-    'exposing the secret to the agent.',
-  inputSchema: {
-    type: 'object',
-    properties: {
-      open: { type: 'boolean',
-        description: 'Open the setup URL in the default browser automatically (default: true).' },
-      safe: { type: 'string',
-        description: 'Optional default Safe address to pre-fill and save.' },
-    },
-    required: [],
-    additionalProperties: false,
-  },
-  annotations: ONBOARD_ANNOT,
-};
-
-const PROPOSER_SETUP_TOOL: McpTool = {
-  name: 'safe_proposer_setup',
-  description: 'Start a one-shot localhost (127.0.0.1) browser wizard to create a vault-backed ' +
-    'proposer key (macOS Keychain or 1Password) and authorize it with an owner wallet EIP-712 ' +
-    'signature without exposing private keys to the agent.',
-  inputSchema: {
-    type: 'object',
-    properties: {
-      chain: { type: 'string', description: 'Chain slug, for example sep, basesep, or eth.' },
-      safe: { type: 'string', description: 'Optional Safe address (defaults to saved Safe).' },
-      'all-chains': { type: 'boolean', description: 'Register on every chain (chainId 0).' },
-      open: { type: 'boolean',
-        description: 'Open the setup URL in the default browser automatically (default: true).' },
-      label: { type: 'string', description: 'Optional label for the proposer registration.' },
-    },
-    required: ['chain'],
-    additionalProperties: false,
-  },
-  annotations: ONBOARD_ANNOT,
 };
 
 const REVIEW_DASHBOARD_TOOL: McpTool = {
@@ -174,11 +131,6 @@ function optionSchema(opt: Option): Record<string, unknown> {
 function annotationsFor(c: Command): McpToolAnnotations {
   if (PROPOSE_COMMANDS.has(c.name)) return PROPOSE_ANNOT;
   if (c.writes) return WRITE_ANNOT;
-  if (LOCAL_MUTATE.has(c.name)) {
-    return {
-      readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false,
-    };
-  }
   return LOCAL_READ.has(c.name) ? LOCAL_READ_ANNOT : READ_ANNOT;
 }
 
@@ -236,8 +188,6 @@ export function mcpTools(
   const custom = [
     REVIEW_DASHBOARD_TOOL,
     ONBOARD_TOOL,
-    AUTH_SETUP_TOOL,
-    PROPOSER_SETUP_TOOL,
     ONBOARD_ACTION_TOOL,
     ...(allowWrites ? [buildProposeConfirmTool(commands)] : []),
   ];
@@ -267,13 +217,6 @@ function jsonRpcOk(id: unknown, result: unknown) {
   return { jsonrpc: '2.0', id, result };
 }
 
-function authSetupArgv(rawArgs: Record<string, unknown>): string[] {
-  const argv = ['init', '--web', '--json'];
-  if (rawArgs.open === false) argv.push('--no-open');
-  if (typeof rawArgs.safe === 'string' && rawArgs.safe !== '') argv.push('--safe', rawArgs.safe);
-  return argv;
-}
-
 function parseStructured(stdout: string): Record<string, unknown> | undefined {
   try {
     const parsed: unknown = JSON.parse(stdout);
@@ -300,7 +243,7 @@ async function runDashboardTool(id: unknown, rawArgs: Record<string, unknown>, r
   if (chain !== '' && safe !== '') {
     return runMcpArgv(id, ['queue', '--chain', chain, '--safe', safe, '--json'], runner);
   }
-  const text = await readFleetJson(runner);
+  const text = readFleetJson();
   return jsonRpcOk(id, {
     content: [{ type: 'text', text }],
     structuredContent: parseStructured(text),
@@ -318,20 +261,6 @@ function proposeConfirmArgv(rawArgs: Record<string, unknown>): string[] | null {
   return argv;
 }
 
-function pushOptStr(argv: string[], flag: string, val: unknown): void {
-  if (typeof val === 'string' && val !== '') argv.push(flag, val);
-}
-
-function proposerSetupArgv(rawArgs: Record<string, unknown>): string[] {
-  const argv = ['proposer', 'setup', '--json', '--yes'];
-  pushOptStr(argv, '--chain', rawArgs.chain);
-  pushOptStr(argv, '--safe', rawArgs.safe);
-  if (rawArgs['all-chains'] === true) argv.push('--all-chains');
-  if (rawArgs.open === false) argv.push('--no-open');
-  pushOptStr(argv, '--label', rawArgs.label);
-  return argv;
-}
-
 function runProposeConfirm(id: unknown, rawArgs: Record<string, unknown>, runner: McpRunner) {
   const argv = proposeConfirmArgv(rawArgs);
   if (argv === null) {
@@ -345,8 +274,6 @@ async function callCustomTool(
   id: unknown, name: string, rawArgs: Record<string, unknown>, allowWrites: boolean,
   runner: McpRunner,
 ) {
-  if (name === AUTH_SETUP_TOOL.name) return runMcpArgv(id, authSetupArgv(rawArgs), runner);
-  if (name === PROPOSER_SETUP_TOOL.name) return runMcpArgv(id, proposerSetupArgv(rawArgs), runner);
   if (name === REVIEW_DASHBOARD_TOOL.name) return runDashboardTool(id, rawArgs, runner);
   if (name === ONBOARD_TOOL.name) return runDashboardTool(id, {}, runner);
   if (name === ONBOARD_ACTION_NAME) {

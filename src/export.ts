@@ -28,7 +28,7 @@ type Probe = { kind: 'no code' | 'contract' } |
 type Item = { safe: Address; depth: number; version: string; owners: readonly Address[];
   threshold: bigint };
 /** owners: each owner and its kind, by address; moduleGuard: only from Safe 1.5.0. */
-export type Setup = { version: string; singleton: Address; threshold: number;
+type Setup = { version: string; singleton: Address; threshold: number;
   owners: Record<string, Kind>; modules: Address[]; guard: Address | null;
   moduleGuard?: Address | null; fallbackHandler: Address | null };
 export type ChainSetup = { chain: string; chainId: number; block: bigint; setup: Setup;
@@ -298,27 +298,6 @@ function emit(map: YamlMap, indent: string): string[] {
     if (Object.keys(value).length === 0) return [`${head} {}`];
     return [head, ...emit(value, `${indent}  `)];
   });
-}
-
-/** Reads live onchain setups for a Safe on the given chains; absent chains are returned, not
- * refused. Throws network_error if any chain lookup fails. */
-export async function readChainSetups(safe: Address, slugs: string[]): Promise<{
-  chains: ChainSetup[]; absent: string[];
-}> {
-  const reads = await lookupAt(safe, slugs, { api: false });
-  const failed = reads.flatMap(({ state: c }) =>
-    (c.status === 'error' ? [`${c.chain}: ${c.error}`] : []));
-  if (failed.length > 0) {
-    throw new CliError('network_error',
-      ['need the onchain state of each chain; no state for:', ...failed]);
-  }
-  const deployed = reads.flatMap(({ state, ep }): OnRpc[] =>
-    (state.status === 'deployed' ? [[state, ep]] : []));
-  const absent = reads.flatMap(({ state: c }) => (c.status === 'absent' ? [c.chain] : []))
-    .toSorted();
-  const chains = deployed.length === 0 ? [] : (await readAll(safe, deployed))
-    .toSorted((a, b) => (a.chain < b.chain ? -1 : 1));
-  return { chains, absent };
 }
 
 /** Writes a new file through a temporary file in its directory: link() adds the complete file

@@ -1,4 +1,4 @@
-import { authSourceInfo } from './auth-web.ts';
+import { authSourceInfo } from './auth-store.ts';
 import type { Command, Option, Result, Values } from './cli.ts';
 import { config } from './config.ts';
 import { envApiKey } from './http.ts';
@@ -40,7 +40,7 @@ async function authStatus(values: Values): Promise<Result> {
   const qLine = quotaRemaining === null ? '' : `, quota remaining: ${quotaRemaining}`;
   const line = base.configured
     ? `Safe API key: configured (source: ${base.source}, target: ${base.target ?? ''}${qLine}).`
-    : 'Safe API key: not configured. Run "safe init --web" to set up securely.';
+    : 'Safe API key: not configured. Run "safe init" or use safe_onboard in chat.';
   return { data, text: [line] };
 }
 

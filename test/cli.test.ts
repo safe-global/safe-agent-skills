@@ -469,43 +469,16 @@ function expectedReadAndOpsCommands() {
     { name: 'brief', summary: 'string', writes: false, preview: null, options: [
       opt('safe', 'string', true), opt('chain', 'string'), opt('chains', 'string'),
       opt('simulate', 'boolean'), opt('limit', 'string')] },
-    { name: 'prepare', summary: 'string', writes: false, preview: null, options: [
-      opt('intent', 'string', true), opt('policy', 'string'), opt('rpc-url', 'string'),
-      opt('skip-simulation', 'boolean')] },
     { name: 'queue', summary: 'string', writes: false, preview: null, options: [
       opt('safe', 'string', true), opt('chain', 'string'), opt('chains', 'string'),
       opt('hash', 'string'), opt('simulate', 'boolean'), opt('rpc-url', 'string')] },
     { name: 'balances', summary: 'string', writes: false, preview: null, options: [
       opt('safe', 'string', true), opt('chain', 'string'), opt('chains', 'string'),
       opt('trusted', 'boolean'), opt('include-spam', 'boolean'), opt('limit', 'string')] },
-    { name: 'history', summary: 'string', writes: false, preview: null, options: [
-      opt('safe', 'string', true), opt('chain', 'string', true), opt('limit', 'string'),
-      opt('offset', 'string'), opt('type', 'string')] },
     { name: 'owner safes', summary: 'string', writes: false, preview: null, options: [
       opt('owner', 'string', true), opt('chain', 'string'), opt('chains', 'string')] },
-    { name: 'messages', summary: 'string', writes: false, preview: null, options: [
-      opt('safe', 'string', true), opt('chain', 'string', true), opt('hash', 'string'),
-      opt('limit', 'string')] },
     { name: 'export setup', summary: 'string', writes: false, preview: null, options: [
       opt('safe', 'string', true), opt('chains', 'string'), opt('out', 'string')] },
-    { name: 'setup verify', summary: 'string', writes: false, preview: null, options: [
-      opt('spec', 'string', true), opt('chains', 'string')] },
-    { name: 'setup sync', summary: 'string', writes: false, preview: null, options: [
-      opt('spec', 'string'), opt('safe', 'string'), opt('from-chain', 'string'),
-      opt('chains', 'string'), opt('out-dir', 'string')] },
-    { name: 'label set', summary: 'string', writes: false, preview: null, options: [
-      opt('address', 'string', true), opt('name', 'string', true)] },
-    { name: 'label remove', summary: 'string', writes: false, preview: null, options: [
-      opt('address', 'string', true)] },
-    { name: 'label list', summary: 'string', writes: false, preview: null, options: [] },
-    { name: 'profile add', summary: 'string', writes: false, preview: null, options: [
-      opt('name', 'string', true), opt('safe', 'string', true),
-      opt('description', 'string')] },
-    { name: 'profile use', summary: 'string', writes: false, preview: null, options: [
-      opt('name', 'string'), opt('clear', 'boolean')] },
-    { name: 'profile remove', summary: 'string', writes: false, preview: null, options: [
-      opt('name', 'string', true)] },
-    { name: 'profile list', summary: 'string', writes: false, preview: null, options: [] },
     { name: 'mcp', summary: 'string', writes: false, preview: null, options: [
       opt('allow-writes', 'boolean'), opt('all-tools', 'boolean')] },
   ];
@@ -516,7 +489,7 @@ function expectedCommands() {
   const propose = ['chain', 'chains', 'safe', 'to', 'value', 'data', 'swap-owner', 'add-owner',
     'remove-owner', 'threshold', 'from-file', 'note', 'nonce', 'key-file', 'key-ref',
     'key-keychain', 'passphrase-stdin', 'delegatecall', 'allow-safe-changes', 'dry-run',
-    'expect-hash', 'expect-plan', 'policy', 'approval-token'].map((name) =>
+    'expect-hash', 'expect-plan'].map((name) =>
     option(name, ['passphrase-stdin', 'delegatecall', 'allow-safe-changes', 'dry-run']
       .includes(name) ? 'boolean'
       : 'string', ['safe', 'note'].includes(name), name === 'from-file'));
@@ -530,7 +503,6 @@ function expectedCommands() {
     { name: 'manifest', summary: 'string', writes: false, preview: null, options: [] },
     { name: 'init', summary: 'string', writes: false, preview: null,
       options: [option('api-key-stdin', 'boolean'), option('safe', 'string'),
-        option('web', 'boolean'), option('no-open', 'boolean'),
         option('from-clipboard', 'boolean'), option('api-key-ref', 'string'),
         option('api-key-keychain', 'string')] },
     { name: 'auth status', summary: 'string', writes: false, preview: null,
@@ -549,9 +521,6 @@ function expectedCommands() {
       'signature', 'label']),
     proposer('list', false, [...scope, 'delegate']),
     proposer('remove', true, [...scope, ...keySrc, 'all-chains', 'delegator']),
-    { name: 'proposer setup', summary: 'string', writes: true, preview: null, options: [
-      option('chain', 'string', true), option('safe', 'string'), option('all-chains', 'boolean'),
-      option('no-open', 'boolean'), option('label', 'string')] },
     { name: 'tx build', summary: 'string', writes: false, preview: null, options: [
       option('chain', 'string', true), option('safe', 'string', true),
       option('from-file', 'string', true), option('rpc-url', 'string')] },
@@ -572,9 +541,6 @@ function expectedCommands() {
       option('url', 'string'), option('chain', 'string'), option('safe', 'string'),
       option('hash', 'string'), option('expect-to', 'string'), option('expect-value', 'string'),
       option('expect-data', 'string'), option('expect-nonce', 'string')] },
-    { name: 'tx reject', summary: 'string', writes: false, preview: null, options: [
-      option('chain', 'string', true), option('safe', 'string', true),
-      option('nonce', 'string', true)] },
     { name: 'tx transfer', summary: 'string', writes: false, preview: null, options: [
       option('chain', 'string', true), option('safe', 'string', true), option('to', 'string'),
       option('amount', 'string'), option('token', 'string'), option('batch', 'string'),
@@ -585,29 +551,8 @@ function expectedCommands() {
       ...['slippage', 'note', 'nonce', 'key-file', 'key-ref', 'key-keychain'].map((n) =>
         option(n, 'string')),
       option('passphrase-stdin', 'boolean'),
-      ...['policy', 'approval-token', 'expect-hash', 'rpc-url', 'out'].map((n) =>
-        option(n, 'string')),
+      ...['expect-hash', 'rpc-url', 'out'].map((n) => option(n, 'string')),
       option('dry-run', 'boolean')] },
-    { name: 'tx module', summary: 'string', writes: false, preview: null, options: [
-      option('chain', 'string', true), option('safe', 'string', true), option('rpc-url', 'string'),
-      option('enable', 'string'), option('disable', 'string')] },
-    { name: 'tx guard', summary: 'string', writes: false, preview: null, options: [
-      option('chain', 'string', true), option('safe', 'string', true), option('rpc-url', 'string'),
-      option('set', 'string'), option('remove', 'boolean'), option('module-guard', 'boolean')] },
-    { name: 'tx fallback', summary: 'string', writes: false, preview: null, options: [
-      option('chain', 'string', true), option('safe', 'string', true), option('rpc-url', 'string'),
-      option('set', 'string'), option('remove', 'boolean')] },
-    { name: 'tx approve-hash', summary: 'string', writes: false, preview: null, options: [
-      option('chain', 'string', true), option('safe', 'string', true),
-      option('owner-safe', 'string', true), option('hash', 'string', true)] },
-    { name: 'tx approve-plan', summary: 'string', writes: false, preview: null, options: [
-      option('chain', 'string', true), option('safe', 'string', true),
-      option('hash', 'string', true), option('nonce', 'string', true),
-      option('policy-digest', 'string'), option('ttl-seconds', 'string')] },
-    { name: 'policy check', summary: 'string', writes: false, preview: null, options: [
-      option('policy', 'string', true), option('chain', 'string', true),
-      option('safe', 'string', true), option('to', 'string'), option('value', 'string'),
-      option('data', 'string'), option('delegatecall', 'boolean'), option('from-file', 'string')] },
     ...expectedReadAndOpsCommands(),
   ];
 }
@@ -656,12 +601,8 @@ test('node src/cli.ts sets the exit code and prints one JSON line', () => {
   assert.equal(bad.stdout, '{"ok":false,"error":{"code":"usage",' +
     '"message":"unknown command: \\"nope\\". Known commands: manifest, init, auth status, ' +
     'tx propose, proposer new-key, proposer key-migrate, proposer typed-data, proposer add, ' +
-    'proposer list, proposer remove, proposer setup, tx build, tx owner, tx simulate, tx decode, ' +
-    'tx verify, tx reject, tx transfer, tx swap, tx module, tx guard, tx fallback, ' +
-    'tx approve-hash, ' +
-    'tx approve-plan, policy check, status, brief, prepare, queue, balances, history, ' +
-    'owner safes, messages, export setup, setup verify, setup sync, label set, label remove, ' +
-    'label list, profile add, profile use, profile remove, profile list, mcp."}}\n');
+    'proposer list, proposer remove, tx build, tx owner, tx simulate, tx decode, tx verify, ' +
+    'tx transfer, tx swap, status, brief, queue, balances, owner safes, export setup, mcp."}}\n');
   assert.equal(bad.status, 2);
 });
 

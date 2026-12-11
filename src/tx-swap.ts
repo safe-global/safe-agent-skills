@@ -93,9 +93,6 @@ const OPTIONS = {
   note: { type: 'string', description: 'Optional public proposal note.' },
   nonce: { type: 'string', description: 'Safe nonce (default: next free nonce).' },
   ...KEY_SOURCE_OPTIONS,
-  policy: { type: 'string', description: 'Path to a local policy.yaml file.' },
-  'approval-token': { type: 'string',
-    description: 'ApprovalToken from safe tx approve-plan (when required by policy).' },
   'expect-hash': { type: 'string',
     description: 'Pin submission to a previously reviewed safeTxHash.' },
   'rpc-url': { type: 'string',
@@ -302,7 +299,7 @@ function parseQuoteReply(raw: unknown): CowQuoteReply {
 }
 
 const FORWARD_KEYS = [
-  'nonce', 'policy', 'approval-token', 'expect-hash', 'dry-run',
+  'nonce', 'expect-hash', 'dry-run',
   'key-file', 'key-ref', 'key-keychain', 'passphrase-stdin',
 ] as const;
 

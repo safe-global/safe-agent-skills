@@ -21,14 +21,15 @@ const runner: McpRunner = async (argv) => {
 test('mcpTools excludes write commands by default and includes them with allowWrites', () => {
   const ro = mcpTools(COMMANDS, false);
   const rw = mcpTools(COMMANDS, true);
-  assert.ok(ro.some((t) => t.name === 'safe_auth_setup'));
+  assert.ok(ro.some((t) => t.name === 'safe_onboard'));
   assert.ok(ro.some((t) => t.name === 'safe_status'));
   assert.ok(ro.some((t) => t.name === 'safe_tx_verify'));
   assert.ok(!ro.some((t) => t.name === 'safe_tx_propose'));
   assert.ok(!ro.some((t) => t.name === 'safe_mcp'));
   assert.ok(!ro.some((t) => t.name === 'safe_init'));
-  assert.ok(rw.some((t) => t.name === 'safe_auth_setup'));
+  assert.ok(rw.some((t) => t.name === 'safe_onboard'));
   assert.ok(rw.some((t) => t.name === 'safe_tx_propose'));
+  assert.ok(rw.some((t) => t.name === 'safe_tx_swap'));
 });
 
 test('handleMcpMessage serves initialize, ping, tools/list, and tools/call', async () => {
@@ -68,63 +69,6 @@ test('handleMcpMessage serves initialize, ping, tools/list, and tools/call', asy
   assert.equal((denied?.error as { code: number }).code, -32602);
 });
 
-test('safe_auth_setup routes to init --web --json with optional flags', async () => {
-  const seen: string[][] = [];
-  const mockRunner: McpRunner = (argv) => {
-    seen.push(argv);
-    return Promise.resolve({
-      code: 0,
-      stdout: '{"ok":true,"data":{"verified":true,"backend":"keychain"}}\n',
-      stderr: '',
-    });
-  };
-  const reply = await handleMcpMessage({
-    jsonrpc: '2.0', id: 5, method: 'tools/call',
-    params: {
-      name: 'safe_auth_setup',
-      arguments: { open: false, safe: '0x0000000000000000000000000000000000000001' },
-    },
-  }, COMMANDS, false, mockRunner);
-  assert.deepEqual(seen, [[
-    'init', '--web', '--json', '--no-open', '--safe',
-    '0x0000000000000000000000000000000000000001',
-  ]]);
-  const res = reply?.result as { isError: boolean; content: { text: string }[] };
-  assert.equal(res.isError, false);
-  assert.equal(JSON.parse(res.content[0]?.text ?? '{}').ok, true);
-});
-
-test('safe_proposer_setup is exposed and routes to proposer setup --json --yes', async () => {
-  assert.ok(mcpTools(COMMANDS, false).some((t) => t.name === 'safe_proposer_setup'));
-  const seen: string[][] = [];
-  const mockRunner: McpRunner = (argv) => {
-    seen.push(argv);
-    return Promise.resolve({
-      code: 0,
-      stdout: '{"ok":true,"data":{"registered":true}}\n',
-      stderr: '',
-    });
-  };
-  const reply = await handleMcpMessage({
-    jsonrpc: '2.0', id: 6, method: 'tools/call',
-    params: {
-      name: 'safe_proposer_setup',
-      arguments: {
-        chain: 'sep',
-        safe: '0x0000000000000000000000000000000000000001',
-        open: false,
-        label: 'agent',
-      },
-    },
-  }, COMMANDS, false, mockRunner);
-  assert.deepEqual(seen, [[
-    'proposer', 'setup', '--json', '--yes', '--chain', 'sep',
-    '--safe', '0x0000000000000000000000000000000000000001', '--no-open', '--label', 'agent',
-  ]]);
-  const res = reply?.result as { isError: boolean };
-  assert.equal(res.isError, false);
-});
-
 test('MCP 2.0 advertises resources/prompts and attaches UI _meta', async () => {
   const init = await handleMcpMessage(
     { jsonrpc: '2.0', id: 10, method: 'initialize', params: {} }, COMMANDS, true, runner);
@@ -134,13 +78,10 @@ test('MCP 2.0 advertises resources/prompts and attaches UI _meta', async () => {
   const ro = mcpTools(COMMANDS, false);
   assert.ok(ro.some((t) => t.name === 'safe_auth_status'));
   assert.ok(ro.some((t) => t.name === 'safe_brief'));
-  assert.ok(ro.some((t) => t.name === 'safe_prepare'));
-  assert.equal(ro.some((t) => t.name === 'safe_tx_approve_plan'), false);
 
   const rw = mcpTools(COMMANDS, true);
-  assert.equal(rw.some((t) => t.name === 'safe_tx_approve_plan'), false);
   for (const name of [
-    'safe_queue', 'safe_tx_verify', 'safe_tx_propose', 'safe_brief', 'safe_prepare',
+    'safe_queue', 'safe_tx_verify', 'safe_tx_propose', 'safe_tx_swap', 'safe_brief',
   ]) {
     const tool = rw.find((t) => t.name === name);
     assert.deepEqual(tool?._meta, { ui: { resourceUri: 'ui://safe/tx-review' } });
@@ -174,8 +115,7 @@ test('MCP 2.0 serves ui:// review app and safe:// resources', async () => {
     { jsonrpc: '2.0', id: 11, method: 'resources/list', params: {} }, COMMANDS, false, runner);
   const uris = (resList?.result as { resources: { uri: string }[] }).resources.map((r) => r.uri);
   assert.deepEqual(uris, [
-    'ui://safe/tx-review', 'safe://status', 'safe://auth', 'safe://profiles',
-    'safe://labels', 'safe://policy', 'safe://fleet',
+    'ui://safe/tx-review', 'safe://status', 'safe://auth', 'safe://fleet',
   ]);
 
   const tmplList = await handleMcpMessage(
@@ -204,6 +144,10 @@ test('MCP 2.0 serves ui:// review app and safe:// resources', async () => {
   assert.ok(uiContent.text.includes('Step 02'));
   assert.ok(uiContent.text.includes('Step 03'));
   assert.ok(uiContent.text.includes('Discover by Owner'));
+  assert.ok(uiContent.text.includes('#7ffab7'));
+  assert.ok(uiContent.text.includes('--on-accent:#0a0a0a'));
+  assert.ok(uiContent.text.includes('0px'));
+  assert.ok(uiContent.text.includes('<svg'));
 
   const statusRead = await handleMcpMessage({
     jsonrpc: '2.0', id: 131, method: 'resources/read', params: { uri: 'safe://status' },
@@ -242,7 +186,6 @@ test('MCP 2.0 serves all 5 institutional workflow prompts', async () => {
   const pNames = (pList?.result as { prompts: { name: string }[] }).prompts.map((p) => p.name);
   assert.deepEqual(pNames, [
     'onboard', 'review-queue', 'prepare-transfer', 'audit-governance', 'verify-hardware-tx',
-    'incident-pause',
   ]);
 
   const obGet = await handleMcpMessage({
@@ -250,7 +193,7 @@ test('MCP 2.0 serves all 5 institutional workflow prompts', async () => {
     params: { name: 'onboard', arguments: {} },
   }, COMMANDS, false, runner);
   const obMsg = (obGet?.result as { messages: { content: { text: string } }[] }).messages[0];
-  assert.ok(obMsg?.content.text.includes('safe_auth_setup'));
+  assert.ok(obMsg?.content.text.includes('safe_onboard'));
 
   const safeAddr = '0x0000000000000000000000000000000000000001';
   const pGet = await handleMcpMessage({
@@ -262,7 +205,7 @@ test('MCP 2.0 serves all 5 institutional workflow prompts', async () => {
 
   const pMissing = await handleMcpMessage({
     jsonrpc: '2.0', id: 18, method: 'prompts/get',
-    params: { name: 'incident-pause', arguments: { chain: 'eth' } },
+    params: { name: 'verify-hardware-tx', arguments: {} },
   }, COMMANDS, false, runner);
   assert.equal((pMissing?.error as { code: number }).code, -32602);
 });
@@ -271,7 +214,7 @@ test('MCP curates primary tools by default and sets tool annotations', () => {
   const curated = mcpTools(COMMANDS, false, false);
   const full = mcpTools(COMMANDS, false, true);
   assert.ok(curated.length <= 14, `expected curated <= 14 tools, got ${curated.length}`);
-  assert.ok(full.length > 25, `expected full > 25 tools, got ${full.length}`);
+  assert.ok(full.length > curated.length, `expected full > curated, got ${full.length}`);
   const briefTool = curated.find((t) => t.name === 'safe_brief');
   assert.equal(briefTool?.annotations.readOnlyHint, true);
 

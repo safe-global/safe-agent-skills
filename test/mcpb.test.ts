@@ -94,19 +94,15 @@ test('buildMcpb produces a valid, reproducible .mcpb Claude Desktop extension', 
   }
 });
 
-test('.claude-plugin/plugin.json configures the local MCP server via CLAUDE_PLUGIN_ROOT', () => {
+test('.claude-plugin/plugin.json configures the local MCP server', () => {
   const root = new URL('../', import.meta.url);
   const plugin = JSON.parse(readFileSync(new URL('.claude-plugin/plugin.json', root), 'utf8')) as {
     mcpServers?: { safe?: { command?: string; args?: string[] } };
   };
   const safeSrv = plugin.mcpServers?.safe;
   assert.ok(safeSrv !== undefined, 'missing mcpServers.safe');
-  assert.equal(safeSrv.command, 'node');
-  const scriptArg = safeSrv.args?.[0] ?? '';
-  assert.ok(scriptArg.startsWith('${CLAUDE_PLUGIN_ROOT}/'), 'must use ${CLAUDE_PLUGIN_ROOT}');
-  const rel = scriptArg.slice('${CLAUDE_PLUGIN_ROOT}/'.length);
-  assert.ok(existsSync(new URL(rel, root)), `missing plugin MCP script: ${rel}`);
-  assert.ok(safeSrv.args?.includes('mcp'));
+  assert.equal(safeSrv.command, 'safe');
+  assert.deepEqual(safeSrv.args, ['mcp', '--allow-writes']);
 });
 
 test('server.json MCP Registry manifest targets GitHub Release mcpb with sha256', () => {

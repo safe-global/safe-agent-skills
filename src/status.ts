@@ -3,7 +3,6 @@ import { configPath } from './config.ts';
 import { CliError } from './errors.ts';
 import { apiKey, call, failure } from './http.ts';
 import type { Reply } from './http.ts';
-import { labelTag } from './labels.ts';
 import { lookup } from './lookup.ts';
 import type { ChainState } from './lookup.ts';
 import { quote } from './rpc.ts';
@@ -83,7 +82,7 @@ async function status(values: Values): Promise<Result> {
   const absent = chains.filter((c) => c.status === 'absent').map((c) => c.chain);
   const deployedOn = deployed.map((c) => c.chain);
   const read = await readQuota(deployedOn[0]);
-  const head = `Safe ${safe}${labelTag(safe)}: deployed on ${deployed.length} ` +
+  const head = `Safe ${safe}: deployed on ${deployed.length} ` +
     `of ${chains.length} chains.`;
   return {
     data: { safe, chains, deployedOn, quota: read.quota },

@@ -1,5 +1,0 @@
-# npm run skills (scripts/skills.ts) writes these files from the files at the root.
-skills/*/LICENSE linguist-generated=true
-skills/*/README.md linguist-generated=true
-skills/*/safe.mjs linguist-generated=true -diff
-skills/*/scripts/safe-api.sh linguist-generated=true

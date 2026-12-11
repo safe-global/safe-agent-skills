@@ -1,5 +1,5 @@
 import { setTimeout as sleep } from 'node:timers/promises';
-import { readStoredApiKey } from './auth-web.ts';
+import { readStoredApiKey } from './auth-store.ts';
 import { TOKEN_RE, config, configPath } from './config.ts';
 import { CliError } from './errors.ts';
 import type { ErrorCode } from './errors.ts';

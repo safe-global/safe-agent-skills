@@ -8,7 +8,6 @@ import type { Found, Node, Reader, Run, Shown } from './decode.ts';
 import { CliError } from './errors.ts';
 import { risks, safeChanges } from './guard.ts';
 import { call, failure } from './http.ts';
-import { labelTag } from './labels.ts';
 import { lookup } from './lookup.ts';
 import {
   HASH_RE, MULTISIG, chainIdOf, given, linkOf, messageOf, shortNameOf, trustedOf,
@@ -314,7 +313,7 @@ function simLine(sim: RowSim | undefined): string[] {
 function rowLines(r: Row): string[] {
   const shown = { names: r.names, tokens: r.tokens };
   return [...r.warnings.map((w) => `WARNING ${w}`), ...headLines(r),
-    `To: ${r.to}${labelTag(r.to)}${nameText(shown, r.to)}`, valueLine(BigInt(r.value)),
+    `To: ${r.to}${nameText(shown, r.to)}`, valueLine(BigInt(r.value)),
     `Operation: ${r.operation} (${r.operation === 1 ? 'delegatecall' : 'call'})`,
     dataLine(r.data), `Gas: safeTxGas ${r.safeTxGas}, baseGas ${r.baseGas}, gasPrice ${
       r.gasPrice}, gasToken ${r.gasToken}, refundReceiver ${r.refundReceiver}`,
