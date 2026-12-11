@@ -14,6 +14,7 @@ import { readKeychain, readOnePassword, writeKeychain, writeOnePassword } from '
 import type { ExecRunner } from './key-vault.ts';
 import { chainIdOf } from './propose.ts';
 import { isObject } from './rpc.ts';
+import { SAFE_LABS_TOKENS_CSS, SAFE_LABS_WEB_CSS, SAFE_SYMBOL_SVG } from './ui-theme.ts';
 
 type ProposerKeyBackend = 'keychain' | 'onepassword' | 'existing-keychain' | 'existing-onepassword';
 
@@ -267,28 +268,19 @@ function renderSetupHtml(opts: {
     ? `safe-proposer-${opts.chain}` : `Private/Safe Proposer ${opts.chain}`;
   return [
     '<!doctype html><html lang="en"><head><meta charset="utf-8">',
-    '<title>Safe CLI — Proposer Setup</title><style>',
-    'body{font-family:system-ui,-apple-system,sans-serif;background:#0f172a;color:#e2e8f0;',
-    '  margin:0;padding:2rem;display:flex;justify-content:center}',
-    '.card{background:#1e293b;border:1px solid #334155;border-radius:12px;max-width:560px;',
-    '  width:100%;padding:1.5rem}h1{margin:0 0 .4rem;font-size:1.25rem}',
-    'h2{margin:1.2rem 0 .4rem;font-size:1rem}p{color:#94a3b8;font-size:.88rem;line-height:1.4}',
-    'label{display:block;margin:.6rem 0 .25rem;font-size:.84rem;font-weight:600}',
-    '.radio{display:flex;gap:.5rem;align-items:center;font-weight:400;margin:.3rem 0}',
-    'input[type=text]{width:100%;box-sizing:border-box;padding:.55rem;border-radius:8px;',
-    '  border:1px solid #475569;background:#0f172a;color:#f8fafc;font-family:monospace}',
-    'button{margin-top:.8rem;width:100%;padding:.68rem;border:0;border-radius:8px;',
-    '  background:#12ff80;color:#0f172a;font-weight:700;cursor:pointer}',
-    'button.sec{background:#334155;color:#f8fafc}button:disabled{opacity:.5;cursor:not-allowed}',
-    'pre{background:#0f172a;padding:.75rem;border-radius:8px;overflow:auto;max-height:180px;',
-    '  font-size:.75rem;border:1px solid #334155}.msg{margin-top:.6rem;font-size:.86rem}',
-    '.ok{color:#4ade80}.err{color:#f87171}details{margin-top:.8rem}',
-    '</style></head><body><div class="card"><h1>Safe CLI — Guided Proposer Setup</h1>',
+    '<title>Safe{Labs} — Proposer Setup</title><style>',
+    SAFE_LABS_TOKENS_CSS,
+    SAFE_LABS_WEB_CSS,
+    '.card{max-width:580px}',
+    '</style></head><body><div class="card">',
+    `<div class="brand"><span class="mark">${SAFE_SYMBOL_SVG}</span>` +
+      '<span class="eyebrow">Safe{Labs} · Proposer Onboarding</span></div>',
+    '<h1>Guided Proposer Setup</h1>',
     `<p>Safe: <code>${escapeHtml(opts.safe)}</code> · ` +
       `Chain: <code>${escapeHtml(opts.chain)}</code>`,
     ` (chainId ${opts.signedChainId})<br>Owner(s): ` +
       `<code>${escapeHtml(opts.owners.join(', '))}</code></p>`,
-    '<h2>Step 1 — Create or Load Proposer Key (Local Vault Only)</h2>',
+    '<h2><span class="step-tag">Step 01</span>Create or Load Proposer Key (Local Vault Only)</h2>',
     '<p>Private key stays in your local vault and never enters the browser or AI.</p>',
     `<label class="radio"><input type="radio" name="storage" value="keychain"${kcChk}>`,
     `New macOS Keychain key${opts.isDarwin ? '' : ' (macOS only)'}</label>`,
@@ -304,7 +296,7 @@ function renderSetupHtml(opts: {
     '<button id="prepBtn" type="button">1. Generate / Load Key &amp; Prepare Signature</button>',
     '<div id="s1Msg" class="msg"></div>',
     '<div id="step2" style="display:none">',
-    '<h2>Step 2 — Authorize Proposer with Safe Owner Wallet</h2>',
+    '<h2><span class="step-tag">Step 02</span>Authorize Proposer with Safe Owner Wallet</h2>',
     '<p>Proposer: <code id="delegateAddr"></code> (queues proposals only; never executes).</p>',
     '<label for="labelInput">Registration label</label>',
     `<input id="labelInput" type="text" value="${escapeHtml(opts.defaultLabel)}">`,

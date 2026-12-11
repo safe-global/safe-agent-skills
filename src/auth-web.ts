@@ -10,6 +10,7 @@ import type { Address } from 'viem';
 import { TOKEN_RE, configForInit, configPath, saveConfig } from './config.ts';
 import { CliError } from './errors.ts';
 import { APP, identity } from './identity.ts';
+import { SAFE_LABS_TOKENS_CSS, SAFE_LABS_WEB_CSS, SAFE_SYMBOL_SVG } from './ui-theme.ts';
 import { validateKeychainName, validateOpRef } from './key-vault.ts';
 import type { ExecRunner } from './key-vault.ts';
 import { isObject } from './rpc.ts';
@@ -424,21 +425,13 @@ function renderSetupHtml(opts: {
   const safeVal = escapeHtml(opts.defaultSafe ?? '');
   return [
     '<!doctype html><html lang="en"><head><meta charset="utf-8">',
-    '<title>Safe CLI — API Key Setup</title><style>',
-    'body{font-family:system-ui,-apple-system,sans-serif;background:#0f172a;color:#e2e8f0;' +
-      'margin:0;padding:2rem;display:flex;justify-content:center}',
-    '.card{background:#1e293b;border:1px solid #334155;border-radius:12px;max-width:480px;' +
-      'width:100%;padding:1.5rem}',
-    'h1{margin:0 0 .5rem;font-size:1.25rem}p{color:#94a3b8;font-size:.9rem;line-height:1.4}',
-    'a{color:#38bdf8}label{display:block;margin:.85rem 0 .3rem;font-size:.85rem;font-weight:600}',
-    'input[type=password],input[type=text]{width:100%;box-sizing:border-box;padding:.6rem;' +
-      'border-radius:8px;border:1px solid #475569;background:#0f172a;color:#f8fafc}',
-    '.radio{display:flex;align-items:center;gap:.5rem;margin:.35rem 0;font-weight:400}',
-    'button{margin-top:1.2rem;width:100%;padding:.7rem;border:0;border-radius:8px;' +
-      'background:#12ff80;color:#0f172a;font-weight:700;cursor:pointer}',
-    'button:disabled{opacity:.5;cursor:not-allowed}.msg{margin-top:1rem;font-size:.9rem}',
-    '.ok{color:#4ade80}.err{color:#f87171}',
-    '</style></head><body><div class="card"><h1>Safe CLI — API Key Setup</h1>',
+    '<title>Safe{Labs} — API Key Setup</title><style>',
+    SAFE_LABS_TOKENS_CSS,
+    SAFE_LABS_WEB_CSS,
+    '</style></head><body><div class="card">',
+    `<div class="brand"><span class="mark">${SAFE_SYMBOL_SVG}</span>` +
+      '<span class="eyebrow">Safe{Labs} · CLI Auth</span></div>',
+    '<h1>API Key Setup</h1>',
     '<p>Get an API key at <a href="https://developer.safe.global" target="_blank" ' +
       'rel="noopener noreferrer">https://developer.safe.global</a>. ' +
       'Your key is verified locally and never shown to the terminal or AI agent.</p>',
