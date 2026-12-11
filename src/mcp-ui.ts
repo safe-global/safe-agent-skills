@@ -35,7 +35,7 @@ export const REVIEW_APP_URI = 'ui://safe/tx-review';
 const LEGACY_APP_URI = 'ui://safe-cli/review-app.html';
 const REVIEW_APP_MIME = 'text/html;profile=mcp-app';
 export const UI_TOOLS = new Set([
-  'safe_queue', 'safe_tx_verify', 'safe_tx_propose', 'safe_brief', 'safe_prepare',
+  'safe_queue', 'safe_tx_verify', 'safe_tx_propose', 'safe_tx_swap', 'safe_brief', 'safe_prepare',
 ]);
 
 const CHAIN_RE = /^[a-z0-9_-]{1,24}$/;

@@ -33,6 +33,7 @@ import { TX_APPROVE_HASH } from './tx-approve-hash.ts';
 import { TX_CONFIG_COMMANDS } from './tx-config.ts';
 import { TX_DECODE } from './tx-decode.ts';
 import { TX_REJECT } from './tx-reject.ts';
+import { TX_SWAP } from './tx-swap.ts';
 import { TX_TRANSFER } from './tx-transfer.ts';
 import { TX_VERIFY } from './tx-verify.ts';
 import { VERSION } from './version.ts';
@@ -350,7 +351,7 @@ export const COMMANDS: Command[] = [{
     return Promise.resolve({ data, text: JSON.stringify(data, null, 2).split('\n') });
   },
 }, INIT, AUTH_STATUS, TX_PROPOSE, ...PROPOSER_COMMANDS, BUILD, OWNER, SIMULATE, TX_DECODE,
-TX_VERIFY, TX_REJECT, TX_TRANSFER, ...TX_CONFIG_COMMANDS, TX_APPROVE_HASH, TX_APPROVE_PLAN,
+TX_VERIFY, TX_REJECT, TX_TRANSFER, TX_SWAP, ...TX_CONFIG_COMMANDS, TX_APPROVE_HASH, TX_APPROVE_PLAN,
 POLICY_CHECK, STATUS, BRIEF, PREPARE, QUEUE, BALANCES, HISTORY, OWNER_SAFES, MESSAGES,
 EXPORT_SETUP, SETUP_VERIFY, SETUP_SYNC, ...LABEL_COMMANDS, ...PROFILE_COMMANDS,
 createMcpCommand(() => COMMANDS, runForMcp)];

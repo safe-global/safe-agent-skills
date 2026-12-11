@@ -38,6 +38,7 @@ test('handleMcpMessage serves initialize, ping, tools/list, and tools/call', asy
   assert.equal(initRes.protocolVersion, '2025-06-18');
   assert.match(initRes.instructions, /safe_onboard/);
   assert.match(initRes.instructions, /Keychain/);
+  assert.match(initRes.instructions, /0-signature draft/);
 
   const initCompat = await handleMcpMessage(
     { jsonrpc: '2.0', id: 11, method: 'initialize', params: { protocolVersion: '2024-11-05' } },
@@ -277,7 +278,7 @@ test('MCP curates primary tools by default and sets tool annotations', () => {
   const rw = mcpTools(COMMANDS, true, false);
   const confirm = rw.find((t) => t.name === 'safe_tx_propose_confirm');
   assert.ok(confirm !== undefined);
-  assert.equal(confirm.annotations.destructiveHint, true);
+  assert.equal(confirm.annotations.destructiveHint, false);
   assert.ok(confirm.inputSchema.required.includes('expect-hash'));
 });
 

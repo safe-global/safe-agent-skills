@@ -580,6 +580,13 @@ function expectedCommands() {
       option('amount', 'string'), option('token', 'string'), option('batch', 'string'),
       option('out', 'string'), option('skip-balance-check', 'boolean'),
       option('rpc-url', 'string')] },
+    { name: 'tx swap', summary: 'string', writes: true, preview: 'dry-run', options: [
+      option('chain', 'string', true), option('safe', 'string', true),
+      option('sell', 'string', true), option('buy', 'string', true),
+      option('amount', 'string', true), option('slippage', 'string'), option('note', 'string'),
+      option('nonce', 'string'), option('policy', 'string'), option('approval-token', 'string'),
+      option('expect-hash', 'string'), option('rpc-url', 'string'), option('out', 'string'),
+      option('dry-run', 'boolean')] },
     { name: 'tx module', summary: 'string', writes: false, preview: null, options: [
       option('chain', 'string', true), option('safe', 'string', true), option('rpc-url', 'string'),
       option('enable', 'string'), option('disable', 'string')] },
@@ -649,7 +656,8 @@ test('node src/cli.ts sets the exit code and prints one JSON line', () => {
     '"message":"unknown command: \\"nope\\". Known commands: manifest, init, auth status, ' +
     'tx propose, proposer new-key, proposer key-migrate, proposer typed-data, proposer add, ' +
     'proposer list, proposer remove, proposer setup, tx build, tx owner, tx simulate, tx decode, ' +
-    'tx verify, tx reject, tx transfer, tx module, tx guard, tx fallback, tx approve-hash, ' +
+    'tx verify, tx reject, tx transfer, tx swap, tx module, tx guard, tx fallback, ' +
+    'tx approve-hash, ' +
     'tx approve-plan, policy check, status, brief, prepare, queue, balances, history, ' +
     'owner safes, messages, export setup, setup verify, setup sync, label set, label remove, ' +
     'label list, profile add, profile use, profile remove, profile list, mcp."}}\n');

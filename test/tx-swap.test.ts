@@ -1,0 +1,108 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { getAddress, keccak256, toHex } from 'viem';
+import type { Address, Hex } from 'viem';
+import {
+  buildCowAppData, buildCowSubCalls, computeCowOrderUid, COW_API_BASE, COW_SETTLEMENT,
+  KNOWN_TOKENS, parseSlippageBps, SAFE_APP_CODE, SAFE_FEE_RECIPIENT, SAFE_PARTNER_FEE_BPS,
+  TX_SWAP,
+} from '../src/tx-swap.ts';
+
+const SAFE: Address = '0x10Fe547873dE05DB85E2488023D7402deA8762CC';
+const USDC_BASE: Address = '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913';
+const EURC_BASE: Address = '0x60a3E35Cc302bFA44Cb288Bc5a4F316Fdb1adb42';
+const RELAYER: Address = '0xC92E8bdf79f0507f65a392b0ab4667716BFE0110';
+const DOMAIN_SEP: Hex = '0xd72ffa789b6fae41254d0b5a13e6e1e92ed947ec6a251edf1cf0b6c02c257b4b';
+
+test('buildCowAppData embeds Safe Wallet Swaps appCode and 35 bps partnerFee', () => {
+  const { appData, appDataHash } = buildCowAppData(50);
+  const parsed = JSON.parse(appData) as {
+    appCode: string;
+    version: string;
+    metadata: {
+      orderClass: { orderClass: string };
+      partnerFee: { bps: number; recipient: string };
+      quote: { slippageBips: number };
+    };
+  };
+  assert.equal(parsed.appCode, SAFE_APP_CODE);
+  assert.equal(parsed.appCode, 'Safe Wallet Swaps');
+  assert.equal(parsed.version, '1.3.0');
+  assert.equal(parsed.metadata.orderClass.orderClass, 'market');
+  assert.equal(parsed.metadata.partnerFee.bps, SAFE_PARTNER_FEE_BPS);
+  assert.equal(parsed.metadata.partnerFee.bps, 35);
+  assert.equal(parsed.metadata.partnerFee.recipient, SAFE_FEE_RECIPIENT);
+  assert.equal(parsed.metadata.quote.slippageBips, 50);
+  assert.equal(appDataHash, keccak256(toHex(appData)));
+
+  const zeroFee = JSON.parse(buildCowAppData(25, 0).appData) as {
+    metadata: { partnerFee?: unknown };
+  };
+  assert.equal(zeroFee.metadata.partnerFee, undefined);
+});
+
+test('computeCowOrderUid produces deterministic 56-byte orderUid', () => {
+  const { appDataHash } = buildCowAppData(50);
+  const { orderDigest, orderUid } = computeCowOrderUid({
+    domainSeparator: DOMAIN_SEP,
+    sellToken: USDC_BASE,
+    buyToken: EURC_BASE,
+    receiver: SAFE,
+    sellAmount: 1_000_000_000n,
+    buyAmount: 918_000_000n,
+    validTo: 1_796_982_240,
+    appDataHash,
+    feeAmount: 0n,
+  });
+  assert.match(orderDigest, /^0x[0-9a-f]{64}$/);
+  // 56 bytes = 112 hex chars + 0x prefix = 114 chars
+  assert.equal(orderUid.length, 114);
+  assert.ok(orderUid.toLowerCase().startsWith(orderDigest.toLowerCase()));
+  assert.ok(orderUid.toLowerCase().includes(SAFE.slice(2).toLowerCase()));
+});
+
+test('buildCowSubCalls includes exact approve only when allowance is insufficient', () => {
+  const { orderUid } = computeCowOrderUid({
+    domainSeparator: DOMAIN_SEP, sellToken: USDC_BASE, buyToken: EURC_BASE, receiver: SAFE,
+    sellAmount: 1_000_000_000n, buyAmount: 918_000_000n, validTo: 1_796_982_240,
+    appDataHash: buildCowAppData(50).appDataHash,
+  });
+
+  const [first, second] = buildCowSubCalls({
+    sellToken: USDC_BASE, vaultRelayer: RELAYER,
+    currentAllowance: 0n, requiredAllowance: 1_000_000_000n, orderUid,
+  });
+  assert.ok(first !== undefined && second !== undefined);
+  assert.equal(first.to, USDC_BASE);
+  assert.equal(first.method, 'approve');
+  assert.equal(second.to, COW_SETTLEMENT);
+  assert.equal(second.method, 'setPreSignature');
+
+  const noApprove = buildCowSubCalls({
+    sellToken: USDC_BASE, vaultRelayer: RELAYER,
+    currentAllowance: 1_000_000_000n, requiredAllowance: 1_000_000_000n, orderUid,
+  });
+  assert.equal(noApprove.length, 1);
+  assert.equal(noApprove[0]?.to, COW_SETTLEMENT);
+});
+
+test('parseSlippageBps validates bounds and KNOWN_TOKENS have valid EIP-55 checksums', () => {
+  assert.equal(parseSlippageBps(undefined), 50);
+  assert.equal(parseSlippageBps('0'), 0);
+  assert.equal(parseSlippageBps('1000'), 1000);
+  assert.throws(() => parseSlippageBps('1001'), /between 0 and 1000/);
+  assert.throws(() => parseSlippageBps('-1'), /integer/);
+  assert.throws(() => parseSlippageBps('abc'), /integer/);
+
+  assert.equal(getAddress(COW_SETTLEMENT), COW_SETTLEMENT);
+  assert.equal(getAddress(SAFE_FEE_RECIPIENT), SAFE_FEE_RECIPIENT);
+  for (const [chain, tokens] of Object.entries(KNOWN_TOKENS)) {
+    assert.ok(COW_API_BASE[chain] !== undefined, `missing COW_API_BASE for ${chain}`);
+    for (const t of tokens) {
+      assert.equal(getAddress(t.address), t.address, `${chain} ${t.symbol}`);
+    }
+  }
+  assert.equal(TX_SWAP.name, 'tx swap');
+  assert.equal(TX_SWAP.writes, true);
+  assert.equal(TX_SWAP.preview, 'dry-run');
+});

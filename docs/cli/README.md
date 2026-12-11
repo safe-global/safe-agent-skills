@@ -28,6 +28,7 @@ Transaction Builder files, see the [examples](../../examples/).
 | [`safe tx verify`](tx-verify.md) | Independently compute domainHash, messageHash, and safeTxHash for hardware-wallet signing verification. Read only. | no |
 | [`safe tx reject`](tx-reject.md) | Build a 0-value self-call rejection transaction to cancel a pending nonce. Read only. | no |
 | [`safe tx transfer`](tx-transfer.md) | Build a native or ERC-20 transfer (or CSV/JSON batch payout) with onchain decimals and balance checks. Read only. | no |
+| [`safe tx swap`](tx-swap.md) | Prepare, simulate, and propose a CoW Protocol swap (approve + setPreSignature). | yes |
 | [`safe tx module`](tx-module.md) | Build a Safe transaction to enable or disable a module from onchain state. Read only. | no |
 | [`safe tx guard`](tx-guard.md) | Build a Safe transaction to set or remove the transaction or module guard. Read only. | no |
 | [`safe tx fallback`](tx-fallback.md) | Build a Safe transaction to set or remove the fallback handler. Read only. | no |
