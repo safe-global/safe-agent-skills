@@ -1,0 +1,70 @@
+name: Publish to npm
+
+# Publishes @safe-global/cli to npm using GitHub Actions OIDC Trusted Publishing
+# (no NPM_TOKEN secret required once the package is created and bound on npmjs.com).
+# Runs automatically when a maintainer publishes a GitHub Release drafted by release.yml,
+# or manually via workflow_dispatch (defaults to dry_run).
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Run npm publish --dry-run without publishing to npm
+        type: boolean
+        default: true
+
+permissions: {}
+
+concurrency:
+  group: publish-npm
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          registry-url: https://registry.npmjs.org
+      - run: npm ci --ignore-scripts
+      - name: Verify package version matches release tag
+        if: github.event_name == 'release'
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          pkg_version="$(node -p "JSON.parse(fs.readFileSync('package.json', 'utf8')).version")"
+          expected="v${pkg_version}"
+          if [ "$RELEASE_TAG" != "$expected" ]; then
+            echo "::error::Release tag ${RELEASE_TAG} does not match package.json version ${expected}"
+            exit 1
+          fi
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build
+      - name: Inspect npm tarball
+        run: npm pack --dry-run
+      - name: Publish @safe-global/cli
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          pkg_version="$(node -p "JSON.parse(fs.readFileSync('package.json', 'utf8')).version")"
+          dist_tag="latest"
+          case "$pkg_version" in
+            *-*) dist_tag="next" ;;
+          esac
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$DRY_RUN" != "false" ]; then
+            npm publish --dry-run --access public --tag "$dist_tag"
+          else
+            npm publish --provenance --access public --tag "$dist_tag"
+          fi

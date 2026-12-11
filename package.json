@@ -1,15 +1,38 @@
 {
-  "name": "safe-agent-skills",
+  "name": "@safe-global/cli",
   "version": "1.1.0",
   "description": "Agent skills to read Safe state and propose transactions through the Safe Transaction Service API",
   "license": "MIT",
-  "private": true,
   "type": "module",
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/safe-global/safe-agent-skills.git"
+  },
+  "homepage": "https://github.com/safe-global/safe-agent-skills#readme",
+  "bugs": {
+    "url": "https://github.com/safe-global/safe-agent-skills/issues"
+  },
+  "keywords": [
+    "safe",
+    "safe-global",
+    "multisig",
+    "smart-account",
+    "cli",
+    "mcp",
+    "agent-skills",
+    "ethereum"
+  ],
   "bin": {
     "safe": "dist/safe.mjs"
   },
   "files": [
-    "dist/safe.mjs"
+    "dist/safe.mjs",
+    "README.md",
+    "LICENSE"
   ],
   "engines": {
     "node": ">=24.0.0"
