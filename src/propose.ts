@@ -159,8 +159,8 @@ export async function chainIdOf(chain: string): Promise<number> {
     ?.chain_id;
   if (typeof id !== 'number') throw new CliError('server_error', 'the service gave no chain_id');
   if (!process.env.SAFE_TX_SERVICE_URL && Object.hasOwn(CHAINS, chain) && CHAINS[chain] !== id) {
-    throw new CliError('server_error',
-      `service chain_id ${id} does not match ${chain} (${String(CHAINS[chain])})`);
+    throw new CliError('refused',
+      `the Transaction Service serves chain ${id}, not ${chain} (${String(CHAINS[chain])})`);
   }
   return id;
 }

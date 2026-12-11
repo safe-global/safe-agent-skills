@@ -8,7 +8,7 @@ import { CHAINS } from './chains.ts';
 import type { Context, Io, Result, Values } from './cli.ts';
 import { CliError, EXIT } from './errors.ts';
 import type { Tx } from './guard.ts';
-import { lookup } from './lookup.ts';
+import { lookup, pool } from './lookup.ts';
 import type { ChainState, Rpcs } from './lookup.ts';
 import {
   checkOwnerPlan, checkQueueBelow, checkSameState, ownerItems, rpcsFrom, rpcsOn, thresholdNote,
@@ -254,11 +254,12 @@ async function planItem(io: Io, item: Proposed, o: Options, rpcs: Rpcs): Promise
       `not ${item.chain} (${item.chainId})`);
   }
   if (item.owner !== undefined) checkOwnerPlan(item.chain, item.owner, queue, plan);
-  const executed = item.owner === undefined ?
-    await executedCopy(io, item, o.safe, o.historyDeadlineMs) : {};
+  const [executed, sim] = await Promise.all([
+    item.owner === undefined ? executedCopy(io, item, o.safe, o.historyDeadlineMs) : {},
+    simulation(item, o.safe, rpcs, o.simulationDeadlineMs),
+  ]);
   return { plan, failure: null, row: { ...head, nonce: plan.nonce, safeTxHash: plan.hash,
-    simulation: revertAfter(await simulation(item, o.safe, rpcs, o.simulationDeadlineMs), queue,
-      plan.nonce),
+    simulation: revertAfter(sim, queue, plan.nonce),
     delegate: plan.status.kind, safeChanges: plan.changes, risks: plan.risks,
     outcome: 'not sent', link: linkOf(item.shortName, o.safe, plan.hash), ...executed } };
 }
@@ -358,8 +359,11 @@ export async function checkOne(io: Io, plan: Plan, owner: boolean,
   list: ChainListRead): Promise<Plan> {
   const { chain, chainId, safe } = plan.t;
   const at = { chain, chainId, tx: plan.tx };
-  const executed = owner ? {} : await executedCopy(io, at, safe);
-  const s = await pendingOn(io, plan, await simulation(at, safe, rpcsFrom(await list())(chainId)));
+  const [executed, rawSim] = await Promise.all([
+    owner ? {} : executedCopy(io, at, safe),
+    list().then((l) => simulation(at, safe, rpcsFrom(l)(chainId))),
+  ]);
+  const s = await pendingOn(io, plan, rawSim);
   const checked = { ...plan, ...executed,
     summary: [...plan.summary, `Simulation: ${simulationText(s)}`] };
   writeSummary(io, checked.tx, checked);
@@ -477,8 +481,7 @@ async function sendAll(io: Io, entries: Sendable[], o: Options): Promise<void> {
  * chain is sent, exists or pending; else the exit code of the first chain that is not. */
 export async function proposeOnChains(items: Item[], o: Options, ctx: Context): Promise<Result> {
   const rpcsFor = await rpcsOn(CHAIN_LIST_DEADLINE_MS);
-  const entries: Entry[] = [];
-  for (const item of items) entries.push(await planned(ctx.io, item, o, rpcsFor(item.chainId)));
+  const entries = await pool(items, (item) => planned(ctx.io, item, o, rpcsFor(item.chainId)));
   writePlan(ctx.io, entries);
   const digest = digestOf(entries);
   checkReverts(entries.map((e) => e.row));

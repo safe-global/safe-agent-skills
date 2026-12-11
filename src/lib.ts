@@ -23,9 +23,9 @@ export function addressArg(option: string, value: string): Address {
   return getAddress(value);
 }
 
-/** Reads a small 0600 regular key file in a single non-blocking, no-follow open. */
+/** Reads a small 0600 regular key file in a single non-blocking open (fstat on the same fd). */
 export function readPrivateKeyFile(file: string): string {
-  const fd = openSync(file, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW);
+  const fd = openSync(file, constants.O_RDONLY | constants.O_NONBLOCK);
   try {
     const stat = fstatSync(fd);
     if ((stat.mode & 0o077) !== 0) {

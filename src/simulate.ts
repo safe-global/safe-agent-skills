@@ -200,17 +200,38 @@ function revertText(revert: Revert, input: Call): string {
   return `the call reverted without a reason${batch ? `; ${BATCH_NOTE}` : ''}`;
 }
 
+export type SafeSimContext = { safe: Address; chain: string; version: string; accessor: Address };
+
+/** Resolves a Safe's version and SimulateTxAccessor once for reuse across multiple simulations. */
+export async function resolveSafeSimContext(
+  ep: RpcEndpoint, safe: Address, chain: string, signal?: AbortSignal,
+): Promise<SafeSimContext> {
+  const stub: Call = { to: safe, value: 0n, data: '0x', operation: 0, chain, safe };
+  const version = await safeVersion(ep, stub, signal);
+  const accessor = await findAccessor(ep, stub, signal);
+  return { safe, chain, version, accessor };
+}
+
+/** Simulates tx using a pre-resolved SafeSimContext (avoids repeated VERSION/accessor RPCs). */
+export async function simulateWithContext(
+  ep: RpcEndpoint, tx: Tx, simCtx: SafeSimContext, signal?: AbortSignal,
+): Promise<Simulation> {
+  const call: Call = { ...tx, chain: simCtx.chain, safe: simCtx.safe };
+  const targetHasCode = await codeAt(ep, tx.to, signal) !== '0x';
+  const sim = await run(ep, call, simCtx.accessor, signal);
+  const revert = sim.success ? null : revertOf(sim.returnData);
+  return {
+    version: simCtx.version, accessor: simCtx.accessor, targetHasCode,
+    success: sim.success, estimate: sim.estimate, revert,
+    revertText: revert === null ? null : revertText(revert, call),
+  };
+}
+
 /** Simulates tx from the Safe on the chain of ep, which the caller checked. */
 export async function simulateTx(ep: RpcEndpoint, safe: Address, tx: Tx,
   chain: string, signal?: AbortSignal): Promise<Simulation> {
-  const call: Call = { ...tx, chain, safe };
-  const version = await safeVersion(ep, call, signal);
-  const accessor = await findAccessor(ep, call, signal);
-  const targetHasCode = await codeAt(ep, tx.to, signal) !== '0x';
-  const { estimate, success, returnData } = await run(ep, call, accessor, signal);
-  const revert = success ? null : revertOf(returnData);
-  return { version, accessor, targetHasCode, success, estimate, revert,
-    revertText: revert === null ? null : revertText(revert, call) };
+  const simCtx = await resolveSafeSimContext(ep, safe, chain, signal);
+  return simulateWithContext(ep, tx, simCtx, signal);
 }
 
 export type GuardCheck = { guard: Address | null; allowed: boolean; revertText: string | null };
@@ -262,6 +283,7 @@ export async function pinpointBatch(ep: RpcEndpoint, safe: Address, tx: Tx, chai
   if (tx.operation !== 1 || contract === undefined) return [];
   const decoded = decodeBatch(tx.data);
   if ('error' in decoded) return [];
+  const simCtx = await resolveSafeSimContext(ep, safe, chain, signal);
   const steps: BatchPinpoint[] = [];
   const limit = Math.min(decoded.calls.length, PINPOINT_MAX);
   const replaceZero = contract.version === '1.5.0';
@@ -271,7 +293,7 @@ export async function pinpointBatch(ep: RpcEndpoint, safe: Address, tx: Tx, chai
     const to = innerTarget(inner.to, safe, replaceZero);
     const innerTx: Tx = { to, value: inner.value, data: inner.data,
       operation: inner.operation === 1 ? 1 : 0 };
-    const sim = await simulateTx(ep, safe, innerTx, chain, signal);
+    const sim = await simulateWithContext(ep, innerTx, simCtx, signal);
     steps.push({ index: i + 1, to, success: sim.success, estimate: sim.estimate,
       revertText: sim.revertText });
   }

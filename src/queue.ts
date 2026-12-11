@@ -8,7 +8,7 @@ import type { Found, Node, Reader, Run, Shown } from './decode.ts';
 import { CliError } from './errors.ts';
 import { risks, safeChanges } from './guard.ts';
 import { call, failure } from './http.ts';
-import { lookup } from './lookup.ts';
+import { lookup, pool } from './lookup.ts';
 import {
   HASH_RE, MULTISIG, chainIdOf, given, linkOf, messageOf, shortNameOf, trustedOf,
 } from './propose.ts';
@@ -18,7 +18,10 @@ import { dataLine, safeTxHash, valueLine } from './proposal.ts';
 import type { Refund, SafeTx } from './proposal.ts';
 import { CONFIG_URL, fieldText, isObject, quote } from './rpc.ts';
 import type { RpcEndpoint } from './rpc.ts';
-import { address, connect, isHex, rpcOption, simulateTx } from './simulate.ts';
+import {
+  address, connect, isHex, resolveSafeSimContext, rpcOption, simulateWithContext,
+} from './simulate.ts';
+import type { SafeSimContext } from './simulate.ts';
 import { collectSecuritySignals } from './trust.ts';
 import type { SecuritySignal } from './trust.ts';
 
@@ -370,17 +373,21 @@ async function simulateRows(target: Target, safe: Address, rows: Row[],
   const pending = rows.filter((r) => r.state === 'pending' && r.hashMatches);
   if (pending.length === 0) return;
   let ep: RpcEndpoint;
+  let simCtx: SafeSimContext;
   try {
     ep = await connect({ chain: target.chain, chainId: target.chainId, ep: epOpt },
       CONFIG_URL, AbortSignal.timeout(SIM_DEADLINE_MS));
+    simCtx = await resolveSafeSimContext(ep, safe, target.chain,
+      AbortSignal.timeout(SIM_DEADLINE_MS));
   } catch (error) {
     for (const r of pending) r.simulation = { error: messageOf(error) };
     return;
   }
   for (const r of pending) {
     try {
-      const s = await simulateTx(ep, safe, { to: r.to, value: BigInt(r.value), data: r.data,
-        operation: r.operation }, target.chain, AbortSignal.timeout(SIM_DEADLINE_MS));
+      const s = await simulateWithContext(ep, { to: r.to, value: BigInt(r.value),
+        data: r.data, operation: r.operation }, simCtx,
+      AbortSignal.timeout(SIM_DEADLINE_MS));
       r.simulation = { success: s.success, estimate: s.estimate.toString(),
         revertText: s.revertText, targetHasCode: s.targetHasCode };
     } catch (error) {
@@ -416,12 +423,11 @@ async function queue(values: Values, ctx: Context): Promise<Result> {
   const safe = address(values, 'safe');
   const { targets, absent } = await targetsOf(ctx.io, values, safe);
   const run = newRun();
-  const reads: Read[] = [];
-  for (const target of targets) {
+  const reads = await pool(targets, async (target): Promise<Read> => {
     const rows = await readChain(target, safe, hash, run);
     if (doSim) await simulateRows(target, safe, rows, epOpt);
-    reads.push({ target, rows });
-  }
+    return { target, rows };
+  });
   return resultOf(safe, hash, reads, absent);
 }
 

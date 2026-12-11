@@ -127,35 +127,45 @@ function extractPending(body: unknown, limit: number) {
   return out;
 }
 
-async function safeGet(chain: string, path: string, signal: AbortSignal): Promise<unknown> {
+const QUOTA_RE = /^[0-9]{1,15}$/;
+
+type SafeReply = { body: unknown; remaining: number | null };
+
+async function safeGet(chain: string, path: string, signal: AbortSignal): Promise<SafeReply> {
   try {
     const reply = await call(chain, 'GET', path, undefined, signal);
-    return reply.status >= 200 && reply.status < 300 ? reply.body : null;
+    const hdr = reply.headers.get('x-ratelimit-remaining') ?? '';
+    const remaining = QUOTA_RE.test(hdr) ? Number(hdr) : null;
+    return { body: reply.status >= 200 && reply.status < 300 ? reply.body : null, remaining };
   } catch (error) {
-    if (error instanceof CliError) return null;
+    if (error instanceof CliError) return { body: null, remaining: null };
     throw error;
   }
 }
 
 async function fetchChainSnapshot(
   c: Extract<ChainState, { status: 'deployed' }>, safe: Address, limit: number, signal: AbortSignal,
-): Promise<BriefChainSnapshot> {
-  const [balBody, qBody, propBody] = await Promise.all([
+): Promise<{ snapshot: BriefChainSnapshot; remaining: number | null }> {
+  const [balRes, qRes, propRes] = await Promise.all([
     safeGet(c.chain, `/api/v2/safes/${safe}/balances/?exclude_spam=true&limit=${limit}`, signal),
     safeGet(c.chain, `/queue/api/v1/safes/${safe}/multisig-transactions` +
       `?chainId=${c.chainId}&executed=false&limit=${limit}`, signal),
     safeGet(c.chain, `/queue/api/v1/delegates?safe=${safe}&limit=20`, signal),
   ]);
-  const topBalances = extractBalances(balBody, limit);
-  const pendingNotes = extractPending(qBody, limit);
-  const pendingCount = qBody === null ? null : pendingNotes.length;
-  const proposerCount = isObject(propBody) && Array.isArray(propBody.results)
-    ? propBody.results.length : null;
+  const topBalances = extractBalances(balRes.body, limit);
+  const pendingNotes = extractPending(qRes.body, limit);
+  const pendingCount = qRes.body === null ? null : pendingNotes.length;
+  const proposerCount = isObject(propRes.body) && Array.isArray(propRes.body.results)
+    ? propRes.body.results.length : null;
+  const remaining = propRes.remaining ?? qRes.remaining ?? balRes.remaining;
   return {
-    chain: c.chain, shortName: c.shortName ?? c.chain, chainId: c.chainId, version: c.version,
-    threshold: String(c.threshold), ownerCount: c.owners.length, nonce: String(c.nonce),
-    guard: c.guard, moduleCount: c.modules.length, pendingCount,
-    proposerCount, topBalances, pendingNotes,
+    remaining,
+    snapshot: {
+      chain: c.chain, shortName: c.shortName ?? c.chain, chainId: c.chainId, version: c.version,
+      threshold: String(c.threshold), ownerCount: c.owners.length, nonce: String(c.nonce),
+      guard: c.guard, moduleCount: c.modules.length, pendingCount,
+      proposerCount, topBalances, pendingNotes,
+    },
   };
 }
 
@@ -273,6 +283,15 @@ function pickSlugs(
   return explicit.length === 1 && explicit[0] === 'all' ? undefined : explicit;
 }
 
+async function resolveQuota(
+  fetched: readonly { remaining: number | null }[], firstChain: string | undefined,
+  signal: AbortSignal,
+): Promise<number | null> {
+  const fromHeader = fetched.find((f) => f.remaining !== null)?.remaining ?? null;
+  if (fromHeader !== null) return fromHeader;
+  return (await readQuota(firstChain, signal)).quota?.remaining ?? null;
+}
+
 async function brief(values: Values): Promise<Result> {
   const ports = defaultPorts();
   const safe = address(values, 'safe');
@@ -285,14 +304,14 @@ async function brief(values: Values): Promise<Result> {
     writeCachedChains(ports.configDir, safe, deployed.map((d) => d.chain), ports.clock());
   }
   const signal = AbortSignal.timeout(DEADLINE_MS);
-  const quotaRead = await readQuota(deployed[0]?.chain, signal);
-  const snapshots = await Promise.all(
+  const fetched = await Promise.all(
     deployed.map((c) => fetchChainSnapshot(c, safe, limit, signal)),
   );
+  const snapshots = fetched.map((f) => f.snapshot);
+  const quotaRemaining = await resolveQuota(fetched, deployed[0]?.chain, signal);
   const envelope = buildBriefEnvelope({
     safe, timestampMs: ports.clock(), authSource: currentAuthStatus().source,
-    quotaRemaining: quotaRead.quota?.remaining ?? null, snapshots,
-    simulateHint: values.simulate === true,
+    quotaRemaining, snapshots, simulateHint: values.simulate === true,
   });
   const lines = [
     `Safe Brief: ${safe} (${envelope.trusted.deployedOn.join(', ') || 'not deployed'})`,

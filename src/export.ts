@@ -46,6 +46,8 @@ type YamlMap = { [key: string]: Yaml | undefined };
 const FALLBACK_SLOT = '0x6c9a6c4a39284e37ed1cf53d337577d14212a4870fb976a4366c693b939918d5';
 const MODULE_GUARD_SLOT = '0xb104e0b93118902c651344349b610029d694cfdec91c589c91ebafbcd0289947';
 const MODULES_MAX = 100;
+const MAX_MODULE_PAGES = 20;
+const MAX_YAML_DEPTH = 16;
 const OWNERS_MAX = 100;
 const NESTED_DEPTH_MAX = 3;
 const NESTED_SAFES_MAX = 20;
@@ -92,7 +94,8 @@ async function slotOrNull(r: Reader, slot: Hex): Promise<Address | null> {
  * before Safe 1.4.0, next is the first module of the next page, and a start there skips it. */
 async function readAllModules(r: Reader, version: string): Promise<Address[]> {
   const modules: Address[] = [];
-  for (let start = SENTINEL; ;) {
+  let start: Address = SENTINEL;
+  for (let pageNo = 0; pageNo < MAX_MODULE_PAGES; pageNo++) {
     const [page, next] = await readModules(r, version, start);
     modules.push(...page);
     if (modules.length > MODULES_MAX) {
@@ -102,13 +105,24 @@ async function readAllModules(r: Reader, version: string): Promise<Address[]> {
     if (next === SENTINEL || next === zeroAddress || last === undefined) return modules;
     start = last;
   }
+  throw new CliError('refused',
+    `${r.safe} exceeded MAX_MODULE_PAGES = ${MAX_MODULE_PAGES} module pages`);
 }
 
-async function readSetup(r: Reader, item: Item, owners: Record<string, Kind>) {
+type Prefetched = { guard: Address | null; modules: readonly Address[]; moreModules: boolean };
+
+async function readSetup(
+  r: Reader, item: Item, owners: Record<string, Kind>, prefetched?: Prefetched,
+) {
   const at = { ...r, safe: item.safe };
+  const modulesRead = prefetched !== undefined && !prefetched.moreModules
+    ? Promise.resolve([...prefetched.modules])
+    : readAllModules(at, item.version);
+  const guardRead = prefetched !== undefined
+    ? Promise.resolve(prefetched.guard)
+    : slotOrNull(at, GUARD_SLOT);
   const [singleton, orderedModules, guard, moduleGuard, fallbackHandler] = await Promise.all([
-    readSingleton(at.ep, at.safe, at), readAllModules(at, item.version),
-    slotOrNull(at, GUARD_SLOT),
+    readSingleton(at.ep, at.safe, at), modulesRead, guardRead,
     from1(item.version, 5) ? slotOrNull(at, MODULE_GUARD_SLOT) : undefined,
     slotOrNull(at, FALLBACK_SLOT)])
     .catch(item.depth > 0 ? naming(`the nested Safe ${item.safe}`) : undefined);
@@ -186,7 +200,9 @@ async function readChain(at: OnRpc, safe: Address, signal: AbortSignal): Promise
         list.push(nestedItem(owner, found, item.depth + 1, list.length));
       }
     }
-    const { setup, orderedModules } = await readSetup(r, item, owners);
+    const prefetched = item.depth === 0
+      ? { guard: c.guard, modules: c.modules, moreModules: c.moreModules } : undefined;
+    const { setup, orderedModules } = await readSetup(r, item, owners, prefetched);
     read.push([item.safe, setup, orderedModules]);
   }
   const [first, ...nested] = read;
@@ -285,8 +301,9 @@ const keyOf = (key: string) =>
   (PLAIN_KEY_RE.test(key) && !RESERVED_RE.test(key) ? key : quoted(key));
 const scalar = (value: Scalar) => (typeof value === 'string' ? quoted(value) : String(value));
 
-/** The block lines of a map; its depth is the fixed depth of the document. */
-function emit(map: YamlMap, indent: string): string[] {
+/** The block lines of a map; its depth is bounded by MAX_YAML_DEPTH. */
+function emit(map: YamlMap, indent: string, depth = 0): string[] {
+  if (depth > MAX_YAML_DEPTH) throw new CliError('internal', 'YAML depth exceeded MAX_YAML_DEPTH');
   return Object.entries(map).flatMap(([key, value]) => {
     const head = `${indent}${keyOf(key)}:`;
     if (value === undefined) return [];
@@ -296,7 +313,7 @@ function emit(map: YamlMap, indent: string): string[] {
     }
     if (value === null || typeof value !== 'object') return [`${head} ${scalar(value)}`];
     if (Object.keys(value).length === 0) return [`${head} {}`];
-    return [head, ...emit(value, `${indent}  `)];
+    return [head, ...emit(value, `${indent}  `, depth + 1)];
   });
 }
 

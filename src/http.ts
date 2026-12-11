@@ -5,7 +5,7 @@ import { CliError } from './errors.ts';
 import type { ErrorCode } from './errors.ts';
 import { escapeUnsafe } from './escape.ts';
 import { APP, identity } from './identity.ts';
-import { raceAbort } from './rpc.ts';
+import { raceAbort, readText } from './rpc.ts';
 
 export type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 /** keySent: the request carried the API key, so a quota body comes from the hosted API. */
@@ -18,8 +18,10 @@ const MAX_RETRY_AFTER_S = 30;
 const BACKOFF_BASE_MS = 1000;
 const MAX_JITTER_MS = 999;
 const MIN_GAP_MS = 200;
+const MAX_PACE_WAITS = 32;
 const TIMEOUT_MS = 60_000;
 const MAX_BODY_BYTES = 10 * 1024 * 1024;
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
 const METHODS = new Set<string>(['GET', 'POST', 'PUT', 'PATCH', 'DELETE']);
 const CHAIN_RE = /^[a-z0-9_-]+$/;
 const PATH_RE = /^(\/decoder|\/queue)?\/api\/v[0-9]+\/[^\s\p{Cc}]*$/u;
@@ -96,6 +98,9 @@ function serviceUrl(name: string, value: string): string {
     throw usage(`${name} must be an http(s):// URL with a host and no user name, password, ` +
       'query, fragment, spaces or control characters');
   }
+  if (url.protocol !== 'https:' && !LOOPBACK_HOSTS.has(url.hostname)) {
+    throw usage(`${name} must use https:// for non-loopback hosts`);
+  }
   return value.replace(/\/$/, '');
 }
 
@@ -157,19 +162,6 @@ function prepare(chain: string, method: Method, path: string, body: unknown): Pr
   return { line: `${chain} ${method} ${path}`, method, url, init, keySent: key !== null };
 }
 
-/** The body as text, or null when it has more than MAX_BODY_BYTES (the rest is not read). */
-async function readText(body: Response['body']): Promise<string | null> {
-  const decoder = new TextDecoder();
-  let text = '';
-  let size = 0;
-  for await (const chunk of body ?? []) {
-    size += chunk.byteLength;
-    if (size > MAX_BODY_BYTES) return null;
-    text += decoder.decode(chunk, { stream: true });
-  }
-  return text + decoder.decode();
-}
-
 // fetch refuses the ports of the bad-port list of the Fetch standard before it connects.
 const blockedPort = (error: unknown) => error instanceof TypeError &&
   error.cause instanceof Error && error.cause.message === 'bad port';
@@ -190,7 +182,7 @@ async function send(p: Prepared): Promise<Outcome> {
     const timeout = AbortSignal.timeout(TIMEOUT_MS);
     const signal = p.signal ? AbortSignal.any([timeout, p.signal]) : timeout;
     const response = await fetch(p.url, { ...p.init, signal });
-    const text = await readText(response.body);
+    const text = await readText(response.body, MAX_BODY_BYTES);
     if (text === null) {
       noteStatus(p.line, response.status, response.headers);
       return { fatal: new CliError('server_error', `${p.line} -> ${response.status}: the ` +
@@ -206,18 +198,28 @@ async function send(p: Prepared): Promise<Outcome> {
 let lane: Promise<unknown> = Promise.resolve();
 let laneFreeAt = 0;
 
+async function waitForLane(signal?: AbortSignal): Promise<void> {
+  for (let i = 0; i < MAX_PACE_WAITS && performance.now() < laneFreeAt; i++) {
+    await sleep(Math.ceil(laneFreeAt - performance.now()), undefined, { signal });
+  }
+}
+
 /** One request at a time per process, each at least MIN_GAP_MS after the previous one ended.
  * A call aborted before it can send (in the queue or in the gap) sends nothing and moves no
  * gap. */
 function paced(p: Prepared): Promise<Outcome> {
   const turn = lane.then(async (): Promise<Outcome> => {
-    while (performance.now() < laneFreeAt) await sleep(Math.ceil(laneFreeAt - performance.now()));
+    try {
+      await waitForLane(p.signal);
+    } catch {
+      return { fatal: aborted(p) };
+    }
     if (p.signal?.aborted) return { fatal: aborted(p) };
     const outcome = await send(p);
     laneFreeAt = performance.now() + MIN_GAP_MS;
     return outcome;
   });
-  lane = turn;
+  lane = turn.catch(() => undefined);
   if (p.signal === undefined) return turn;
   return raceAbort(turn, p.signal).catch((): Outcome => ({ fatal: aborted(p) }));
 }
@@ -291,7 +293,7 @@ function settle(p: Prepared, outcome: Outcome, attempts: number): Reply {
 export async function call(chain: string, method: Method, path: string, body?: unknown,
   signal?: AbortSignal): Promise<Reply> {
   const p: Prepared = { ...prepare(chain, method, path, body), signal };
-  for (let attempt = 1; ; attempt++) {
+  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
     const outcome = await paced(p);
     const wait = nextWait(p, outcome, attempt);
     if (wait === null) return settle(p, outcome, attempt);
@@ -303,6 +305,7 @@ export async function call(chain: string, method: Method, path: string, body?: u
     }
     await sleep(wait.ms, undefined, { signal }).catch(() => Promise.reject(aborted(p)));
   }
+  throw new CliError('internal', `${p.line} -> exceeded MAX_ATTEMPTS`);
 }
 
 /** The UTC time `seconds` from now, rounded up to the second. */

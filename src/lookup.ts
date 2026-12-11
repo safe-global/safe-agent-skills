@@ -1,14 +1,13 @@
 import { decodeFunctionResult, encodeFunctionData, getAddress, isAddress, maxUint256, parseAbi,
   zeroAddress } from 'viem';
 import type { Address, Hex } from 'viem';
-import * as viemChains from 'viem/chains';
-import { CHAINS, chainIdOf } from './chains.ts';
-import { isZksyncSingleton, readSingleton, slotAddress } from './deployments.ts';
+import { CHAINS, FALLBACK_RPCS, chainIdOf } from './chains.ts';
+import { isZksyncSingleton } from './deployments.ts';
 import type { Flavour } from './deployments.ts';
 import { CliError } from './errors.ts';
 import { apiKey, call, failure } from './http.ts';
 import { brokenOwnerRule } from './owner.ts';
-import { configChains, endpoint, isObject, quote, rpc } from './rpc.ts';
+import { configChains, endpoint, isObject, quote, rpc, rpcBatch } from './rpc.ts';
 import type { RpcAnswer, RpcEndpoint } from './rpc.ts';
 import { QUANTITY_RE, VERSION_RE, isHex, resultOf } from './simulate.ts';
 
@@ -43,6 +42,8 @@ const CHAIN_DEADLINE_MS = 20_000;
 const LOOKUP_DEADLINE_MS = 90_000;
 const MODULE_PAGE_SIZE = 10n;
 export const SENTINEL: Address = '0x0000000000000000000000000000000000000001';
+const SINGLETON_SLOT: Hex = '0x0';
+const WORD_RE = /^0x[0-9a-fA-F]{64}$/;
 // GUARD_STORAGE_SLOT of safe-smart-account: keccak256("guard_manager.guard.address").
 export const GUARD_SLOT = '0x4a204f620c8c5ccdca3fd54d003badd85ba500436a431f0cbda4f558c93c34c8';
 export const NOT_LISTED = 'the chain is not in the chain list of the Safe Config Service';
@@ -115,15 +116,55 @@ export function readModules(r: Reader, version: string, start: Address = SENTINE
     [decodeFunctionResult({ abi: ABI, functionName: 'getModules', data }), SENTINEL] as const);
 }
 
+function decodeViewAnswer<T>(
+  host: string, name: Name, answer: RpcAnswer, decode: (data: Hex) => T,
+): T {
+  if ('error' in answer && answer.error.code !== 3 && !REVERTED_RE.test(answer.error.message)) {
+    throw new CliError('server_error', `${host} ${name}(): JSON-RPC error ${
+      answer.error.code}: ${quote(answer.error.message)}`);
+  }
+  const data = callData(answer);
+  if (data !== null) {
+    try {
+      return decode(data);
+    } catch { /* fall through */ }
+  }
+  throw new CliError('server_error', `${host} ${name}(): no readable answer`);
+}
+
+function decodeSlotAnswer(ep: RpcEndpoint, answer: RpcAnswer): Address {
+  const word = resultOf(ep, 'eth_getStorageAt', answer, WORD_RE);
+  return getAddress(`0x${word.slice(-40)}`);
+}
+
 async function readState(r: Reader, version: string) {
-  const [owners, threshold, nonce, singleton, guard, [modules, next]] = await Promise.all([
-    must(r, 'getOwners', (data) =>
-      decodeFunctionResult({ abi: ABI, functionName: 'getOwners', data })),
-    must(r, 'getThreshold', (data) =>
-      decodeFunctionResult({ abi: ABI, functionName: 'getThreshold', data })),
-    must(r, 'nonce', (data) => decodeFunctionResult({ abi: ABI, functionName: 'nonce', data })),
-    readSingleton(r.ep, r.safe, r), slotAddress(r.ep, r.safe, GUARD_SLOT, r),
-    readModules(r, version)]);
+  const usePaginated = paginated(version);
+  const modCall = usePaginated ? CALLS.getModulesPaginated : CALLS.getModules;
+  const answers = await rpcBatch(r.ep, [
+    { method: 'eth_call', params: [{ to: r.safe, data: CALLS.getOwners }, r.tag] },
+    { method: 'eth_call', params: [{ to: r.safe, data: CALLS.getThreshold }, r.tag] },
+    { method: 'eth_call', params: [{ to: r.safe, data: CALLS.nonce }, r.tag] },
+    { method: 'eth_getStorageAt', params: [r.safe, SINGLETON_SLOT, r.tag] },
+    { method: 'eth_getStorageAt', params: [r.safe, GUARD_SLOT, r.tag] },
+    { method: 'eth_call', params: [{ to: r.safe, data: modCall }, r.tag] },
+  ], r.signal);
+  const [ownersAns, threshAns, nonceAns, singAns, guardAns, modAns] = answers as [
+    RpcAnswer, RpcAnswer, RpcAnswer, RpcAnswer, RpcAnswer, RpcAnswer,
+  ];
+  const owners = decodeViewAnswer(r.ep.host, 'getOwners', ownersAns,
+    (data) => decodeFunctionResult({ abi: ABI, functionName: 'getOwners', data }));
+  const threshold = decodeViewAnswer(r.ep.host, 'getThreshold', threshAns,
+    (data) => decodeFunctionResult({ abi: ABI, functionName: 'getThreshold', data }));
+  const nonce = decodeViewAnswer(r.ep.host, 'nonce', nonceAns,
+    (data) => decodeFunctionResult({ abi: ABI, functionName: 'nonce', data }));
+  const singleton = decodeSlotAnswer(r.ep, singAns);
+  const guard = decodeSlotAnswer(r.ep, guardAns);
+  const [modules, next] = usePaginated
+    ? decodeViewAnswer(r.ep.host, 'getModulesPaginated', modAns,
+      (data) => decodeFunctionResult({ abi: ABI, functionName: 'getModulesPaginated', data }))
+    : [decodeViewAnswer(r.ep.host, 'getModules', modAns,
+      (data) => decodeFunctionResult({ abi: ABI, functionName: 'getModules', data })),
+    SENTINEL] as const;
   const flavour: Flavour = isZksyncSingleton(singleton) ? 'zksync' : 'evm';
   return { flavour, owners, threshold, nonce, guard: guard === zeroAddress ? null : guard,
     modules, moreModules: next !== SENTINEL && next !== zeroAddress };
@@ -297,14 +338,17 @@ export async function pool<T, R>(items: readonly T[],
   return results;
 }
 
-/** The default RPC of the viem chain definition of each chain ID: none for a chain ID that viem
- * defines with different RPCs (999: HyperEVM, the Wanchain testnet and the Zora testnet). */
+let cachedFallbackRpcs: Map<number, RpcEndpoint | null> | undefined;
+
+/** The fallback public RPC for each supported chain ID, memoized once per process. */
 export function viemRpcs(): Map<number, RpcEndpoint | null> {
+  if (cachedFallbackRpcs !== undefined) return cachedFallbackRpcs;
   const rpcs = new Map<number, RpcEndpoint | null>();
-  for (const chain of Object.values(viemChains)) {
-    const ep = endpoint(chain.rpcUrls.default.http[0]);
-    rpcs.set(chain.id, rpcs.has(chain.id) && rpcs.get(chain.id)?.url !== ep?.url ? null : ep);
+  for (const id of Object.values(CHAINS)) {
+    const url = FALLBACK_RPCS[id];
+    rpcs.set(id, url === undefined ? null : endpoint(url));
   }
+  cachedFallbackRpcs = rpcs;
   return rpcs;
 }
 

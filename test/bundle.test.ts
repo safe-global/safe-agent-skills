@@ -12,9 +12,8 @@ import {
 } from './stub.ts';
 
 const REPO = fileURLToPath(new URL('..', import.meta.url));
-// The code measured 1,724,903 bytes (viem/chains is about a quarter): 2,150,000 is about 25%
-// above it. The license notices add 5,565 bytes, rounded up to 6,000.
-const BUNDLE_BYTES_MAX = 2_156_000;
+// The code measured ~700 KB after dropping viem/chains wildcard: 900,000 leaves ~28% headroom.
+const BUNDLE_BYTES_MAX = 900_000;
 const REPO_URL = 'https://github.com/safe-global/safe-agent-skills';
 const CLI_UA = `safe-cli/${VERSION} (+${REPO_URL})`;
 const SKILL_UA = `safe-agent-skill/1.0 (+${REPO_URL})`;
@@ -28,7 +27,7 @@ const READ = ['proposer', 'list', '--chain', 'local', '--safe', SAFE, '--json'];
 const WRITE = ['tx', 'propose', '--chain', 'local', '--safe', SAFE, '--to', TO, '--note', 'rent'];
 const NOTICES = '/*! Licenses of the bundled packages:\n';
 // The packages with code in the bundle, by name; each one ships its license text.
-const LICENSED = ['@noble/curves', '@noble/hashes', 'abitype', 'ox', 'viem'];
+const LICENSED = ['@noble/curves', '@noble/hashes', 'abitype', 'viem'];
 
 let bin = '';
 let skill = '';
