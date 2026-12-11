@@ -55,3 +55,15 @@ The tarball must contain only `LICENSE`, `README.md`, `dist/safe.mjs`, and `pack
 ## 5. Step 2 cutover (after `v1.1.0` is live on npm)
 
 Once `@safe-global/cli` is published on npm, a follow-up PR can remove the committed `skills/*/safe.mjs` copies from git and update the skill guides (`skills/*/SKILL.md`) to invoke `npx -y @safe-global/cli` (or `safe` when installed globally), while optionally keeping `scripts/pack.ts` bundling `safe.mjs` for offline GitHub Release archives.
+
+## 6. Publishing to Stores & Registries (Local-Only)
+
+All store distributions run the verified CLI locally on the user's machine (zero hosted MCP proxy):
+
+- **Official MCP Registry (`registry.modelcontextprotocol.io`)** — feeds VS Code MCP Gallery, GitHub Copilot, and Cursor:
+  1. Ensure `@safe-global/cli` is live on npm with `"mcpName": "io.github.safe-global/safe-cli"` in `package.json`.
+  2. Run `mcp-publisher login github && mcp-publisher publish` from the repo root (reads `server.json`).
+- **Claude Desktop Extensions Directory** (`Settings → Extensions → Browse`):
+  - Submit the deterministic `dist/safe-cli.mcpb` bundle attached to each GitHub Release by `.github/workflows/release.yml`.
+- **Claude Code Plugin Marketplace**:
+  - Already live via `.claude-plugin/marketplace.json` and `.claude-plugin/plugin.json` (installs both the 4 skills and the local `safe mcp --allow-writes` server).

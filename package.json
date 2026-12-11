@@ -1,6 +1,7 @@
 {
   "name": "@safe-global/cli",
   "version": "1.1.0",
+  "mcpName": "io.github.safe-global/safe-cli",
   "description": "Agent skills to read Safe state and propose transactions through the Safe Transaction Service API",
   "license": "MIT",
   "type": "module",

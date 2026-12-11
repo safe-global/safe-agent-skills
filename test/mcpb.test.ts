@@ -87,3 +87,24 @@ test('.claude-plugin/plugin.json configures the local MCP server via CLAUDE_PLUG
   assert.ok(existsSync(new URL(rel, root)), `missing plugin MCP script: ${rel}`);
   assert.ok(safeSrv.args?.includes('mcp'));
 });
+
+test('server.json MCP Registry manifest matches package.json npm metadata', () => {
+  const root = new URL('../', import.meta.url);
+  const pkg = JSON.parse(readFileSync(new URL('package.json', root), 'utf8')) as {
+    name: string; version: string; mcpName: string;
+  };
+  const srv = JSON.parse(readFileSync(new URL('server.json', root), 'utf8')) as {
+    name: string; version: string;
+    packages: { registryType: string; identifier: string; version: string;
+      transport: { type: string } }[];
+  };
+  assert.equal(srv.name, pkg.mcpName);
+  assert.equal(srv.name, 'io.github.safe-global/safe-cli');
+  assert.equal(srv.version, pkg.version);
+  const npmPkg = srv.packages[0];
+  assert.ok(npmPkg !== undefined, 'missing packages[0] in server.json');
+  assert.equal(npmPkg.registryType, 'npm');
+  assert.equal(npmPkg.identifier, pkg.name);
+  assert.equal(npmPkg.version, pkg.version);
+  assert.equal(npmPkg.transport.type, 'stdio');
+});
