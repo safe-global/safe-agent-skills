@@ -29630,27 +29630,27 @@ function publicRpcUri(chain) {
 }
 async function publicRpc(chainId, configUrl) {
   const url = `${configUrl}/api/v1/chains/${chainId}/`;
-  const fail3 = (why) => new CliError("network_error", `no public RPC for chain ${chainId} from the Safe Config Service (${new URL(url).host}): ${why}. Pass --rpc-url.`);
+  const fail4 = (why) => new CliError("network_error", `no public RPC for chain ${chainId} from the Safe Config Service (${new URL(url).host}): ${why}. Pass --rpc-url.`);
   const got = await fetchJson(url);
-  if ("why" in got) throw fail3(got.why);
-  if (got.status !== 200) throw fail3(`HTTP ${got.status}`);
+  if ("why" in got) throw fail4(got.why);
+  if (got.status !== 200) throw fail4(`HTTP ${got.status}`);
   const ep = publicRpcUri(got.body);
-  if (typeof ep === "string") throw fail3(ep);
+  if (typeof ep === "string") throw fail4(ep);
   return ep;
 }
-function nextPage(next, url, fail3) {
+function nextPage(next, url, fail4) {
   if (next === null || next === void 0) return null;
   const parsed2 = typeof next === "string" ? URL.parse(next) : null;
-  if (parsed2?.origin !== new URL(url).origin) throw fail3("next is not a URL of the same service");
+  if (parsed2?.origin !== new URL(url).origin) throw fail4("next is not a URL of the same service");
   return parsed2.href;
 }
-async function configPage(url, signal, fail3) {
+async function configPage(url, signal, fail4) {
   const got = await fetchJson(url, void 0, signal);
-  if ("why" in got) throw fail3(got.why);
-  if (got.status !== 200) throw fail3(`HTTP ${got.status}`);
+  if ("why" in got) throw fail4(got.why);
+  if (got.status !== 200) throw fail4(`HTTP ${got.status}`);
   const body = isObject(got.body) ? got.body : {};
-  if (!Array.isArray(body.results)) throw fail3("no results list");
-  return { results: body.results, next: nextPage(body.next, url, fail3) };
+  if (!Array.isArray(body.results)) throw fail4("no results list");
+  return { results: body.results, next: nextPage(body.next, url, fail4) };
 }
 function configEntry(chain) {
   const entry = isObject(chain) ? chain : {};
@@ -29659,14 +29659,14 @@ function configEntry(chain) {
   return [Number(entry.chainId), { rpc: publicRpcUri(chain), shortName: name }];
 }
 async function configChains(signal) {
-  const fail3 = (why) => new CliError("network_error", `no chain list from the Safe Config Service (${new URL(CONFIG_URL).host}): ${why}`);
+  const fail4 = (why) => new CliError("network_error", `no chain list from the Safe Config Service (${new URL(CONFIG_URL).host}): ${why}`);
   const chains = /* @__PURE__ */ new Map();
   let url = `${CONFIG_URL}/api/v1/chains/?limit=${CONFIG_PAGE_SIZE}`;
   for (let pages2 = 0; url !== null; pages2++) {
     if (pages2 === MAX_CONFIG_PAGES) {
-      throw fail3(`more than MAX_CONFIG_PAGES = ${MAX_CONFIG_PAGES} pages`);
+      throw fail4(`more than MAX_CONFIG_PAGES = ${MAX_CONFIG_PAGES} pages`);
     }
-    const page = await configPage(url, signal, fail3);
+    const page = await configPage(url, signal, fail4);
     for (const chain of page.results) chains.set(...configEntry(chain));
     url = page.next;
   }
@@ -30940,6 +30940,35 @@ async function parseAndAuthorizeSubmit(req, ctx) {
   const sub = validateSubmission(parsed2);
   return typeof sub === "string" ? { ok: false, status: 400, error: sub } : { ok: true, sub };
 }
+function buildWebAuthResult(storage, saved, quota) {
+  const safeFlag = saved.safe === null ? "" : ` --safe ${saved.safe}`;
+  return {
+    verified: true,
+    backend: storage,
+    target: saved.target,
+    safe: saved.safe,
+    quota,
+    nextStep: {
+      action: "proposer_setup",
+      tool: "safe_proposer_setup",
+      command: `safe proposer setup --chain <chain>${safeFlag}`,
+      message: "Set up a vault-backed proposer key (safe_proposer_setup) so agents can draft and propose Safe transactions."
+    }
+  };
+}
+async function verifyAndStoreApiKey(raw, opts = {}) {
+  const sub = validateSubmission(raw);
+  if (typeof sub === "string") return { ok: false, error: sub };
+  const check2 = await verifyApiKey(sub.apiKey, opts.verifyUrl);
+  if (!check2.ok) return { ok: false, error: check2.error };
+  try {
+    const saved = persistApiKey(sub, opts.exec ?? defaultExec2, opts.platform ?? process.platform);
+    const result = buildWebAuthResult(sub.storage, saved, check2.quota);
+    return { ok: true, result, message: formatWebAuthLine(result) };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+  }
+}
 async function handleSubmit(req, res, ctx) {
   if (ctx.completed) {
     sendJson(res, 410, { ok: false, error: "setup completed" });
@@ -30963,20 +30992,7 @@ async function handleSubmit(req, res, ctx) {
     }
     const saved = persistApiKey(parsed2.sub, ctx.exec, ctx.platform);
     ctx.completed = true;
-    const safeFlag = saved.safe === null ? "" : ` --safe ${saved.safe}`;
-    const result = {
-      verified: true,
-      backend: parsed2.sub.storage,
-      target: saved.target,
-      safe: saved.safe,
-      quota: check2.quota,
-      nextStep: {
-        action: "proposer_setup",
-        tool: "safe_proposer_setup",
-        command: `safe proposer setup --chain <chain>${safeFlag}`,
-        message: "Set up a vault-backed proposer key (safe_proposer_setup) so agents can draft and propose Safe transactions."
-      }
-    };
+    const result = buildWebAuthResult(parsed2.sub.storage, saved, check2.quota);
     res.on("finish", () => {
       ctx.onSuccess(result);
     });
@@ -59256,6 +59272,7 @@ function renderAppScriptHelpers() {
     `const MARK = ${JSON.stringify(SAFE_SYMBOL_SVG)};`,
     'const post = (m) => window.parent.postMessage(m, "*");',
     "let rpcId = 1, lastInput = {}, lastRows = [], activeRow = 0, pendingCalls = new Map();",
+    "let editAuth = false, discoveredSafes = [], genProposer = null, statusBanner = null;",
     "function callRpc(method, params) {",
     '  const id = rpcId++; post({ jsonrpc: "2.0", id, method, params });',
     "  return new Promise((res) => pendingCalls.set(id, res));",
@@ -59333,7 +59350,185 @@ function renderAppScriptBrief() {
     '    `<div class="hrow"><span>Safe</span><code>${esc(safe)}</code>` +',
     '    `<button data-copy="${esc(safe)}">Copy</button></div>` +',
     '    `<div class="meta">Auth: ${esc(t.authSource||"none")} \xB7 API quota: ${qTxt}</div>` +',
-    '    (cards || `<div class="meta">Not deployed on scanned chains.</div>`);',
+    '    (cards || `<div class="meta">Not deployed on scanned chains.</div>`) +',
+    '    `<div class="acts"><button id="backFleet">\u2190 Onboarding &amp; Fleet</button></div>`;',
+    "}"
+  ].join("\n");
+}
+function renderAppScriptOnboard() {
+  return [
+    "function renderStep1(d) {",
+    '  const a = (d && d.auth) || {}; const isMac = !d || d.platform === "darwin";',
+    "  if (a.configured && !editAuth) {",
+    '    return `<div class="scard"><div class="hdr"><div class="title">` +',
+    '      `<span class="step-tag">Step 01</span><strong>Safe API Key</strong></div>` +',
+    '      `<span class="badge success">CONNECTED</span></div>` +',
+    '      `<div class="meta">Source: ${esc(a.source)} (${esc(a.target||"stored")})</div>` +',
+    '      `<div class="acts"><button id="obEditAuth">Change Key</button>` +',
+    '      `<button id="authBtn">Browser Handoff</button></div></div>`;',
+    "  }",
+    '  const opts = (isMac ? `<option value="keychain">macOS Keychain</option>` : "") +',
+    '    `<option value="onepassword">1Password (op CLI)</option>` +',
+    '    `<option value="config">0600 config</option>`;',
+    '  return `<div class="scard"><div class="hdr"><div class="title">` +',
+    '    `<span class="step-tag">Step 01</span><strong>Safe API Key</strong></div>` +',
+    '    `<span class="badge warning">REQUIRED</span></div>` +',
+    '    `<div class="bar"><input id="obKey" type="password" autocomplete="off" ` +',
+    '    `placeholder="Paste Safe API key (developer.safe.global)" /></div>` +',
+    '    `<div class="bar"><select id="obBackend">${opts}</select>` +',
+    '    `<input id="obTarget" value="default" placeholder="account or Vault/Title" /></div>` +',
+    '    `<div class="acts"><button id="obSaveAuth" class="pri">Verify &amp; Save Key</button>` +',
+    '    `<button id="obClip">From Clipboard</button>` +',
+    '    `<button id="authBtn">Browser Handoff</button>` +',
+    '    `<button data-open="https://developer.safe.global">Get Key \u2197</button></div></div>`;',
+    "}",
+    "function renderStep2(d) {",
+    '  const defSafe = (d && d.defaultSafe) || "";',
+    "  const profs = (d && d.profiles && d.profiles.data && d.profiles.data.profiles) || {};",
+    "  const chips = Object.entries(profs).map(([n, p]) =>",
+    '    `<button class="chip" data-pick="${esc(p.safe)}">${esc(n)}: ` +',
+    '    `${esc(p.safe.slice(0,10))}\u2026</button>`).join("");',
+    '  const disc = discoveredSafes.map((s) => `<button class="chip" ` +',
+    '    `data-pick="${esc(s)}">Found: ${esc(s.slice(0,10))}\u2026</button>`).join("");',
+    '  const st = defSafe ? `<span class="badge success">LOADED</span>` :',
+    '    `<span class="badge warning">SELECT SAFE</span>`;',
+    '  return `<div class="scard"><div class="hdr"><div class="title">` +',
+    '    `<span class="step-tag">Step 02</span><strong>Connect Safe</strong></div>${st}</div>` +',
+    '    `<div class="bar"><input id="qChain" value="base" placeholder="chain" />` +',
+    '    `<input id="qSafe" value="${esc(defSafe)}" placeholder="0x Safe or owner address" />` +',
+    '    `</div>` + (chips || disc ? `<div class="chips">${chips}${disc}</div>` : "") +',
+    '    `<div class="acts"><button id="obSaveSafe" class="pri">Save &amp; Load Brief</button>` +',
+    '    `<button id="obDiscover">Discover by Owner</button>` +',
+    '    `<button id="qLoad">Inspect Queue</button></div></div>`;',
+    "}",
+    "function renderStep3(d) {",
+    '  const isMac = !d || d.platform === "darwin";',
+    '  const vOpts = (isMac ? `<option value="keychain">macOS Keychain</option>` : "") +',
+    '    `<option value="onepassword">1Password (op CLI)</option>`;',
+    '  const gp = genProposer ? `<div class="hrow"><span>proposer</span>` +',
+    "    `<code>${esc(genProposer.delegate)}</code>` +",
+    '    `<button data-copy="${esc(genProposer.delegate)}">Copy</button></div>` +',
+    '    `<div class="acts"><button class="pri" ` +',
+    '    `data-open="${esc(genProposer.walletSettingsUrl)}">Open Safe{Wallet} \u2192 Add Proposer \u2197` +',
+    '    `</button><button id="obVerifyProp">Verify Proposer</button></div>` : "";',
+    '  return `<div class="scard"><div class="hdr"><div class="title">` +',
+    '    `<span class="step-tag">Step 03</span><strong>Vault Proposer (Optional)</strong></div>` +',
+    '    `<span class="badge">VAULT ONLY</span></div>` +',
+    '    `<div class="bar"><select id="obPVault">${vOpts}</select>` +',
+    '    `<input id="obPTarget" value="safe-proposer-base" placeholder="vault target" /></div>` +',
+    '    `<div class="acts"><button id="obNewProp">Generate Key in Vault</button>` +',
+    '    `<button id="propSetupBtn">Browser Wallet Signer</button></div>` + gp + `</div>`;',
+    "}",
+    "function renderFleet(d) {",
+    "  const ob = (d && d.onboarding) || { step: 1 };",
+    '  const lbl = ob.step >= 3 ? "READY" : ("STEP " + ob.step + " / 3");',
+    '  const tone = ob.step >= 3 ? "success" : "warning";',
+    '  const msg = statusBanner ? `<div class="${statusBanner.ok?"okmsg":"alert"}">` +',
+    '    `${esc(statusBanner.text)}</div>` : "";',
+    '  return `<div class="hdr"><div class="title"><span class="brand-mark">${MARK}</span>` +',
+    "    `<strong>Safe{Labs} \xB7 Onboarding</strong></div>` +",
+    '    `<span class="badge ${tone}">${lbl}</span></div>` + msg +',
+    "    renderStep1(d) + renderStep2(d) + renderStep3(d) +",
+    '    `<div id="qStatus" class="meta">All secrets stay in your local vault.</div>`;',
+    "}"
+  ].join("\n");
+}
+function renderAppScriptOnboardWire() {
+  return [
+    "function setStatus(ok, text) { statusBanner = { ok, text };",
+    '  const st = document.getElementById("qStatus"); if (st) st.textContent = text; }',
+    "function unpackTool(r) { const sc = r && r.result && r.result.structuredContent;",
+    "  return sc || (r && r.error ? { ok: false, error: r.error.message } : { ok: false }); }",
+    "function wireOnboardDom(d) {",
+    '  const editBtn = document.getElementById("obEditAuth");',
+    '  if (editBtn) editBtn.addEventListener("click", () => { editAuth = true; render(d); });',
+    '  const saveAuth = document.getElementById("obSaveAuth");',
+    '  if (saveAuth) saveAuth.addEventListener("click", async () => {',
+    '    setStatus(true, "Verifying Safe API key...");',
+    '    const apiKey = (document.getElementById("obKey") || {}).value || "";',
+    '    const storage = (document.getElementById("obBackend") || {}).value || "config";',
+    '    const target = (document.getElementById("obTarget") || {}).value || "";',
+    '    const res = unpackTool(await callRpc("tools/call", {',
+    '      name: "safe_onboard_action",',
+    '      arguments: { action: "save_auth", apiKey, storage, target },',
+    "    }));",
+    "    if (res.ok && res.fleet) {",
+    '      editAuth = false; setStatus(true, res.message || "API key verified and saved.");',
+    "      render(res.fleet);",
+    '    } else { setStatus(false, res.error || "API key verification failed."); render(d); }',
+    "  });",
+    '  const clipBtn = document.getElementById("obClip");',
+    '  if (clipBtn) clipBtn.addEventListener("click", async () => {',
+    '    setStatus(true, "Importing API key from clipboard...");',
+    '    const res = unpackTool(await callRpc("tools/call", {',
+    '      name: "safe_onboard_action", arguments: { action: "import_clipboard" },',
+    "    }));",
+    "    if (res.ok && res.fleet) {",
+    '      editAuth = false; setStatus(true, "API key imported from clipboard and cleared.");',
+    "      render(res.fleet);",
+    '    } else { setStatus(false, res.error || "Clipboard import failed."); render(d); }',
+    "  });",
+    '  const discBtn = document.getElementById("obDiscover");',
+    '  if (discBtn) discBtn.addEventListener("click", async () => {',
+    '    const chain = (document.getElementById("qChain") || {}).value.trim();',
+    '    const owner = (document.getElementById("qSafe") || {}).value.trim();',
+    '    setStatus(true, "Discovering Safes for owner on " + chain + "...");',
+    '    const res = unpackTool(await callRpc("tools/call", {',
+    '      name: "safe_owner_safes", arguments: { chain, owner },',
+    "    }));",
+    "    const chains = (res && res.data && res.data.chains) || [];",
+    "    discoveredSafes = chains.flatMap((c) => c.safes || []);",
+    "    setStatus(discoveredSafes.length > 0, discoveredSafes.length",
+    '      ? ("Found " + discoveredSafes.length + " Safe(s). Click one to select.")',
+    '      : "No Safes found for that address on " + chain + ".");',
+    "    render(d);",
+    "  });",
+    '  const saveSafe = document.getElementById("obSaveSafe");',
+    '  if (saveSafe) saveSafe.addEventListener("click", async () => {',
+    '    const chain = (document.getElementById("qChain") || {}).value.trim();',
+    '    const safe = (document.getElementById("qSafe") || {}).value.trim();',
+    '    setStatus(true, "Saving Safe & loading brief...");',
+    '    const saved = unpackTool(await callRpc("tools/call", {',
+    '      name: "safe_onboard_action", arguments: { action: "save_safe", safe, chain },',
+    "    }));",
+    "    if (!saved.ok) {",
+    '      setStatus(false, saved.error || "Invalid Safe address."); render(d); return;',
+    "    }",
+    '    const br = unpackTool(await callRpc("tools/call", {',
+    '      name: "safe_brief", arguments: chain ? { chain, safe } : { safe },',
+    "    }));",
+    "    render(br && br.data ? br.data : saved.fleet);",
+    "  });",
+    '  const newProp = document.getElementById("obNewProp");',
+    '  if (newProp) newProp.addEventListener("click", async () => {',
+    '    const storage = (document.getElementById("obPVault") || {}).value || "keychain";',
+    '    const target = (document.getElementById("obPTarget") || {}).value.trim();',
+    '    const chain = (document.getElementById("qChain") || {}).value.trim();',
+    '    const safe = (document.getElementById("qSafe") || {}).value.trim();',
+    '    setStatus(true, "Generating proposer key in local vault...");',
+    '    const res = unpackTool(await callRpc("tools/call", {',
+    '      name: "safe_onboard_action",',
+    '      arguments: { action: "new_proposer", storage, target, chain, safe },',
+    "    }));",
+    "    if (res.ok) {",
+    "      genProposer = res;",
+    '      setStatus(true, "Key stored in " + storage + ". Add proposer in Safe{Wallet}.");',
+    '    } else { setStatus(false, res.error || "Proposer key creation failed."); }',
+    "    render(d);",
+    "  });",
+    '  const verProp = document.getElementById("obVerifyProp");',
+    '  if (verProp) verProp.addEventListener("click", async () => {',
+    "    if (!genProposer) return;",
+    '    const br = unpackTool(await callRpc("tools/call", {',
+    '      name: "safe_brief", arguments: { chain: genProposer.chain, safe: genProposer.safe },',
+    "    }));",
+    "    render(br && br.data ? br.data : d);",
+    "  });",
+    '  const back = document.getElementById("backFleet");',
+    '  if (back) back.addEventListener("click", async () => {',
+    '    render(unpackTool(await callRpc("tools/call",',
+    '      { name: "safe_review_dashboard", arguments: {} })));',
+    "  });",
     "}"
   ].join("\n");
 }
@@ -59350,23 +59545,6 @@ function renderAppScriptViews() {
     '  if (!sigs.length) return "";',
     '  return `<div class="alert"><strong>Prompt-Injection Alert:</strong> ` +',
     '    sigs.map((s) => esc(s.field + " (" + s.rules.join(", ") + ")")).join("; ") + `</div>`;',
-    "}",
-    "function renderFleet(d) {",
-    '  const defSafe = (d && d.defaultSafe) || "";',
-    "  const profs = (d && d.profiles && d.profiles.data && d.profiles.data.profiles) || {};",
-    "  const chips = Object.entries(profs).map(([n, p]) =>",
-    '    `<button class="chip" data-pick="${esc(p.safe)}">${esc(n)}: ${esc(p.safe.slice(0,10))}` +',
-    '    `\u2026</button>`).join("");',
-    '  return `<div class="hdr"><div class="title"><span class="brand-mark">${MARK}</span>` +',
-    "    `<strong>Safe Review Dashboard</strong></div>` +",
-    '    `<span class="badge success">MCP 2.0 LIVE</span></div>` +',
-    '    `<div class="bar"><input id="qChain" value="sep" placeholder="chain" />` +',
-    '    `<input id="qSafe" value="${esc(defSafe)}" placeholder="0x Safe" />` +',
-    '    `<button id="qLoad" class="pri">Inspect Queue</button></div>` +',
-    '    (chips ? `<div class="chips">${chips}</div>` : "") +',
-    '    `<div class="acts"><button id="authBtn" class="pri">1. API Key Setup</button>` +',
-    '    `<button id="propSetupBtn">2. Set Up Proposer</button></div>` +',
-    '    `<div id="qStatus" class="meta">Enter chain + Safe to inspect or onboard.</div>`;',
     "}",
     "function renderQueue(rows, d) {",
     "  lastRows = rows; const cur = rows[activeRow] || rows[0];",
@@ -59488,7 +59666,7 @@ function renderAppScriptMain() {
     "  root.innerHTML = rows ? renderQueue(rows, d)",
     "    : isBrief ? renderBrief(d)",
     "      : isFleet ? renderFleet(d) : renderSingle(d || {});",
-    "  wireDom(d);",
+    "  wireDom(d); wireOnboardDom(d);",
     '  notify("ui/notifications/size-changed", { height: document.body.scrollHeight + 14 });',
     "}",
     'window.addEventListener("message", (ev) => {',
@@ -59543,10 +59721,19 @@ function renderReviewAppHtml() {
     "  font-size:12px;background:var(--surface);border:1px dashed var(--rule)}",
     ".meta{color:var(--text-quiet);margin:6px 0;font-size:12px;line-height:1.45}",
     ".bar{display:flex;gap:6px;margin:8px 0}",
-    ".bar input{padding:7px 9px;border-radius:0;border:1px solid var(--rule);",
+    ".bar input,.bar select{padding:7px 9px;border-radius:0;border:1px solid var(--rule);",
     "  background:var(--surface);color:var(--text);font-family:var(--font-mono);font-size:12px}",
-    ".bar input:focus{outline:2px solid var(--accent);outline-offset:-1px}",
-    "#qChain{width:68px}#qSafe{flex:1;min-width:0}",
+    ".bar input{flex:1;min-width:0}",
+    ".bar input:focus,.bar select:focus{outline:2px solid var(--accent);outline-offset:-1px}",
+    "#qChain{width:76px;flex:0 0 auto}#qSafe{flex:1;min-width:0}",
+    ".scard{padding:12px;border-radius:0;margin:8px 0;background:var(--surface);",
+    "  border:1px solid var(--rule);border-left:3px solid var(--accent)}",
+    ".scard .hdr{border-bottom:1px solid var(--rule);padding-bottom:6px;margin-bottom:6px}",
+    ".step-tag{display:inline-block;font-family:var(--font-mono);font-size:10px;",
+    "  letter-spacing:.1em;text-transform:uppercase;background:var(--accent);",
+    "  color:var(--on-accent);padding:2px 6px}",
+    ".okmsg{color:var(--ok-ink);background:var(--surface);border-left:3px solid var(--accent);",
+    "  padding:8px 10px;margin:6px 0;font-size:12px}",
     ".chips,.qlist{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}",
     ".qitem.sel{background:var(--accent);color:var(--on-accent);border-color:var(--on-accent)}",
     ".warn{color:var(--warn-ink);background:var(--warn-bg);border-left:3px solid var(--warn-rule);",
@@ -59571,6 +59758,8 @@ function renderReviewAppHtml() {
     `<script>
 ${renderAppScriptHelpers()}
 ${renderAppScriptBrief()}
+${renderAppScriptOnboard()}
+${renderAppScriptOnboardWire()}
 ${renderAppScriptViews()}
 ${renderAppScriptMain()}
 </script></body></html>`
@@ -59583,15 +59772,27 @@ function tryParseJson(raw) {
     return null;
   }
 }
+function activeProfileSafe(profiles) {
+  if (typeof profiles !== "object" || profiles === null) return null;
+  const data = profiles.data;
+  if (!data || typeof data.active !== "string" || !data.profiles) return null;
+  const entry = data.profiles[data.active];
+  return typeof entry?.safe === "string" ? entry.safe : null;
+}
 async function readFleetJson(runner) {
   const [prof, lab] = await Promise.all([
     runner(["profile", "list", "--json"]),
     runner(["label", "list", "--json"])
   ]);
-  const defaultSafe2 = configForInit().config.safe ?? null;
+  const profiles = tryParseJson(prof.stdout);
+  const auth = currentAuthStatus();
+  const defaultSafe2 = configForInit().config.safe ?? activeProfileSafe(profiles);
   return JSON.stringify({
     defaultSafe: defaultSafe2,
-    profiles: tryParseJson(prof.stdout),
+    auth,
+    onboarding: onboardingState(auth.configured, defaultSafe2),
+    platform: process.platform,
+    profiles,
     labels: tryParseJson(lab.stdout)
   }, null, 2);
 }
@@ -59762,6 +59963,121 @@ function getMcpPrompt(name, args) {
   };
 }
 
+// src/mcp-onboard.ts
+var ONBOARD_ACTION_NAME = "safe_onboard_action";
+var ONBOARD_ACTION_SCHEMA = {
+  type: "object",
+  properties: {
+    action: {
+      type: "string",
+      enum: ["save_auth", "import_clipboard", "save_safe", "new_proposer"],
+      description: "Onboarding action triggered by the human inside the MCP App UI."
+    },
+    apiKey: { type: "string", description: "Safe API key for save_auth." },
+    storage: { type: "string", description: "Storage backend: keychain, onepassword, or config." },
+    target: { type: "string", description: "Keychain account name or 1Password Vault/Title." },
+    safe: { type: "string", description: "Safe address (0x...)." },
+    chain: { type: "string", description: "Chain slug (e.g. base, eth, sep)." },
+    name: { type: "string", description: "Optional profile name for save_safe." }
+  },
+  required: ["action"],
+  additionalProperties: false
+};
+var CHAIN_RE3 = /^[a-z0-9_-]{1,24}$/;
+var PROFILE_RE = /^[A-Za-z0-9_-]{1,32}$/;
+var strOpt2 = (raw, key) => typeof raw[key] === "string" ? raw[key].trim() : "";
+function fail2(message) {
+  const body = { ok: false, error: message };
+  return { isError: true, text: JSON.stringify(body), structuredContent: body };
+}
+function succeed(body) {
+  return { isError: false, text: JSON.stringify(body), structuredContent: body };
+}
+function parseJsonObj(raw) {
+  try {
+    const v = JSON.parse(raw);
+    return isObject(v) ? v : null;
+  } catch {
+    return null;
+  }
+}
+async function fleetObj(runner) {
+  return parseJsonObj(await readFleetJson(runner)) ?? {};
+}
+async function handleSaveAuth(rawArgs, runner) {
+  const res = await verifyAndStoreApiKey(rawArgs);
+  if (!res.ok) return fail2(res.error);
+  return succeed({ ok: true, message: res.message, ...res.result, fleet: await fleetObj(runner) });
+}
+async function handleClipboard(runner) {
+  const run2 = await runner(["init", "--from-clipboard", "--json"]);
+  const parsed2 = parseJsonObj(run2.stdout);
+  if (run2.code !== 0) {
+    const errObj = parsed2 && isObject(parsed2.error) ? parsed2.error : null;
+    const msg = typeof errObj?.message === "string" ? errObj.message : run2.stderr.trim() || "clipboard import failed";
+    return fail2(msg);
+  }
+  return succeed({ ok: true, ...parsed2 ?? {}, fleet: await fleetObj(runner) });
+}
+async function handleSaveSafe(rawArgs, runner) {
+  const rawSafe = strOpt2(rawArgs, "safe");
+  if (!isAddress(rawSafe, { strict: false })) return fail2("enter a valid 0x Safe address");
+  const safe = getAddress(rawSafe);
+  const existing = configForInit().config;
+  saveConfig({ ...existing, safe });
+  const label2 = strOpt2(rawArgs, "name") || strOpt2(rawArgs, "chain") || "default";
+  if (PROFILE_RE.test(label2)) {
+    await runner(["profile", "add", "--name", label2, "--safe", safe, "--yes", "--json"]);
+    await runner(["profile", "use", "--name", label2, "--yes", "--json"]);
+  }
+  return succeed({ ok: true, safe, profile: label2, fleet: await fleetObj(runner) });
+}
+function parseProposerArgs(rawArgs) {
+  const storage = strOpt2(rawArgs, "storage");
+  if (storage !== "keychain" && storage !== "onepassword") {
+    return "storage must be keychain or onepassword";
+  }
+  const target2 = strOpt2(rawArgs, "target");
+  const chain = strOpt2(rawArgs, "chain");
+  const rawSafe = strOpt2(rawArgs, "safe");
+  if (target2 === "") return "enter a vault target name";
+  if (!CHAIN_RE3.test(chain) || !isAddress(rawSafe, { strict: false })) {
+    return "valid chain and Safe address are required";
+  }
+  return { storage, target: target2, chain, safe: getAddress(rawSafe) };
+}
+function readRunnerError(parsed2, stderr, fallback) {
+  const errObj = parsed2 && isObject(parsed2.error) ? parsed2.error : null;
+  return typeof errObj?.message === "string" ? errObj.message : stderr.trim() || fallback;
+}
+function readDelegateAddr(parsed2) {
+  const data = parsed2 && isObject(parsed2.data) ? parsed2.data : null;
+  if (typeof data?.address === "string") return data.address;
+  return typeof data?.delegate === "string" ? data.delegate : "";
+}
+async function handleNewProposer(rawArgs, runner) {
+  const req = parseProposerArgs(rawArgs);
+  if (typeof req === "string") return fail2(req);
+  const flag = req.storage === "keychain" ? "--keychain" : "--onepassword";
+  const run2 = await runner(["proposer", "new-key", flag, req.target, "--yes", "--json"]);
+  const parsed2 = parseJsonObj(run2.stdout);
+  const delegate = readDelegateAddr(parsed2);
+  if (run2.code !== 0 || delegate === "") {
+    return fail2(readRunnerError(parsed2, run2.stderr, "proposer key creation failed"));
+  }
+  const safeParam = encodeURIComponent(`${req.chain}:${req.safe}`);
+  const walletSettingsUrl = `https://app.safe.global/settings/setup?safe=${safeParam}`;
+  return succeed({ ok: true, delegate, ...req, walletSettingsUrl });
+}
+async function runOnboardAction(rawArgs, runner) {
+  const action = strOpt2(rawArgs, "action");
+  if (action === "save_auth") return handleSaveAuth(rawArgs, runner);
+  if (action === "import_clipboard") return handleClipboard(runner);
+  if (action === "save_safe") return handleSaveSafe(rawArgs, runner);
+  if (action === "new_proposer") return handleNewProposer(rawArgs, runner);
+  return fail2(`unknown onboarding action: "${action}"`);
+}
+
 // src/mcp.ts
 var LATEST_PROTOCOL = "2025-06-18";
 var SUPPORTED_PROTOCOLS = /* @__PURE__ */ new Set(["2025-06-18", "2025-03-26", "2024-11-05"]);
@@ -59874,6 +60190,13 @@ var REVIEW_DASHBOARD_TOOL = {
     }
   }
 };
+var ONBOARD_ACTION_TOOL = {
+  name: ONBOARD_ACTION_NAME,
+  description: "App-only in-chat onboarding action (save API key, import clipboard, save Safe, generate vault proposer key).",
+  inputSchema: ONBOARD_ACTION_SCHEMA,
+  annotations: ONBOARD_ANNOT,
+  _meta: { ui: { visibility: ["app"] } }
+};
 var PROPOSE_CONFIRM_NAME = "safe_tx_propose_confirm";
 var toolNameOf = (cmdName) => `safe_${cmdName.replaceAll(" ", "_").replaceAll("-", "_")}`;
 function optionSchema(opt) {
@@ -59945,6 +60268,7 @@ function mcpTools(commands, allowWrites, allTools = false) {
     REVIEW_DASHBOARD_TOOL,
     AUTH_SETUP_TOOL,
     PROPOSER_SETUP_TOOL,
+    ONBOARD_ACTION_TOOL,
     ...allowWrites ? [buildProposeConfirmTool(commands)] : []
   ];
   return [...custom, ...visibleCommands(commands, allowWrites, allTools).map(commandTool)];
@@ -60033,6 +60357,14 @@ async function callCustomTool(id, name, rawArgs, allowWrites, runner) {
   if (name === AUTH_SETUP_TOOL.name) return runMcpArgv(id, authSetupArgv(rawArgs), runner);
   if (name === PROPOSER_SETUP_TOOL.name) return runMcpArgv(id, proposerSetupArgv(rawArgs), runner);
   if (name === REVIEW_DASHBOARD_TOOL.name) return runDashboardTool(id, rawArgs, runner);
+  if (name === ONBOARD_ACTION_NAME) {
+    const res = await runOnboardAction(rawArgs, runner);
+    return jsonRpcOk(id, {
+      content: [{ type: "text", text: res.text }],
+      structuredContent: res.structuredContent,
+      isError: res.isError
+    });
+  }
   if (name === PROPOSE_CONFIRM_NAME && allowWrites) {
     const argv = proposeConfirmArgv(rawArgs);
     if (argv === null) {
@@ -61022,7 +61354,7 @@ function saveStore(store) {
   }
   return path;
 }
-function activeProfileSafe() {
+function activeProfileSafe2() {
   const envName = process.env.SAFE_PROFILE;
   if (envName !== void 0 && envName !== "") {
     const store2 = loadStore();
@@ -62483,7 +62815,7 @@ function checkOf(data, a) {
   }
   return read2;
 }
-function fail2(node, why, found) {
+function fail3(node, why, found) {
   node.error = why;
   found.failed += why === UNKNOWN ? 0 : 1;
   return void 0;
@@ -62509,12 +62841,12 @@ async function decodeNode(r, node, found) {
   const got = await fetchBody(r, "POST", DECODER, { data: node.data, ...to2, chainId: r.chainId });
   const answer = got === null ? UNKNOWN : typeof got === "string" ? got : answerOf(got.body);
   if (typeof answer === "string") {
-    fail2(node, answer, found);
+    fail3(node, answer, found);
     return void 0;
   }
   const read2 = checkOf(node.data, answer);
   if (typeof read2 === "string") {
-    fail2(node, `the decoder answer does not match the data: ${read2}`, found);
+    fail3(node, `the decoder answer does not match the data: ${read2}`, found);
     return void 0;
   }
   if (read2 === false) found.unchecked += 1;
@@ -64643,7 +64975,7 @@ function topLevel(argv, commands) {
 function defaultSafe(command, values, io) {
   const missing = command.options.safe?.required === true && values.safe === void 0;
   if (!missing || command.writes) return;
-  const profile = activeProfileSafe();
+  const profile = activeProfileSafe2();
   if (profile !== null) {
     values.safe = profile.safe;
     io.err(`safe: no --safe: using profile "${profile.name}" Safe ${profile.safe}

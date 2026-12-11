@@ -1,5 +1,6 @@
 import { createInterface } from 'node:readline';
 import type { Command, Option, Result, Values } from './cli.ts';
+import { ONBOARD_ACTION_NAME, ONBOARD_ACTION_SCHEMA, runOnboardAction } from './mcp-onboard.ts';
 import { MCP_PROMPTS, MCP_RESOURCES, MCP_RESOURCE_TEMPLATES, REVIEW_APP_URI, UI_TOOLS,
   getMcpPrompt, readFleetJson, readMcpResource } from './mcp-ui.ts';
 import type { McpRunner } from './mcp-ui.ts';
@@ -119,6 +120,15 @@ const REVIEW_DASHBOARD_TOOL: McpTool = {
   },
 };
 
+const ONBOARD_ACTION_TOOL: McpTool = {
+  name: ONBOARD_ACTION_NAME,
+  description: 'App-only in-chat onboarding action (save API key, import clipboard, save Safe, ' +
+    'generate vault proposer key).',
+  inputSchema: ONBOARD_ACTION_SCHEMA,
+  annotations: ONBOARD_ANNOT,
+  _meta: { ui: { visibility: ['app'] } },
+};
+
 const PROPOSE_CONFIRM_NAME = 'safe_tx_propose_confirm';
 const toolNameOf = (cmdName: string) => `safe_${cmdName.replaceAll(' ', '_').replaceAll('-', '_')}`;
 
@@ -199,6 +209,7 @@ export function mcpTools(
     REVIEW_DASHBOARD_TOOL,
     AUTH_SETUP_TOOL,
     PROPOSER_SETUP_TOOL,
+    ONBOARD_ACTION_TOOL,
     ...(allowWrites ? [buildProposeConfirmTool(commands)] : []),
   ];
   return [...custom, ...visibleCommands(commands, allowWrites, allTools).map(commandTool)];
@@ -299,6 +310,14 @@ async function callCustomTool(
   if (name === AUTH_SETUP_TOOL.name) return runMcpArgv(id, authSetupArgv(rawArgs), runner);
   if (name === PROPOSER_SETUP_TOOL.name) return runMcpArgv(id, proposerSetupArgv(rawArgs), runner);
   if (name === REVIEW_DASHBOARD_TOOL.name) return runDashboardTool(id, rawArgs, runner);
+  if (name === ONBOARD_ACTION_NAME) {
+    const res = await runOnboardAction(rawArgs, runner);
+    return jsonRpcOk(id, {
+      content: [{ type: 'text', text: res.text }],
+      structuredContent: res.structuredContent,
+      isError: res.isError,
+    });
+  }
   if (name === PROPOSE_CONFIRM_NAME && allowWrites) {
     const argv = proposeConfirmArgv(rawArgs);
     if (argv === null) {

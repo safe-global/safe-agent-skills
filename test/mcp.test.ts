@@ -193,6 +193,11 @@ test('MCP 2.0 serves ui:// review app and safe:// resources', async () => {
   assert.ok(uiContent.text.includes('Prompt-Injection Alert'));
   assert.ok(uiContent.text.includes('renderBrief'));
   assert.ok(uiContent.text.includes('https://app.safe.global/home?safe='));
+  assert.ok(uiContent.text.includes('safe_onboard_action'));
+  assert.ok(uiContent.text.includes('Step 01'));
+  assert.ok(uiContent.text.includes('Step 02'));
+  assert.ok(uiContent.text.includes('Step 03'));
+  assert.ok(uiContent.text.includes('Discover by Owner'));
 
   const statusRead = await handleMcpMessage({
     jsonrpc: '2.0', id: 131, method: 'resources/read', params: { uri: 'safe://status' },
@@ -302,4 +307,46 @@ test('safe_tx_propose_confirm pins expect-hash and strips dry-run', async () => 
   assert.ok(argv !== undefined);
   assert.ok(argv.includes('--yes') && argv.includes('--expect-hash'));
   assert.ok(!argv.includes('--dry-run'));
+});
+
+test('safe_onboard_action is app-only and handles save_safe and new_proposer', async () => {
+  const ro = mcpTools(COMMANDS, false, false);
+  const tool = ro.find((t) => t.name === 'safe_onboard_action');
+  assert.deepEqual(tool?._meta, { ui: { visibility: ['app'] } });
+
+  const calls: string[][] = [];
+  const delAddr = '0x0000000000000000000000000000000000000002';
+  const mockRunner: McpRunner = (argv) => {
+    calls.push(argv);
+    if (argv[0] === 'proposer' && argv[1] === 'new-key') {
+      return Promise.resolve({
+        code: 0, stdout: JSON.stringify({ ok: true, data: { address: delAddr } }), stderr: '',
+      });
+    }
+    return Promise.resolve({ code: 0, stdout: '{"ok":true,"data":{}}\n', stderr: '' });
+  };
+
+  const prop = await handleMcpMessage({
+    jsonrpc: '2.0', id: 201, method: 'tools/call',
+    params: {
+      name: 'safe_onboard_action',
+      arguments: {
+        action: 'new_proposer', storage: 'keychain', target: 'safe-proposer-base',
+        chain: 'base', safe: '0x0000000000000000000000000000000000000001',
+      },
+    },
+  }, COMMANDS, false, mockRunner);
+  const propRes = prop?.result as { isError: boolean; structuredContent: Record<string, unknown> };
+  assert.equal(propRes.isError, false);
+  assert.equal(propRes.structuredContent.delegate, delAddr);
+  assert.ok(String(propRes.structuredContent.walletSettingsUrl)
+    .includes('https://app.safe.global/settings/setup?safe=base'));
+  assert.deepEqual(calls[0], ['proposer', 'new-key', '--keychain', 'safe-proposer-base', '--yes',
+    '--json']);
+
+  const bad = await handleMcpMessage({
+    jsonrpc: '2.0', id: 202, method: 'tools/call',
+    params: { name: 'safe_onboard_action', arguments: { action: 'save_safe', safe: 'not-addr' } },
+  }, COMMANDS, false, mockRunner);
+  assert.equal((bad?.result as { isError: boolean }).isError, true);
 });

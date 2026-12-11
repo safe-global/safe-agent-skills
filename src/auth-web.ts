@@ -564,6 +564,41 @@ async function parseAndAuthorizeSubmit(
   return typeof sub === 'string' ? { ok: false, status: 400, error: sub } : { ok: true, sub };
 }
 
+function buildWebAuthResult(
+  storage: ApiKeyBackend, saved: { target: string; safe: Address | null },
+  quota: WebAuthQuota | null,
+): WebAuthResult {
+  const safeFlag = saved.safe === null ? '' : ` --safe ${saved.safe}`;
+  return {
+    verified: true, backend: storage, target: saved.target, safe: saved.safe, quota,
+    nextStep: {
+      action: 'proposer_setup',
+      tool: 'safe_proposer_setup',
+      command: `safe proposer setup --chain <chain>${safeFlag}`,
+      message: 'Set up a vault-backed proposer key (safe_proposer_setup) so agents can ' +
+        'draft and propose Safe transactions.',
+    },
+  };
+}
+
+/** Validates, verifies live against Safe API, and persists an API key (never returns the key). */
+export async function verifyAndStoreApiKey(
+  raw: Record<string, unknown>,
+  opts: { verifyUrl?: string; exec?: ExecRunner; platform?: string } = {},
+): Promise<{ ok: true; result: WebAuthResult; message: string } | { ok: false; error: string }> {
+  const sub = validateSubmission(raw);
+  if (typeof sub === 'string') return { ok: false, error: sub };
+  const check = await verifyApiKey(sub.apiKey, opts.verifyUrl);
+  if (!check.ok) return { ok: false, error: check.error };
+  try {
+    const saved = persistApiKey(sub, opts.exec ?? defaultExec, opts.platform ?? process.platform);
+    const result = buildWebAuthResult(sub.storage, saved, check.quota);
+    return { ok: true, result, message: formatWebAuthLine(result) };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+  }
+}
+
 async function handleSubmit(req: IncomingMessage, res: ServerResponse, ctx: ServerContext) {
   if (ctx.completed) { sendJson(res, 410, { ok: false, error: 'setup completed' }); return; }
   if (ctx.busy) { sendJson(res, 409, { ok: false, error: 'verification in progress' }); return; }
@@ -575,18 +610,7 @@ async function handleSubmit(req: IncomingMessage, res: ServerResponse, ctx: Serv
     if (!check.ok) { sendJson(res, 400, { ok: false, error: check.error }); return; }
     const saved = persistApiKey(parsed.sub, ctx.exec, ctx.platform);
     ctx.completed = true;
-    const safeFlag = saved.safe === null ? '' : ` --safe ${saved.safe}`;
-    const result: WebAuthResult = {
-      verified: true, backend: parsed.sub.storage, target: saved.target,
-      safe: saved.safe, quota: check.quota,
-      nextStep: {
-        action: 'proposer_setup',
-        tool: 'safe_proposer_setup',
-        command: `safe proposer setup --chain <chain>${safeFlag}`,
-        message: 'Set up a vault-backed proposer key (safe_proposer_setup) so agents can ' +
-          'draft and propose Safe transactions.',
-      },
-    };
+    const result = buildWebAuthResult(parsed.sub.storage, saved, check.quota);
     res.on('finish', () => { ctx.onSuccess(result); });
     sendJson(res, 200, { ok: true, message: formatWebAuthLine(result), ...result });
   } catch (error) {
