@@ -29,6 +29,11 @@ jobs:
       - run: node --test test/index.test.ts
       - run: node scripts/pack.ts
       - run: npm run mcpb
+      - name: Generate SHA256SUMS
+        run: |
+          cd dist
+          sha256sum safe.mjs safe-cli.mcpb ./*.tar.gz index.json server.json | sed 's| \./| |' > SHA256SUMS
+          cat SHA256SUMS
       - name: Draft the release
         env:
           GH_TOKEN: ${{ github.token }}

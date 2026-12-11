@@ -22,6 +22,7 @@ concurrency:
 
 jobs:
   publish:
+    if: github.event_name == 'release' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -33,7 +34,6 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .nvmrc
-          cache: npm
           registry-url: https://registry.npmjs.org
       - run: npm ci --ignore-scripts
       - name: Verify package version matches release tag
@@ -63,7 +63,7 @@ jobs:
           case "$pkg_version" in
             *-*) dist_tag="next" ;;
           esac
-          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$DRY_RUN" != "false" ]; then
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
             npm publish --dry-run --access public --tag "$dist_tag"
           else
             npm publish --provenance --access public --tag "$dist_tag"

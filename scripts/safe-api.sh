@@ -39,7 +39,8 @@ config_file() {
 saved_key() {
   local file mode
   file=$(config_file)
-  [ -e "$file" ] || return 0
+  [ -e "$file" ] || [ -L "$file" ] || return 0
+  [ ! -L "$file" ] || die "$file: symlink not allowed. Replace it: safe init --yes"
   [ -f "$file" ] || die "$file: not a regular file. Replace it: safe init --yes"
   mode=$(ls -ld "$file") || die "cannot read $file"
   [ "${mode:4:6}" = ------ ] || die "$file is open to other users: run chmod 600 $file"
@@ -164,6 +165,7 @@ send() {
   : >"$tmp/headers"
   curl_rc=0
   if [ -n "$key" ]; then
+    args+=(--proto '=https' --tlsv1.2)
     status=$(curl "${args[@]}" -H @<(printf 'Authorization: Bearer %s\n' "$key") "$1" \
       2>"$tmp/err") || curl_rc=$?
   else
@@ -256,7 +258,8 @@ outcome() {
 }
 
 emit_line() {
-  local code=$((10#$status))
+  local code=0
+  if [[ ${status:-} =~ ^[0-9]+$ ]]; then code=$((10#$status)); fi
   if [ -s "$tmp/body" ] && jq empty "$tmp/body" 2>/dev/null; then
     jq -c --arg safe "$1" --argjson status "$code" \
       '{safe: $safe, status: $status, body: .}' "$tmp/body"
