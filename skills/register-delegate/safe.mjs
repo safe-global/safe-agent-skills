@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 var __defProp = Object.defineProperty;
 var __getOwnPropNames = Object.getOwnPropertyNames;
-var __esm = (fn, res, err) => function __init() {
-  if (err) throw err[0];
+var __esm = (fn, res, err2) => function __init() {
+  if (err2) throw err2[0];
   try {
     return fn && (res = (0, fn[__getOwnPropNames(fn)[0]])(fn = 0)), res;
   } catch (e) {
-    throw err = [e], e;
+    throw err2 = [e], e;
   }
 };
 var __export = (target2, all) => {
@@ -1045,12 +1045,12 @@ var init_version2 = __esm({
 });
 
 // node_modules/viem/_esm/errors/base.js
-function walk(err, fn) {
-  if (fn?.(err))
-    return err;
-  if (err && typeof err === "object" && "cause" in err && err.cause !== void 0)
-    return walk(err.cause, fn);
-  return fn ? null : err;
+function walk(err2, fn) {
+  if (fn?.(err2))
+    return err2;
+  if (err2 && typeof err2 === "object" && "cause" in err2 && err2.cause !== void 0)
+    return walk(err2.cause, fn);
+  return fn ? null : err2;
 }
 var errorConfig, BaseError2;
 var init_base = __esm({
@@ -4121,8 +4121,8 @@ ${prettyStateOverride(stateOverride)}`;
                 formattedArgs && formattedArgs !== "()" ? `       ${[...Array(errorName?.length ?? 0).keys()].map(() => " ").join("")}${formattedArgs}` : ""
               ];
             }
-          } catch (err) {
-            cause = err;
+          } catch (err2) {
+            cause = err2;
           }
         } else if (message)
           reason = message;
@@ -4334,22 +4334,22 @@ var init_rpc = __esm({
 });
 
 // node_modules/viem/_esm/utils/errors/getContractError.js
-function getContractError(err, { abi, address: address3, args, docsPath: docsPath7, functionName, sender }) {
-  const error = err instanceof RawContractError ? err : err instanceof BaseError2 ? err.walk((err2) => typeof err2 === "object" && err2 !== null && "data" in err2) || err.walk() : {};
+function getContractError(err2, { abi, address: address3, args, docsPath: docsPath7, functionName, sender }) {
+  const error = err2 instanceof RawContractError ? err2 : err2 instanceof BaseError2 ? err2.walk((err3) => typeof err3 === "object" && err3 !== null && "data" in err3) || err2.walk() : {};
   const { code, data, details, message, shortMessage } = error;
   const cause = (() => {
-    if (err instanceof AbiDecodingZeroDataError)
-      return new ContractFunctionZeroDataError({ functionName, cause: err });
+    if (err2 instanceof AbiDecodingZeroDataError)
+      return new ContractFunctionZeroDataError({ functionName, cause: err2 });
     if ([EXECUTION_REVERTED_ERROR_CODE, InternalRpcError.code].includes(code) && (data || details || message || shortMessage) || code === InvalidInputRpcError.code && details === "execution reverted" && data) {
       return new ContractFunctionRevertedError({
         abi,
         data: typeof data === "object" ? data.data : data,
         functionName,
         message: error instanceof RpcRequestError ? details : shortMessage ?? message,
-        cause: err
+        cause: err2
       });
     }
-    return err;
+    return err2;
   })();
   return new ContractFunctionExecutionError(cause, {
     abi,
@@ -6426,7 +6426,7 @@ function weierstrass(curveDef) {
   function prepSig(msgHash, privateKey, opts = defaultSigOpts) {
     if (["recovered", "canonical"].some((k) => k in opts))
       throw new Error("sign() legacy options not supported");
-    const { hash: hash5, randomBytes: randomBytes2 } = CURVE;
+    const { hash: hash5, randomBytes: randomBytes6 } = CURVE;
     let { lowS, prehash, extraEntropy: ent } = opts;
     if (lowS == null)
       lowS = true;
@@ -6438,7 +6438,7 @@ function weierstrass(curveDef) {
     const d = normPrivateKeyToScalar(privateKey);
     const seedArgs = [int2octets(d), int2octets(h1int)];
     if (ent != null && ent !== false) {
-      const e = ent === true ? randomBytes2(Fp.BYTES) : ent;
+      const e = ent === true ? randomBytes6(Fp.BYTES) : ent;
       seedArgs.push(ensureBytes("extraEntropy", e));
     }
     const seed = concatBytes3(...seedArgs);
@@ -6961,14 +6961,14 @@ function sqrtMod(y) {
     throw new Error("Cannot find square root");
   return root2;
 }
-function taggedHash(tag, ...messages3) {
+function taggedHash(tag, ...messages4) {
   let tagP = TAGGED_HASH_PREFIXES[tag];
   if (tagP === void 0) {
     const tagH = sha256(Uint8Array.from(tag, (c) => c.charCodeAt(0)));
     tagP = concatBytes3(tagH, tagH);
     TAGGED_HASH_PREFIXES[tag] = tagP;
   }
-  return sha256(concatBytes3(tagP, ...messages3));
+  return sha256(concatBytes3(tagP, ...messages4));
 }
 function schnorrGetExtPubKey(priv) {
   let d_ = secp256k1.utils.normPrivateKeyToScalar(priv);
@@ -7571,51 +7571,51 @@ var init_node = __esm({
 });
 
 // node_modules/viem/_esm/utils/errors/getNodeError.js
-function getNodeError(err, args) {
-  const message = (err.details || "").toLowerCase();
-  const executionRevertedError = err instanceof BaseError2 ? err.walk((e) => e?.code === ExecutionRevertedError.code) : err;
+function getNodeError(err2, args) {
+  const message = (err2.details || "").toLowerCase();
+  const executionRevertedError = err2 instanceof BaseError2 ? err2.walk((e) => e?.code === ExecutionRevertedError.code) : err2;
   if (executionRevertedError instanceof BaseError2)
     return new ExecutionRevertedError({
-      cause: err,
+      cause: err2,
       message: executionRevertedError.details
     });
   if (ExecutionRevertedError.nodeMessage.test(message))
     return new ExecutionRevertedError({
-      cause: err,
-      message: err.details
+      cause: err2,
+      message: err2.details
     });
   if (FeeCapTooHighError.nodeMessage.test(message))
     return new FeeCapTooHighError({
-      cause: err,
+      cause: err2,
       maxFeePerGas: args?.maxFeePerGas
     });
   if (FeeCapTooLowError.nodeMessage.test(message))
     return new FeeCapTooLowError({
-      cause: err,
+      cause: err2,
       maxFeePerGas: args?.maxFeePerGas
     });
   if (NonceTooHighError.nodeMessage.test(message))
-    return new NonceTooHighError({ cause: err, nonce: args?.nonce });
+    return new NonceTooHighError({ cause: err2, nonce: args?.nonce });
   if (NonceTooLowError.nodeMessage.test(message))
-    return new NonceTooLowError({ cause: err, nonce: args?.nonce });
+    return new NonceTooLowError({ cause: err2, nonce: args?.nonce });
   if (NonceMaxValueError.nodeMessage.test(message))
-    return new NonceMaxValueError({ cause: err, nonce: args?.nonce });
+    return new NonceMaxValueError({ cause: err2, nonce: args?.nonce });
   if (InsufficientFundsError.nodeMessage.test(message))
-    return new InsufficientFundsError({ cause: err });
+    return new InsufficientFundsError({ cause: err2 });
   if (IntrinsicGasTooHighError.nodeMessage.test(message))
-    return new IntrinsicGasTooHighError({ cause: err, gas: args?.gas });
+    return new IntrinsicGasTooHighError({ cause: err2, gas: args?.gas });
   if (IntrinsicGasTooLowError.nodeMessage.test(message))
-    return new IntrinsicGasTooLowError({ cause: err, gas: args?.gas });
+    return new IntrinsicGasTooLowError({ cause: err2, gas: args?.gas });
   if (TransactionTypeNotSupportedError.nodeMessage.test(message))
-    return new TransactionTypeNotSupportedError({ cause: err });
+    return new TransactionTypeNotSupportedError({ cause: err2 });
   if (TipAboveFeeCapError.nodeMessage.test(message))
     return new TipAboveFeeCapError({
-      cause: err,
+      cause: err2,
       maxFeePerGas: args?.maxFeePerGas,
       maxPriorityFeePerGas: args?.maxPriorityFeePerGas
     });
   return new UnknownNodeError({
-    cause: err
+    cause: err2
   });
 }
 var init_getNodeError = __esm({
@@ -7626,11 +7626,11 @@ var init_getNodeError = __esm({
 });
 
 // node_modules/viem/_esm/utils/errors/getEstimateGasError.js
-function getEstimateGasError(err, { docsPath: docsPath7, ...args }) {
+function getEstimateGasError(err2, { docsPath: docsPath7, ...args }) {
   const cause = (() => {
-    const cause2 = getNodeError(err, args);
+    const cause2 = getNodeError(err2, args);
     if (cause2 instanceof UnknownNodeError)
-      return err;
+      return err2;
     return cause2;
   })();
   return new EstimateGasExecutionError(cause, {
@@ -8637,11 +8637,11 @@ var init_getTransactionType = __esm({
 });
 
 // node_modules/viem/_esm/utils/errors/getTransactionError.js
-function getTransactionError(err, { docsPath: docsPath7, ...args }) {
+function getTransactionError(err2, { docsPath: docsPath7, ...args }) {
   const cause = (() => {
-    const cause2 = getNodeError(err, args);
+    const cause2 = getNodeError(err2, args);
     if (cause2 instanceof UnknownNodeError)
-      return err;
+      return err2;
     return cause2;
   })();
   return new TransactionExecutionError(cause, {
@@ -8776,8 +8776,8 @@ async function fillTransaction(client, parameters) {
       },
       ...response.capabilities ? { capabilities: response.capabilities } : {}
     };
-  } catch (err) {
-    throw getTransactionError(err, {
+  } catch (err2) {
+    throw getTransactionError(err2, {
       ...parameters,
       chain: client.chain
     });
@@ -9107,12 +9107,12 @@ var init_prepareTransactionRequest = __esm({
 
 // node_modules/viem/_esm/actions/public/estimateGas.js
 async function estimateGas(client, args) {
-  const { account: account_ = client.account, prepare: prepare2 = true } = args;
+  const { account: account_ = client.account, prepare: prepare3 = true } = args;
   const account = account_ ? parseAccount(account_) : void 0;
   const hasContext = args.stateOverride !== void 0 || typeof args.blockNumber === "bigint" || args.blockTag !== void 0;
   const parameters = (() => {
-    if (Array.isArray(prepare2))
-      return prepare2;
+    if (Array.isArray(prepare3))
+      return prepare3;
     if (account?.type !== "local" || hasContext)
       return ["blobVersionedHashes"];
     return void 0;
@@ -9129,7 +9129,7 @@ async function estimateGas(client, args) {
         });
       return void 0;
     })();
-    const { accessList, authorizationList, blobs, blobVersionedHashes, blockNumber, blockTag, data, gas, gasPrice, maxFeePerBlobGas, maxFeePerGas, maxPriorityFeePerGas, nonce: nonce2, value, stateOverride, ...rest } = prepare2 ? await prepareTransactionRequest(client, {
+    const { accessList, authorizationList, blobs, blobVersionedHashes, blockNumber, blockTag, data, gas, gasPrice, maxFeePerBlobGas, maxFeePerGas, maxPriorityFeePerGas, nonce: nonce2, value, stateOverride, ...rest } = prepare3 ? await prepareTransactionRequest(client, {
       ...args,
       parameters,
       to: to2
@@ -9167,8 +9167,8 @@ async function estimateGas(client, args) {
         rpcStateOverride
       ] : block4 ? [request, block4] : [request]
     }));
-  } catch (err) {
-    throw getEstimateGasError(err, {
+  } catch (err2) {
+    throw getEstimateGasError(err2, {
       ...args,
       account,
       chain: client.chain
@@ -9353,16 +9353,16 @@ function decodeMatchedEventLog({ argTopics, data, plan, strict }) {
             for (let i = 0; i < nonIndexedInputs.length; i++)
               args[nonIndexedInputs[i].name] = decodedData[dataIndex++];
         }
-      } catch (err) {
+      } catch (err2) {
         if (strict) {
-          if (err instanceof AbiDecodingDataSizeTooSmallError || err instanceof PositionOutOfBoundsError)
+          if (err2 instanceof AbiDecodingDataSizeTooSmallError || err2 instanceof PositionOutOfBoundsError)
             throw new DecodeLogDataMismatch({
               abiItem,
               data,
               params: inputsToDecode,
               size: size(data)
             });
-          throw err;
+          throw err2;
         }
       }
     } else if (strict) {
@@ -9633,12 +9633,12 @@ var init_errors2 = __esm({
 });
 
 // node_modules/ox/_esm/core/Errors.js
-function walk2(err, fn) {
-  if (fn?.(err))
-    return err;
-  if (err && typeof err === "object" && "cause" in err && err.cause)
-    return walk2(err.cause, fn);
-  return fn ? null : err;
+function walk2(err2, fn) {
+  if (fn?.(err2))
+    return err2;
+  if (err2 && typeof err2 === "object" && "cause" in err2 && err2.cause)
+    return walk2(err2.cause, fn);
+  return fn ? null : err2;
 }
 var BaseError3;
 var init_Errors = __esm({
@@ -11033,11 +11033,11 @@ var init_getChainContractAddress = __esm({
 });
 
 // node_modules/viem/_esm/utils/errors/getCallError.js
-function getCallError(err, { docsPath: docsPath7, ...args }) {
+function getCallError(err2, { docsPath: docsPath7, ...args }) {
   const cause = (() => {
-    const cause2 = getNodeError(err, args);
+    const cause2 = getNodeError(err2, args);
     if (cause2 instanceof UnknownNodeError)
-      return err;
+      return err2;
     return cause2;
   })();
   return new CallExecutionError(cause, {
@@ -11055,13 +11055,13 @@ var init_getCallError = __esm({
 
 // node_modules/viem/_esm/utils/promise/withResolvers.js
 function withResolvers() {
-  let resolve3 = () => void 0;
+  let resolve5 = () => void 0;
   let reject = () => void 0;
   const promise = new Promise((resolve_, reject_) => {
-    resolve3 = resolve_;
+    resolve5 = resolve_;
     reject = reject_;
   });
-  return { promise, resolve: resolve3, reject };
+  return { promise, resolve: resolve5, reject };
 }
 var init_withResolvers = __esm({
   "node_modules/viem/_esm/utils/promise/withResolvers.js"() {
@@ -11076,17 +11076,17 @@ function createBatchScheduler({ fn, getSize = () => 1, id, shouldSplitBatch, wai
     const args = scheduler.map(({ args: args2 }) => args2);
     if (args.length === 0)
       return;
-    new Promise((resolve3) => resolve3(fn(args))).then((data) => {
+    new Promise((resolve5) => resolve5(fn(args))).then((data) => {
       if (sort && Array.isArray(data))
         data.sort(sort);
       for (let i = 0; i < scheduler.length; i++) {
-        const { resolve: resolve3 } = scheduler[i];
-        resolve3?.([data[i], data]);
+        const { resolve: resolve5 } = scheduler[i];
+        resolve5?.([data[i], data]);
       }
-    }).catch((err) => {
+    }).catch((err2) => {
       for (let i = 0; i < scheduler.length; i++) {
         const { reject } = scheduler[i];
-        reject?.(err);
+        reject?.(err2);
       }
     });
   };
@@ -11098,18 +11098,18 @@ function createBatchScheduler({ fn, getSize = () => 1, id, shouldSplitBatch, wai
   return {
     flush,
     async schedule(args) {
-      const { promise, resolve: resolve3, reject } = withResolvers();
+      const { promise, resolve: resolve5, reject } = withResolvers();
       const size4 = getSize(args);
       const queued = schedulerCache.get(id);
       if (queued && shouldSplitBatch?.(queued.size + size4))
         exec();
       const scheduler = schedulerCache.get(id);
       if (scheduler) {
-        scheduler.items.push({ args, resolve: resolve3, reject });
+        scheduler.items.push({ args, resolve: resolve5, reject });
         scheduler.size += size4;
         return promise;
       }
-      schedulerCache.set(id, { items: [{ args, resolve: resolve3, reject }], size: size4 });
+      schedulerCache.set(id, { items: [{ args, resolve: resolve5, reject }], size: size4 });
       timerCache.set(id, setTimeout(exec, wait));
       return promise;
     }
@@ -11280,7 +11280,7 @@ function createCcipReadBudget() {
     queries: ccipReadLimit.queries,
     async run(fn) {
       if (active >= ccipReadLimit.concurrency)
-        await new Promise((resolve3) => queue2.push(resolve3));
+        await new Promise((resolve5) => queue2.push(resolve5));
       else
         active++;
       try {
@@ -11333,11 +11333,11 @@ async function localBatchGatewayRequest(parameters) {
         responses[i] = response;
       }
       failures[i] = false;
-    } catch (err) {
+    } catch (err2) {
       if (budget.bytes < 0)
-        throw err;
+        throw err2;
       failures[i] = true;
-      responses[i] = encodeError(err);
+      responses[i] = encodeError(err2);
     }
   }));
   return encodeFunctionResult({
@@ -11461,7 +11461,7 @@ var init_http = __esm({
 
 // node_modules/viem/_esm/utils/promise/withTimeout.js
 function withTimeout(fn, { errorInstance = new Error("timed out"), timeout, signal }) {
-  return new Promise((resolve3, reject) => {
+  return new Promise((resolve5, reject) => {
     ;
     (async () => {
       let timeoutId;
@@ -11474,9 +11474,9 @@ function withTimeout(fn, { errorInstance = new Error("timed out"), timeout, sign
             reject(errorInstance);
           }, timeout);
         }
-        resolve3(await fn({ signal: controller?.signal || null }));
-      } catch (err) {
-        reject(err);
+        resolve5(await fn({ signal: controller?.signal || null }));
+      } catch (err2) {
+        reject(err2);
       } finally {
         clearTimeout(timeoutId);
       }
@@ -11554,10 +11554,10 @@ async function offchainLookup(client, { blockHash, blockNumber, blockTag, budget
         to: to2
       });
       return data_;
-    } catch (err) {
-      const revertData = getRevertErrorData(err);
+    } catch (err2) {
+      const revertData = getRevertErrorData(err2);
       if (revertData?.slice(0, 10) !== offchainLookupSignature)
-        throw err;
+        throw err2;
       return await offchainLookup(client, {
         blockHash,
         blockNumber,
@@ -11570,14 +11570,14 @@ async function offchainLookup(client, { blockHash, blockNumber, blockTag, budget
         to: to2
       });
     }
-  } catch (err) {
+  } catch (err2) {
     if (requestOptions?.signal?.aborted)
       throw getAbortError(requestOptions.signal);
-    if (isAbortError(err))
-      throw err;
+    if (isAbortError(err2))
+      throw err2;
     throw new OffchainLookupError({
       callbackSelector,
-      cause: err,
+      cause: err2,
       data,
       extraData,
       sender,
@@ -11651,18 +11651,18 @@ async function ccipRequest({ data, requestOptions, sender, timeout = ccipTimeout
         continue;
       }
       return result;
-    } catch (err) {
+    } catch (err2) {
       if (requestOptions?.signal?.aborted)
         throw getAbortError(requestOptions.signal);
-      if (isAbortError(err))
-        throw err;
-      if (err instanceof HttpRequestError || err instanceof TimeoutError || err instanceof ResponseBodyTooLargeError) {
-        error = err;
+      if (isAbortError(err2))
+        throw err2;
+      if (err2 instanceof HttpRequestError || err2 instanceof TimeoutError || err2 instanceof ResponseBodyTooLargeError) {
+        error = err2;
         continue;
       }
       error = new HttpRequestError({
         body,
-        cause: err,
+        cause: err2,
         url
       });
     }
@@ -11816,9 +11816,9 @@ async function call(client, args) {
             requireCanonical,
             rpcStateOverride
           });
-      } catch (err) {
-        if (!(err instanceof ClientChainNotConfiguredError) && !(err instanceof ChainDoesNotSupportContract))
-          throw err;
+      } catch (err2) {
+        if (!(err2 instanceof ClientChainNotConfiguredError) && !(err2 instanceof ChainDoesNotSupportContract))
+          throw err2;
       }
     }
     const params = (() => {
@@ -11841,12 +11841,12 @@ async function call(client, args) {
     if (response === "0x")
       return { data: void 0 };
     return { data: response };
-  } catch (err) {
+  } catch (err2) {
     if (requestOptions?.signal?.aborted)
       throw getAbortError(requestOptions.signal);
-    if (isAbortError(err))
-      throw err;
-    const data2 = getRevertErrorData(err);
+    if (isAbortError(err2))
+      throw err2;
+    const data2 = getRevertErrorData(err2);
     const { offchainLookup: offchainLookup2, offchainLookupSignature: offchainLookupSignature2 } = await Promise.resolve().then(() => (init_ccip2(), ccip_exports));
     if (client.ccipRead !== false && data2?.slice(0, 10) === offchainLookupSignature2 && to2)
       return {
@@ -11862,7 +11862,7 @@ async function call(client, args) {
       };
     if (deploylessCall && data2?.slice(0, 10) === "0x101bb98d")
       throw new CounterfactualDeploymentFailedError({ factory });
-    throw getCallError(err, {
+    throw getCallError(err2, {
       ...args,
       account,
       chain: client.chain
@@ -12002,10 +12002,10 @@ function toDeploylessCallViaFactoryData(parameters) {
     args: [to2, data, factory, factoryData]
   });
 }
-function getRevertErrorData(err) {
-  if (!(err instanceof BaseError2))
+function getRevertErrorData(err2) {
+  if (!(err2 instanceof BaseError2))
     return void 0;
-  const error = err.walk();
+  const error = err2.walk();
   return typeof error?.data === "object" ? error.data?.data : error.data;
 }
 var requestOptionsId, requestOptionsIds;
@@ -12350,12 +12350,12 @@ async function sendTransaction(client, parameters) {
       docsPath: "/docs/actions/wallet/sendTransaction",
       type: account?.type
     });
-  } catch (err) {
-    if (err instanceof AccountTypeNotSupportedError)
-      throw err;
+  } catch (err2) {
+    if (err2 instanceof AccountTypeNotSupportedError)
+      throw err2;
     if (nonceManagerParameters)
       account?.nonceManager?.reset(nonceManagerParameters);
-    throw getTransactionError(err, {
+    throw getTransactionError(err2, {
       ...parameters,
       account,
       chain: parameters.chain || void 0
@@ -15937,8 +15937,8 @@ async function multicall(client, parameters) {
         callData: callData2,
         target: address3
       });
-    } catch (err) {
-      const error = getContractError(err, {
+    } catch (err2) {
+      const error = getContractError(err2, {
         abi,
         address: address3,
         args,
@@ -16019,8 +16019,8 @@ async function multicall(client, parameters) {
           functionName
         });
         results.push(allowFailure ? { result: result2, status: "success" } : result2);
-      } catch (err) {
-        const error = getContractError(err, {
+      } catch (err2) {
+        const error = getContractError(err2, {
           abi,
           address: address3,
           args,
@@ -16234,7 +16234,7 @@ var init_abiItem2 = __esm({
 
 // node_modules/ox/_esm/core/AbiItem.js
 function from11(abiItem, options = {}) {
-  const { prepare: prepare2 = true } = options;
+  const { prepare: prepare3 = true } = options;
   const item = (() => {
     if (Array.isArray(abiItem))
       return parseAbiItem(abiItem);
@@ -16244,11 +16244,11 @@ function from11(abiItem, options = {}) {
   })();
   return {
     ...item,
-    ...prepare2 ? { hash: getSignatureHash(item) } : {}
+    ...prepare3 ? { hash: getSignatureHash(item) } : {}
   };
 }
 function fromAbi(abi, name, options) {
-  const { args = [], prepare: prepare2 = true } = options ?? {};
+  const { args = [], prepare: prepare3 = true } = options ?? {};
   const isSelector = validate2(name, { strict: false });
   const abiItems = abi.filter((abiItem2) => {
     if (isSelector) {
@@ -16265,7 +16265,7 @@ function fromAbi(abi, name, options) {
   if (abiItems.length === 1)
     return {
       ...abiItems[0],
-      ...prepare2 ? { hash: getSignatureHash(abiItems[0]) } : {}
+      ...prepare3 ? { hash: getSignatureHash(abiItems[0]) } : {}
     };
   let matchedAbiItem;
   let zeroArgAbiItem;
@@ -16315,7 +16315,7 @@ function fromAbi(abi, name, options) {
     throw new NotFoundError({ name });
   return {
     ...abiItem,
-    ...prepare2 ? { hash: getSignatureHash(abiItem) } : {}
+    ...prepare3 ? { hash: getSignatureHash(abiItem) } : {}
   };
 }
 function getSelector(...parameters) {
@@ -16898,7 +16898,7 @@ __export(SignatureEnvelope_exports, {
   fromRpc: () => fromRpc5,
   getType: () => getType,
   magicBytes: () => magicBytes3,
-  serialize: () => serialize,
+  serialize: () => serialize2,
   sortApprovals: () => sortApprovals,
   toRpc: () => toRpc6,
   types: () => types,
@@ -17026,7 +17026,7 @@ function assertConfigurable(envelope) {
         reason: "owner approvals must be primitive signatures"
       });
     assert9(inner);
-    if (size3(serialize(inner)) > maxOwnerSignatureBytes)
+    if (size3(serialize2(inner)) > maxOwnerSignatureBytes)
       throw new InvalidApprovalError({
         reason: `configurable owner signature exceeds ${maxOwnerSignatureBytes} bytes`
       });
@@ -17325,7 +17325,7 @@ function getType(envelope) {
     envelope
   });
 }
-function serialize(envelope, options = {}) {
+function serialize2(envelope, options = {}) {
   const type2 = getType(envelope);
   if (type2 === "secp256k1") {
     const secp256k12 = envelope;
@@ -17344,7 +17344,7 @@ function serialize(envelope, options = {}) {
     const keychain2 = envelope;
     assert9(keychain2);
     const keychainTypeId = keychain2.version === "v1" ? serializedKeychainType : serializedKeychainV2Type;
-    return concat3(keychainTypeId, keychain2.userAddress, serialize(keychain2.inner), options.magic ? magicBytes3 : "0x");
+    return concat3(keychainTypeId, keychain2.userAddress, serialize2(keychain2.inner), options.magic ? magicBytes3 : "0x");
   }
   if (type2 === "configurable") {
     const configurable = envelope;
@@ -17352,7 +17352,7 @@ function serialize(envelope, options = {}) {
     return concat3(serializedConfigurableType, fromHex3([
       configurable.account,
       toTuple3(configurable.config),
-      configurable.signatures.map((signature) => serialize(signature))
+      configurable.signatures.map((signature) => serialize2(signature))
     ]), options.magic ? magicBytes3 : "0x");
   }
   throw new CoercionError({ envelope });
@@ -17409,7 +17409,7 @@ function toRpc6(envelope) {
     };
   }
   if (type2 === "configurable")
-    return slice3(serialize(envelope), 1);
+    return slice3(serialize2(envelope), 1);
   throw new CoercionError({ envelope });
 }
 function validate8(envelope) {
@@ -17597,7 +17597,7 @@ __export(KeyAuthorization_exports, {
   fromTuple: () => fromTuple3,
   getSignPayload: () => getSignPayload4,
   hash: () => hash3,
-  serialize: () => serialize2,
+  serialize: () => serialize3,
   toRpc: () => toRpc7,
   toTuple: () => toTuple4
 });
@@ -17760,7 +17760,7 @@ function hash3(authorization) {
   const serialized = fromHex3(authorizationTuple);
   return keccak2562(serialized);
 }
-function serialize2(authorization) {
+function serialize3(authorization) {
   const tuple = toTuple4(authorization);
   return fromHex3(tuple);
 }
@@ -17815,7 +17815,7 @@ function toTuple4(authorization) {
     if (!authorization.signature)
       return void 0;
     assertSignature(authorization.signature);
-    return serialize(authorization.signature);
+    return serialize2(authorization.signature);
   })();
   const keyType = authorization.type;
   const type2 = (() => {
@@ -18201,7 +18201,7 @@ function toRpcList2(authorizationList) {
 }
 function toTuple5(authorization) {
   const { address: address3, chainId, nonce: nonce2 } = authorization;
-  const signature = authorization.signature ? serialize(authorization.signature) : void 0;
+  const signature = authorization.signature ? serialize2(authorization.signature) : void 0;
   return [
     chainId ? fromNumber(chainId) : "0x",
     address3,
@@ -18231,7 +18231,7 @@ __export(TokenId_exports, {
   compute: () => compute,
   from: () => from18,
   fromAddress: () => fromAddress,
-  toAddress: () => toAddress2
+  toAddress: () => toAddress
 });
 function from18(tokenIdOrAddress) {
   if (typeof tokenIdOrAddress === "bigint" || typeof tokenIdOrAddress === "number")
@@ -18244,7 +18244,7 @@ function fromAddress(address3) {
     throw new Error("invalid tip20 address.");
   return toBigInt(slice3(resolved, tip20Prefix.length));
 }
-function toAddress2(tokenId) {
+function toAddress(tokenId) {
   if (typeof tokenId === "string") {
     const resolved = resolve(tokenId);
     assert4(resolved);
@@ -18286,7 +18286,7 @@ __export(TxEnvelopeTempo_exports, {
   getFeePayerSignPayload: () => getFeePayerSignPayload,
   getSignPayload: () => getSignPayload5,
   hash: () => hash4,
-  serialize: () => serialize3,
+  serialize: () => serialize4,
   serializedType: () => serializedType,
   type: () => type,
   validate: () => validate9
@@ -18442,7 +18442,7 @@ function from19(envelope, options = {}) {
     type: "tempo"
   };
 }
-function serialize3(envelope, options = {}) {
+function serialize4(envelope, options = {}) {
   const { accessList, authorizationList, calls, chainId, feeToken, gas, keyAuthorization, nonce: nonce2, nonceKey, maxFeePerGas, maxPriorityFeePerGas, validBefore, validAfter } = envelope;
   assert10(envelope);
   const accessTupleList = toTupleList(accessList);
@@ -18490,16 +18490,16 @@ function serialize3(envelope, options = {}) {
     nonce2 ? fromNumber(nonce2) : "0x",
     typeof validBefore === "number" ? fromNumber(validBefore) : "0x",
     typeof validAfter === "number" ? fromNumber(validAfter) : "0x",
-    !skipFeeToken && (typeof feeToken === "bigint" || typeof feeToken === "string") ? toAddress2(feeToken) : "0x",
+    !skipFeeToken && (typeof feeToken === "bigint" || typeof feeToken === "string") ? toAddress(feeToken) : "0x",
     feePayerSignatureOrSender,
     authorizationTupleList,
     ...keyAuthorization ? [toTuple4(keyAuthorization)] : [],
-    ...signature ? [serialize(from15(signature))] : []
+    ...signature ? [serialize2(from15(signature))] : []
   ];
   return concat3(options.format === "feePayer" ? feePayerMagic : serializedType, fromHex3(serialized));
 }
 function encodeForSigning(envelope) {
-  return serialize3({
+  return serialize4({
     ...envelope,
     signature: void 0,
     // When a fee payer signature is present, normalize to `null`
@@ -18514,12 +18514,12 @@ function getSignPayload5(envelope, options = {}) {
   return sigHash;
 }
 function hash4(envelope, options = {}) {
-  const serialized = options.presign ? encodeForSigning(envelope) : serialize3(envelope);
+  const serialized = options.presign ? encodeForSigning(envelope) : serialize4(envelope);
   return keccak2562(serialized);
 }
 function getFeePayerSignPayload(envelope, options) {
   const sender = resolve(options.sender);
-  const serialized = serialize3({ ...envelope, signature: void 0 }, {
+  const serialized = serialize4({ ...envelope, signature: void 0 }, {
     sender,
     format: "feePayer"
   });
@@ -18638,7 +18638,7 @@ function serializeKeyAuthorization(keyAuthorization, options) {
     throw new InvalidOperationError({
       reason: "keyAuthorization must not contain a signature"
     });
-  if (serialize2(authorization).toLowerCase() !== keyAuthorization.toLowerCase())
+  if (serialize3(authorization).toLowerCase() !== keyAuthorization.toLowerCase())
     throw new InvalidOperationError({
       reason: "keyAuthorization is not canonically serialized"
     });
@@ -18649,7 +18649,7 @@ function serializeKeyAuthorization(keyAuthorization, options) {
     payload: getSignPayload4(authorization),
     signatures: options.approvals.map((approval) => assertApproval(options.account, approval, config2))
   });
-  return serialize2(from16(authorization, {
+  return serialize3(from16(authorization, {
     signature: from15({
       account: options.account,
       config: config2,
@@ -18680,7 +18680,7 @@ function serializeTransaction5(operation, options) {
     userAddress,
     version: "v2"
   }) : configurable;
-  return serialize3(envelope, value.transaction.startsWith(feePayerMagic) ? {
+  return serialize4(envelope, value.transaction.startsWith(feePayerMagic) ? {
     format: "feePayer",
     sender: envelope.from,
     signature
@@ -18780,7 +18780,7 @@ async function selectApprovals_internal(options) {
         throw new InvalidApprovalError2({
           reason: `signature from owner ${group.address} is invalid`
         });
-      return serialize(signature2);
+      return serialize2(signature2);
     });
     const signature = signatures.sort(compareHex)[0];
     valid.push({
@@ -18947,7 +18947,7 @@ function assertTransaction(operation) {
     });
   assertOperationHash(operation, getSignPayload5(transaction, { from: userAddress }));
   const feePayer = operation.transaction.startsWith(feePayerMagic);
-  const serialized = serialize3(transaction, feePayer ? transaction.from ? { format: "feePayer", sender: transaction.from } : { format: "feePayer" } : {});
+  const serialized = serialize4(transaction, feePayer ? transaction.from ? { format: "feePayer", sender: transaction.from } : { format: "feePayer" } : {});
   if (serialized.toLowerCase() !== operation.transaction.toLowerCase())
     throw new InvalidOperationError({
       reason: "transaction is not canonically serialized"
@@ -19003,7 +19003,7 @@ function assertKeyAuthorization(operation, config2) {
       });
   }
   assertOperationHash(operation, getSignPayload4(authorization));
-  if (serialize2(authorization).toLowerCase() !== operation.keyAuthorization.toLowerCase())
+  if (serialize3(authorization).toLowerCase() !== operation.keyAuthorization.toLowerCase())
     throw new InvalidOperationError({
       reason: "keyAuthorization is not canonically serialized"
     });
@@ -19020,14 +19020,14 @@ function assertApproval(account, serialized, config2) {
     signatures: [approval],
     type: "configurable"
   });
-  if (serialize(approval).toLowerCase() !== serialized.toLowerCase())
+  if (serialize2(approval).toLowerCase() !== serialized.toLowerCase())
     throw new InvalidOperationError({ reason: "approval is not canonical" });
   return approval;
 }
 function assertRetainedApprovals(operation, selected) {
   const retained = operation.approvals.map((approval) => deserialize(approval));
   for (const approval of selected) {
-    const index = retained.findIndex((candidate) => serialize(candidate).toLowerCase() === serialize(approval).toLowerCase());
+    const index = retained.findIndex((candidate) => serialize2(candidate).toLowerCase() === serialize2(approval).toLowerCase());
     if (index === -1)
       throw new InvalidOperationError({
         reason: "transaction signature is not a retained approval"
@@ -19038,7 +19038,7 @@ function assertRetainedApprovals(operation, selected) {
 function assertSelectedApprovals(operation, selected, authorization) {
   const retained = operation.approvals.map((approval) => deserialize(approval));
   for (const approval of selected) {
-    const index = retained.findIndex((candidate) => serialize(candidate).toLowerCase() === serialize(approval).toLowerCase());
+    const index = retained.findIndex((candidate) => serialize2(candidate).toLowerCase() === serialize2(approval).toLowerCase());
     if (index === -1)
       throw new InvalidOperationError({
         reason: "key authorization signature is not a retained approval"
@@ -19246,7 +19246,7 @@ var init_AccountSimulation = __esm({
 // node_modules/ox/_esm/tempo/Channel.js
 var Channel_exports = {};
 __export(Channel_exports, {
-  address: () => address2,
+  address: () => address,
   closeGracePeriod: () => closeGracePeriod,
   computeId: () => computeId,
   domainSeparator: () => domainSeparator,
@@ -19263,7 +19263,7 @@ function from21(value) {
     payee: resolveAddress(payee),
     payer: resolveAddress(payer),
     salt,
-    token: typeof token === "string" ? resolveAddress(token) : toAddress2(token)
+    token: typeof token === "string" ? resolveAddress(token) : toAddress(token)
   };
 }
 function computeId(channel, options) {
@@ -19276,7 +19276,7 @@ function computeId(channel, options) {
     channel_.salt,
     channel_.authorizedSigner,
     channel_.expiringNonceHash,
-    address2,
+    address,
     BigInt(options.chainId)
   ]));
 }
@@ -19286,7 +19286,7 @@ function domainSeparator(value) {
     nameHash,
     versionHash,
     BigInt(value.chainId),
-    address2
+    address
   ]));
 }
 function getVoucherSignPayload(value) {
@@ -19300,7 +19300,7 @@ function getVoucherSignPayload(value) {
 function resolveAddress(address3) {
   return from5(address3);
 }
-var channelIdParameters, domainSeparatorParameters, voucherHashParameters, eip712DomainTypehash, nameHash, versionHash, zeroAddress2, address2, closeGracePeriod, voucherTypehash;
+var channelIdParameters, domainSeparatorParameters, voucherHashParameters, eip712DomainTypehash, nameHash, versionHash, zeroAddress2, address, closeGracePeriod, voucherTypehash;
 var init_Channel = __esm({
   "node_modules/ox/_esm/tempo/Channel.js"() {
     init_AbiParameters();
@@ -19315,7 +19315,7 @@ var init_Channel = __esm({
     nameHash = keccak2562(fromString2("TIP20 Channel Reserve"));
     versionHash = keccak2562(fromString2("1"));
     zeroAddress2 = "0x0000000000000000000000000000000000000000";
-    address2 = "0x4d50500000000000000000000000000000000000";
+    address = "0x4d50500000000000000000000000000000000000";
     closeGracePeriod = 900n;
     voucherTypehash = keccak2562(fromString2("Voucher(bytes32 channelId,uint96 cumulativeAmount)"));
   }
@@ -19339,7 +19339,7 @@ __export(PoolId_exports, {
   from: () => from22
 });
 function from22(value) {
-  return keccak2562(concat3(padLeft(toAddress2(value.userToken), 32), padLeft(toAddress2(value.validatorToken), 32)));
+  return keccak2562(concat3(padLeft(toAddress(value.userToken), 32), padLeft(toAddress(value.validatorToken), 32)));
 }
 var init_PoolId = __esm({
   "node_modules/ox/_esm/tempo/PoolId.js"() {
@@ -19401,13 +19401,13 @@ function assert11(value) {
   const reason = (() => {
     try {
       assert9(signature.inner);
-      serialize(signature);
+      serialize2(signature);
     } catch {
       return "malformed keychain signature";
     }
     try {
       assert9(keyAuthorization.signature);
-      serialize2(keyAuthorization);
+      serialize3(keyAuthorization);
     } catch {
       return "malformed signed key authorization";
     }
@@ -19441,10 +19441,10 @@ function unwrap3(wrapped) {
       throw new BaseError3("key authorization is not signed");
     const signature = deserialize(signatureSerialized);
     assertKeychain(signature, wrapped);
-    if (serialize(signature).toLowerCase() !== signatureSerialized.toLowerCase())
+    if (serialize2(signature).toLowerCase() !== signatureSerialized.toLowerCase())
       throw new BaseError3("keychain signature is not canonical");
     const keyAuthorization = fromTuple3(keyAuthorizationTuple);
-    if (serialize2(keyAuthorization).toLowerCase() !== fromHex3(keyAuthorizationTuple).toLowerCase())
+    if (serialize3(keyAuthorization).toLowerCase() !== fromHex3(keyAuthorizationTuple).toLowerCase())
       throw new BaseError3("signed key authorization is not canonical");
     return { keyAuthorization, signature };
   } catch (error) {
@@ -19457,7 +19457,7 @@ function wrap3(value) {
   assert11(value);
   const { keyAuthorization, signature } = value;
   return concat3(fromHex3([
-    serialize(signature),
+    serialize2(signature),
     toTuple4(keyAuthorization)
   ]), magicBytes4);
 }
@@ -19547,10 +19547,10 @@ var init_Tick = __esm({
 var TokenRole_exports = {};
 __export(TokenRole_exports, {
   roles: () => roles,
-  serialize: () => serialize4,
+  serialize: () => serialize5,
   toPreHashed: () => toPreHashed
 });
-function serialize4(role) {
+function serialize5(role) {
   if (role === "defaultAdmin")
     return "0x0000000000000000000000000000000000000000000000000000000000000000";
   return keccak2562(fromString2(toPreHashed[role] ?? role));
@@ -20360,7 +20360,7 @@ function toRpc19(request) {
       }
     ];
   if (typeof request.feeToken !== "undefined")
-    request_rpc.feeToken = toAddress2(request.feeToken);
+    request_rpc.feeToken = toAddress(request.feeToken);
   if (request.keyAuthorization)
     request_rpc.keyAuthorization = toRpc7(request.keyAuthorization);
   if (request.keyAuthorizationSimulation)
@@ -20539,7 +20539,7 @@ function deserialize4(serializedTransaction) {
     return deserializeTempo(serializedTransaction);
   return parseTransaction(serializedTransaction);
 }
-async function serialize5(transaction, signature) {
+async function serialize6(transaction, signature) {
   if (!isTempo(transaction)) {
     if (signature && "type" in signature && signature.type !== "secp256k1")
       throw new Error("Unsupported signature type. Expected `secp256k1` but got `" + signature.type + "`.");
@@ -20776,7 +20776,7 @@ function fromConfig(value, options = {}) {
       return await account.sign({ hash: hashMessage(message) });
     },
     async signTransaction(transaction, options2) {
-      const { serializer = serialize5 } = options2 ?? {};
+      const { serializer = serialize6 } = options2 ?? {};
       const request = transaction;
       if (request.owner) {
         const owner = parseAccount(request.owner);
@@ -20851,7 +20851,7 @@ function toAccessKey(account, options) {
       return await sign3({ hash: hashMessage(message) });
     },
     async signTransaction(transaction, options2) {
-      const { serializer = serialize5 } = options2 ?? {};
+      const { serializer = serialize6 } = options2 ?? {};
       const request = transaction;
       if (request.owner) {
         const owner = parseAccount(request.owner);
@@ -24645,8 +24645,8 @@ async function open(client, parameters) {
 async function requestClose(client, parameters) {
   return requestClose.inner(writeContract, client, parameters);
 }
-async function settle2(client, parameters) {
-  return settle2.inner(writeContract, client, parameters);
+async function settle3(client, parameters) {
+  return settle3.inner(writeContract, client, parameters);
 }
 async function topUp(client, parameters) {
   return topUp.inner(writeContract, client, parameters);
@@ -24894,7 +24894,7 @@ var init_channel = __esm({
         return log;
       }
       settle4.extractEvent = extractEvent;
-    })(settle2 || (settle2 = {}));
+    })(settle3 || (settle3 = {}));
     (function(topUp2) {
       async function inner(action, client, parameters) {
         const { additionalDeposit, channel, ...rest } = parameters;
@@ -28703,7 +28703,7 @@ var init_accessKey = __esm({
 });
 
 // src/cli.ts
-import { createInterface } from "node:readline";
+import { createInterface as createInterface3 } from "node:readline";
 import { Writable } from "node:stream";
 import { inspect, parseArgs } from "node:util";
 
@@ -29079,6 +29079,7 @@ var VerificationError = class extends Error {
 };
 
 // node_modules/viem/_esm/index.js
+init_abis();
 init_address2();
 init_number();
 init_decodeAbiParameters();
@@ -29095,10 +29096,12 @@ init_toBytes();
 init_toHex();
 init_keccak256();
 init_toFunctionSelector();
+init_hashMessage();
 init_hashTypedData();
 init_recoverAddress();
 init_formatEther();
 init_formatUnits();
+init_parseUnits();
 
 // src/lib.ts
 function isEntry(moduleUrl) {
@@ -29142,6 +29145,7 @@ import {
   readFileSync as readFileSync2,
   renameSync,
   rmSync,
+  statSync as statSync2,
   writeFileSync
 } from "node:fs";
 import { homedir } from "node:os";
@@ -29162,12 +29166,16 @@ var CliError = class extends Error {
   code;
   lines;
   data;
+  retryable;
+  fixCommand;
   constructor(code, message, opts = {}) {
     const lines = typeof message === "string" ? [message] : [...message];
     super(lines.join("\n"));
     this.code = code;
     this.lines = lines;
     this.data = opts.data;
+    this.retryable = opts.retryable;
+    this.fixCommand = opts.fixCommand;
   }
   get exit() {
     return EXIT[this.code];
@@ -29244,9 +29252,28 @@ function readFile(path, strict) {
     closeSync(fd);
   }
 }
+function currentMtime(path) {
+  try {
+    return statSync2(path).mtimeMs;
+  } catch (error) {
+    if (error.code === "ENOENT") return null;
+    return -1;
+  }
+}
 function config() {
-  loaded ??= readFile(configPath(), true).config;
-  return loaded;
+  const path = configPath();
+  const mtimeMs = currentMtime(path);
+  if (mtimeMs === null) {
+    loaded = void 0;
+    return {};
+  }
+  if (loaded?.path === path && mtimeMs >= 0 && loaded.mtimeMs === mtimeMs) {
+    return loaded.config;
+  }
+  const next = readFile(path, true).config;
+  const freshMtime = currentMtime(path);
+  loaded = freshMtime !== null && freshMtime >= 0 ? { path, mtimeMs: freshMtime, config: next } : void 0;
+  return next;
 }
 function configForInit() {
   try {
@@ -29293,7 +29320,7 @@ function saveConfig(next) {
     if (!(error instanceof Error && "syscall" in error)) throw error;
     throw new CliError("usage", `cannot write ${path}: ${error.message}`);
   }
-  loaded = next;
+  loaded = void 0;
   return path;
 }
 
@@ -29313,8 +29340,24 @@ function escapeLine(text) {
   return escapeUnsafe(text, false).replace(/[\n\t]/g, (c) => c === "\n" ? "\\n" : "\\t");
 }
 
-// src/build.ts
-import { createReadStream } from "node:fs";
+// src/approval.ts
+import { createHash, createHmac, randomBytes as randomBytes2, randomUUID as randomUUID2, timingSafeEqual } from "node:crypto";
+import {
+  chmodSync as chmodSync2,
+  closeSync as closeSync2,
+  existsSync,
+  fchmodSync as fchmodSync2,
+  fsyncSync as fsyncSync2,
+  lstatSync as lstatSync2,
+  mkdirSync as mkdirSync2,
+  openSync as openSync2,
+  readFileSync as readFileSync3,
+  renameSync as renameSync2,
+  rmSync as rmSync2,
+  statSync as statSync3,
+  writeFileSync as writeFileSync2
+} from "node:fs";
+import { dirname as dirname3, join as join2 } from "node:path";
 
 // src/chains.ts
 var CHAINS = {
@@ -29375,6 +29418,23 @@ function chainIdOf(slug) {
     throw new CliError("usage", `unknown chain slug: ${JSON.stringify(slug)}. Known slugs: ${Object.keys(CHAINS).join(", ")}.`);
   }
   return id;
+}
+
+// src/runtime.ts
+import { dirname as dirname2 } from "node:path";
+var ok = (value) => ({ ok: true, value });
+var err = (error) => ({ ok: false, error });
+function unwrapResult(res) {
+  if (res.ok) return res.value;
+  throw res.error;
+}
+function defaultPorts() {
+  return {
+    clock: () => Date.now(),
+    env: process.env,
+    configDir: dirname2(configPath()),
+    fetch: globalThis.fetch
+  };
 }
 
 // src/rpc.ts
@@ -29570,27 +29630,27 @@ function publicRpcUri(chain) {
 }
 async function publicRpc(chainId, configUrl) {
   const url = `${configUrl}/api/v1/chains/${chainId}/`;
-  const fail2 = (why) => new CliError("network_error", `no public RPC for chain ${chainId} from the Safe Config Service (${new URL(url).host}): ${why}. Pass --rpc-url.`);
+  const fail3 = (why) => new CliError("network_error", `no public RPC for chain ${chainId} from the Safe Config Service (${new URL(url).host}): ${why}. Pass --rpc-url.`);
   const got = await fetchJson(url);
-  if ("why" in got) throw fail2(got.why);
-  if (got.status !== 200) throw fail2(`HTTP ${got.status}`);
+  if ("why" in got) throw fail3(got.why);
+  if (got.status !== 200) throw fail3(`HTTP ${got.status}`);
   const ep = publicRpcUri(got.body);
-  if (typeof ep === "string") throw fail2(ep);
+  if (typeof ep === "string") throw fail3(ep);
   return ep;
 }
-function nextPage(next, url, fail2) {
+function nextPage(next, url, fail3) {
   if (next === null || next === void 0) return null;
   const parsed2 = typeof next === "string" ? URL.parse(next) : null;
-  if (parsed2?.origin !== new URL(url).origin) throw fail2("next is not a URL of the same service");
+  if (parsed2?.origin !== new URL(url).origin) throw fail3("next is not a URL of the same service");
   return parsed2.href;
 }
-async function configPage(url, signal, fail2) {
+async function configPage(url, signal, fail3) {
   const got = await fetchJson(url, void 0, signal);
-  if ("why" in got) throw fail2(got.why);
-  if (got.status !== 200) throw fail2(`HTTP ${got.status}`);
+  if ("why" in got) throw fail3(got.why);
+  if (got.status !== 200) throw fail3(`HTTP ${got.status}`);
   const body = isObject(got.body) ? got.body : {};
-  if (!Array.isArray(body.results)) throw fail2("no results list");
-  return { results: body.results, next: nextPage(body.next, url, fail2) };
+  if (!Array.isArray(body.results)) throw fail3("no results list");
+  return { results: body.results, next: nextPage(body.next, url, fail3) };
 }
 function configEntry(chain) {
   const entry = isObject(chain) ? chain : {};
@@ -29599,19 +29659,1633 @@ function configEntry(chain) {
   return [Number(entry.chainId), { rpc: publicRpcUri(chain), shortName: name }];
 }
 async function configChains(signal) {
-  const fail2 = (why) => new CliError("network_error", `no chain list from the Safe Config Service (${new URL(CONFIG_URL).host}): ${why}`);
+  const fail3 = (why) => new CliError("network_error", `no chain list from the Safe Config Service (${new URL(CONFIG_URL).host}): ${why}`);
   const chains = /* @__PURE__ */ new Map();
   let url = `${CONFIG_URL}/api/v1/chains/?limit=${CONFIG_PAGE_SIZE}`;
   for (let pages2 = 0; url !== null; pages2++) {
     if (pages2 === MAX_CONFIG_PAGES) {
-      throw fail2(`more than MAX_CONFIG_PAGES = ${MAX_CONFIG_PAGES} pages`);
+      throw fail3(`more than MAX_CONFIG_PAGES = ${MAX_CONFIG_PAGES} pages`);
     }
-    const page = await configPage(url, signal, fail2);
+    const page = await configPage(url, signal, fail3);
     for (const chain of page.results) chains.set(...configEntry(chain));
     url = page.next;
   }
   return chains;
 }
+
+// src/approval.ts
+var PREFIX = "sat1";
+var DEFAULT_TTL_S = 300;
+var MAX_TTL_S = 3600;
+var MAX_USED_ENTRIES = 256;
+var DIR_MODE2 = 448;
+var FILE_MODE2 = 384;
+var HASH_RE = /^0x[0-9a-fA-F]{64}$/;
+var WHOLE_RE = /^[0-9]{1,30}$/;
+var keyPath = (dir) => join2(dir, ".approval.key");
+var usedPath = (dir) => join2(dir, ".approval-used.json");
+function atomicWriteSecret(path, text) {
+  const dir = dirname3(path);
+  mkdirSync2(dir, { recursive: true, mode: DIR_MODE2 });
+  if (!lstatSync2(dir).isSymbolicLink()) chmodSync2(dir, DIR_MODE2);
+  const tmp = join2(dir, `.approval.${randomUUID2()}.tmp`);
+  try {
+    const fd = openSync2(tmp, "wx", FILE_MODE2);
+    try {
+      fchmodSync2(fd, FILE_MODE2);
+      writeFileSync2(fd, text);
+      fsyncSync2(fd);
+    } finally {
+      closeSync2(fd);
+    }
+    renameSync2(tmp, path);
+  } catch (error) {
+    rmSync2(tmp, { force: true });
+    throw new CliError("usage", `cannot write ${path}: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+function loadOrCreateKey(dir) {
+  const path = keyPath(dir);
+  if (existsSync(path)) {
+    const stat = statSync3(path);
+    if ((stat.mode & 63) !== 0) {
+      throw new CliError("usage", `${path} is open to other users: run chmod 600 ${path}`);
+    }
+    const raw = readFileSync3(path, "utf8").trim();
+    if (/^[0-9a-fA-F]{64}$/.test(raw)) return Buffer.from(raw, "hex");
+  }
+  const secret = randomBytes2(32);
+  atomicWriteSecret(path, `${secret.toString("hex")}
+`);
+  return secret;
+}
+function loadUsed(dir, now) {
+  const path = usedPath(dir);
+  if (!existsSync(path)) return {};
+  try {
+    const parsed2 = JSON.parse(readFileSync3(path, "utf8"));
+    if (!isObject(parsed2)) return {};
+    const pruned = {};
+    for (const [k, v] of Object.entries(parsed2)) {
+      if (typeof v === "number" && v > now) pruned[k] = v;
+    }
+    return pruned;
+  } catch {
+    return {};
+  }
+}
+function markUsed(dir, jti, expiresAt, now) {
+  const used = loadUsed(dir, now);
+  used[jti] = expiresAt;
+  const entries = Object.entries(used);
+  const trimmed = entries.length > MAX_USED_ENTRIES ? Object.fromEntries(entries.slice(entries.length - MAX_USED_ENTRIES)) : used;
+  atomicWriteSecret(usedPath(dir), `${JSON.stringify(trimmed)}
+`);
+}
+function signBody(secret, bodyB64) {
+  return createHmac("sha256", secret).update(bodyB64).digest("base64url");
+}
+function policyDigestOf(policyPath) {
+  if (policyPath === void 0 || !existsSync(policyPath)) return "none";
+  return createHash("sha256").update(readFileSync3(policyPath)).digest("hex");
+}
+function mintApprovalToken(input2, ports = defaultPorts()) {
+  const ttlS = input2.ttlSeconds ?? DEFAULT_TTL_S;
+  if (!Number.isInteger(ttlS) || ttlS < 1 || ttlS > MAX_TTL_S) {
+    throw new CliError("usage", `ttlSeconds must be an integer between 1 and ${MAX_TTL_S}`);
+  }
+  if (!HASH_RE.test(input2.safeTxHash)) {
+    throw new CliError("usage", "safeTxHash must be a 32-byte 0x-prefixed hex hash");
+  }
+  const payload = {
+    v: 1,
+    jti: randomBytes2(12).toString("hex"),
+    safeTxHash: input2.safeTxHash.toLowerCase(),
+    chainId: input2.chainId,
+    safe: getAddress(input2.safe),
+    policyDigest: input2.policyDigest ?? "none",
+    nonce: input2.nonce,
+    expiresAt: ports.clock() + ttlS * 1e3
+  };
+  const bodyB64 = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
+  const sig = signBody(loadOrCreateKey(ports.configDir), bodyB64);
+  return { token: `${PREFIX}.${bodyB64}.${sig}`, payload };
+}
+var isPayloadShape = (p) => p.v === 1 && typeof p.jti === "string" && typeof p.safeTxHash === "string" && typeof p.chainId === "number" && typeof p.safe === "string" && typeof p.nonce === "string" && typeof p.policyDigest === "string" && typeof p.expiresAt === "number";
+function decodePayload(bodyB64) {
+  try {
+    const parsed2 = JSON.parse(Buffer.from(bodyB64, "base64url").toString("utf8"));
+    return isObject(parsed2) && isPayloadShape(parsed2) ? parsed2 : null;
+  } catch {
+    return null;
+  }
+}
+function bindingMatches(p, exp) {
+  const sameHash = p.safeTxHash.toLowerCase() === exp.safeTxHash.toLowerCase();
+  const sameSafe = p.safe.toLowerCase() === exp.safe.toLowerCase();
+  const samePolicy = exp.policyDigest === void 0 || p.policyDigest === exp.policyDigest;
+  return sameHash && sameSafe && samePolicy && p.chainId === exp.chainId && p.nonce === exp.nonce;
+}
+function checkHmac(secret, bodyB64, sigB64) {
+  const expectedSig = signBody(secret, bodyB64);
+  const a = Buffer.from(sigB64, "utf8");
+  const b = Buffer.from(expectedSig, "utf8");
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+function parseSignedToken(token, secret) {
+  const parts = token.trim().split(".");
+  if (parts.length !== 3 || parts[0] !== PREFIX) {
+    return err(new CliError("refused", "invalid approval token format"));
+  }
+  const [, bodyB64 = "", sigB64 = ""] = parts;
+  if (!checkHmac(secret, bodyB64, sigB64)) {
+    return err(new CliError("refused", "approval token signature is invalid"));
+  }
+  const payload = decodePayload(bodyB64);
+  return payload === null ? err(new CliError("refused", "malformed approval token payload")) : ok(payload);
+}
+function verifyAndConsumeApprovalToken(token, expected, ports = defaultPorts()) {
+  const parsed2 = parseSignedToken(token, loadOrCreateKey(ports.configDir));
+  if (!parsed2.ok) return parsed2;
+  const payload = parsed2.value;
+  const now = ports.clock();
+  if (now >= payload.expiresAt) return err(new CliError("refused", "approval token expired"));
+  if (!bindingMatches(payload, expected)) {
+    return err(new CliError("refused", "approval token does not match this transaction plan"));
+  }
+  if (Object.hasOwn(loadUsed(ports.configDir, now), payload.jti)) {
+    return err(new CliError("refused", "approval token has already been used"));
+  }
+  markUsed(ports.configDir, payload.jti, payload.expiresAt, now);
+  return ok(payload);
+}
+var OPTIONS = {
+  chain: { type: "string", required: true, description: "The chain slug, for example sep." },
+  safe: { type: "string", required: true, description: "The Safe address." },
+  hash: { type: "string", required: true, description: "The 32-byte dry-run safeTxHash." },
+  nonce: { type: "string", required: true, description: "The planned Safe nonce." },
+  "policy-digest": { type: "string", description: "Optional policy SHA-256 digest to bind." },
+  "ttl-seconds": {
+    type: "string",
+    description: `Token lifetime in seconds (default ${DEFAULT_TTL_S}, max ${MAX_TTL_S}).`
+  }
+};
+function parseApproveArgs(values) {
+  const chain = String(values.chain);
+  const safeRaw = String(values.safe);
+  if (!isAddress(safeRaw)) throw new CliError("usage", "--safe must be a checksummed address");
+  const hash5 = String(values.hash);
+  if (!HASH_RE.test(hash5)) throw new CliError("usage", "--hash must be 32-byte 0x hex");
+  const nonce2 = String(values.nonce);
+  if (!WHOLE_RE.test(nonce2)) throw new CliError("usage", "--nonce must be a whole number");
+  const ttlRaw = typeof values["ttl-seconds"] === "string" ? Number(values["ttl-seconds"]) : void 0;
+  const policyDigest = typeof values["policy-digest"] === "string" ? values["policy-digest"] : "none";
+  return { chain, safe: getAddress(safeRaw), hash: hash5, nonce: nonce2, ttlRaw, policyDigest };
+}
+async function approvePlan(values, ctx) {
+  if (!ctx.io.isTTY || ctx.json) {
+    throw new CliError(
+      "refused",
+      "tx approve-plan requires an interactive human terminal (never --json or non-TTY).",
+      { fixCommand: "safe tx approve-plan --chain <c> --safe <s> --hash <h> --nonce <n>" }
+    );
+  }
+  const { chain, safe, hash: hash5, nonce: nonce2, ttlRaw, policyDigest } = parseApproveArgs(values);
+  const chainId = chainIdOf(chain);
+  const question = `Approve plan ${hash5} for Safe ${safe} on ${chain} (nonce ${nonce2})? [y/N] `;
+  if (!await ctx.io.confirm(question)) {
+    throw new CliError("refused", "not approved; no token was minted");
+  }
+  const { token, payload } = mintApprovalToken({
+    safeTxHash: hash5,
+    chainId,
+    safe,
+    nonce: nonce2,
+    policyDigest,
+    ttlSeconds: ttlRaw
+  });
+  return {
+    data: { token, expiresAt: payload.expiresAt, safeTxHash: payload.safeTxHash },
+    text: [
+      `ApprovalToken (single-use, expires ${new Date(payload.expiresAt).toISOString()}):`,
+      token
+    ]
+  };
+}
+var TX_APPROVE_PLAN = {
+  name: "tx approve-plan",
+  writes: false,
+  options: OPTIONS,
+  run: approvePlan,
+  summary: "Human-confirmed interactive command that mints a single-use ApprovalToken for tx propose --approval-token."
+};
+
+// src/auth-web.ts
+import { execFile, execFileSync as execFileSync2 } from "node:child_process";
+import { randomBytes as randomBytes4, randomUUID as randomUUID3, timingSafeEqual as timingSafeEqual2 } from "node:crypto";
+import {
+  chmodSync as chmodSync3,
+  closeSync as closeSync4,
+  constants as constants2,
+  fchmodSync as fchmodSync3,
+  fstatSync as fstatSync2,
+  fsyncSync as fsyncSync4,
+  lstatSync as lstatSync3,
+  mkdirSync as mkdirSync4,
+  openSync as openSync4,
+  readFileSync as readFileSync5,
+  renameSync as renameSync3,
+  rmSync as rmSync3,
+  writeFileSync as writeFileSync4
+} from "node:fs";
+import { createServer } from "node:http";
+import { dirname as dirname5, join as join3 } from "node:path";
+
+// src/key-vault.ts
+import { execFileSync } from "node:child_process";
+import { createCipheriv, createDecipheriv, randomBytes as randomBytes3, scryptSync } from "node:crypto";
+import {
+  closeSync as closeSync3,
+  fsyncSync as fsyncSync3,
+  mkdirSync as mkdirSync3,
+  openSync as openSync3,
+  readFileSync as readFileSync4,
+  statSync as statSync4,
+  unlinkSync,
+  writeFileSync as writeFileSync3,
+  writeSync
+} from "node:fs";
+import { dirname as dirname4 } from "node:path";
+import { createInterface } from "node:readline";
+
+// node_modules/viem/_esm/accounts/generatePrivateKey.js
+init_secp256k1();
+init_toHex();
+function generatePrivateKey() {
+  return toHex(secp256k1.utils.randomPrivateKey());
+}
+
+// node_modules/viem/_esm/accounts/privateKeyToAccount.js
+init_secp256k1();
+init_toHex();
+
+// node_modules/viem/_esm/accounts/toAccount.js
+init_address();
+init_isAddress();
+function toAccount(source) {
+  if (typeof source === "string") {
+    if (!isAddress(source, { strict: false }))
+      throw new InvalidAddressError({ address: source });
+    return {
+      address: source,
+      type: "json-rpc"
+    };
+  }
+  if (!isAddress(source.address, { strict: false }))
+    throw new InvalidAddressError({ address: source.address });
+  return {
+    address: source.address,
+    nonceManager: source.nonceManager,
+    sign: source.sign,
+    signAuthorization: source.signAuthorization,
+    signMessage: source.signMessage,
+    signTransaction: source.signTransaction,
+    signTypedData: source.signTypedData,
+    source: "custom",
+    type: "local"
+  };
+}
+
+// node_modules/viem/_esm/accounts/privateKeyToAccount.js
+init_publicKeyToAddress();
+
+// node_modules/viem/_esm/accounts/utils/sign.js
+init_secp256k1();
+init_isHex();
+init_toBytes();
+init_toHex();
+var extraEntropy = false;
+async function sign({ hash: hash5, privateKey, to: to2 = "object" }) {
+  const { r, s, recovery } = secp256k1.sign(hash5.slice(2), privateKey.slice(2), {
+    lowS: true,
+    extraEntropy: isHex(extraEntropy, { strict: false }) ? hexToBytes(extraEntropy) : extraEntropy
+  });
+  const signature = {
+    r: numberToHex(r, { size: 32 }),
+    s: numberToHex(s, { size: 32 }),
+    v: recovery ? 28n : 27n,
+    yParity: recovery
+  };
+  return (() => {
+    if (to2 === "bytes" || to2 === "hex")
+      return serializeSignature({ ...signature, to: to2 });
+    return signature;
+  })();
+}
+
+// node_modules/viem/_esm/accounts/utils/signAuthorization.js
+init_hashAuthorization();
+async function signAuthorization(parameters) {
+  const { chainId, nonce: nonce2, privateKey, to: to2 = "object" } = parameters;
+  const address3 = parameters.contractAddress ?? parameters.address;
+  const signature = await sign({
+    hash: hashAuthorization({ address: address3, chainId, nonce: nonce2 }),
+    privateKey,
+    to: to2
+  });
+  if (to2 === "object")
+    return {
+      address: address3,
+      chainId,
+      nonce: nonce2,
+      ...signature
+    };
+  return signature;
+}
+
+// node_modules/viem/_esm/accounts/utils/signMessage.js
+init_hashMessage();
+async function signMessage({ message, privateKey }) {
+  return await sign({ hash: hashMessage(message), privateKey, to: "hex" });
+}
+
+// node_modules/viem/_esm/accounts/utils/signTransaction.js
+init_keccak256();
+init_serializeTransaction();
+async function signTransaction(parameters) {
+  const { privateKey, transaction, serializer = serializeTransaction } = parameters;
+  const signableTransaction = (() => {
+    const unsigned = {
+      ...transaction,
+      r: void 0,
+      s: void 0,
+      v: void 0,
+      yParity: void 0
+    };
+    if (transaction.type === "eip4844")
+      return {
+        ...unsigned,
+        sidecars: false
+      };
+    return unsigned;
+  })();
+  const signature = await sign({
+    hash: keccak256(await serializer(signableTransaction)),
+    privateKey
+  });
+  return await serializer(transaction, signature);
+}
+
+// node_modules/viem/_esm/accounts/utils/signTypedData.js
+init_hashTypedData();
+async function signTypedData(parameters) {
+  const { privateKey, ...typedData2 } = parameters;
+  return await sign({
+    hash: hashTypedData(typedData2),
+    privateKey,
+    to: "hex"
+  });
+}
+
+// node_modules/viem/_esm/accounts/privateKeyToAccount.js
+function privateKeyToAccount(privateKey, options = {}) {
+  const { nonceManager: nonceManager2 } = options;
+  const publicKey = toHex(secp256k1.getPublicKey(privateKey.slice(2), false));
+  const address3 = publicKeyToAddress(publicKey);
+  const account = toAccount({
+    address: address3,
+    nonceManager: nonceManager2,
+    async sign({ hash: hash5 }) {
+      return sign({ hash: hash5, privateKey, to: "hex" });
+    },
+    async signAuthorization(authorization) {
+      return signAuthorization({ ...authorization, privateKey });
+    },
+    async signMessage({ message }) {
+      return signMessage({ message, privateKey });
+    },
+    async signTransaction(transaction, { serializer } = {}) {
+      return signTransaction({ privateKey, transaction, serializer });
+    },
+    async signTypedData(typedData2) {
+      return signTypedData({ ...typedData2, privateKey });
+    }
+  });
+  return {
+    ...account,
+    publicKey,
+    source: "privateKey"
+  };
+}
+
+// src/key-vault.ts
+var KEY_RE = /^0x[0-9a-fA-F]{64}$/;
+var HEX_RE = /^[0-9a-fA-F]+$/;
+var OP_REF_RE = /^op:\/\/[A-Za-z0-9._-]+\/[A-Za-z0-9._ -]+(?:\/[A-Za-z0-9._ -]+){1,2}$/;
+var OP_SPEC_RE = /^([A-Za-z0-9._-]+)\/([A-Za-z0-9._ -]+)$/;
+var KEYCHAIN_NAME_RE = /^[A-Za-z0-9._-]{1,80}$/;
+var KEYCHAIN_SERVICE = "safe-cli-proposer";
+var PASSPHRASE_MIN_LEN = 12;
+var SCRYPT_N = 131072;
+var SCRYPT_R = 8;
+var SCRYPT_P = 1;
+var SCRYPT_DKLEN = 32;
+var SCRYPT_MAXMEM = 256 * 1024 * 1024;
+var EXEC_TIMEOUT_MS = 3e4;
+var EXEC_MAX_BYTES = 8 * 1024;
+var STDIN_TIMEOUT_MS = 1e4;
+var KEY_DIR_MODE = 448;
+var KEY_FILE_MODE = 384;
+var OPEN_TO_OTHERS2 = 63;
+var KEY_SOURCE_OPTIONS = {
+  "key-file": {
+    type: "string",
+    description: "A proposer key file (mode 0600 plaintext, or encrypted keystore JSON; default SAFE_DELEGATE_PRIVATE_KEY)."
+  },
+  "key-ref": {
+    type: "string",
+    description: "A 1Password secret reference (op://<vault>/<item>/<field>) via the op CLI."
+  },
+  "key-keychain": {
+    type: "string",
+    description: 'A macOS Keychain account name under service "safe-cli-proposer".'
+  },
+  "passphrase-stdin": {
+    type: "boolean",
+    description: "Read the encrypted keystore passphrase from the first line of stdin."
+  }
+};
+var usage = (msg) => new CliError("usage", msg);
+var refused = (msg) => new CliError("refused", msg);
+var aadOf = (addr) => Buffer.from(`safe-cli-keystore-v1:${addr.toLowerCase()}`);
+function defaultExec(cmd, args, input2) {
+  return execFileSync(cmd, args, {
+    encoding: "utf8",
+    timeout: EXEC_TIMEOUT_MS,
+    maxBuffer: EXEC_MAX_BYTES,
+    input: input2,
+    stdio: [input2 === void 0 ? "ignore" : "pipe", "pipe", "pipe"]
+  });
+}
+function isPowerOfTwo(n) {
+  return Number.isInteger(n) && n >= 1024 && n <= 1048576 && (n & n - 1) === 0;
+}
+function encryptKey(privateKey, passphrase, scryptN = SCRYPT_N) {
+  if (!KEY_RE.test(privateKey)) throw usage("private key must be 32-byte 0x-prefixed hex");
+  if (passphrase.length < PASSPHRASE_MIN_LEN) {
+    throw usage(`passphrase must be at least ${PASSPHRASE_MIN_LEN} characters`);
+  }
+  if (!isPowerOfTwo(scryptN)) throw usage("invalid scrypt N parameter");
+  const { address: address3 } = privateKeyToAccount(privateKey);
+  const salt = randomBytes3(32);
+  const iv = randomBytes3(12);
+  const derived = scryptSync(
+    passphrase,
+    salt,
+    SCRYPT_DKLEN,
+    { N: scryptN, r: SCRYPT_R, p: SCRYPT_P, maxmem: SCRYPT_MAXMEM }
+  );
+  const plain = Buffer.from(privateKey, "utf8");
+  try {
+    const cipher = createCipheriv("aes-256-gcm", derived, iv);
+    cipher.setAAD(aadOf(address3));
+    const ct = Buffer.concat([cipher.update(plain), cipher.final()]);
+    const tag = cipher.getAuthTag();
+    return {
+      format: "safe-cli-keystore-v1",
+      address: address3,
+      kdf: "scrypt",
+      kdfParams: {
+        N: scryptN,
+        r: SCRYPT_R,
+        p: SCRYPT_P,
+        dklen: SCRYPT_DKLEN,
+        salt: salt.toString("hex")
+      },
+      cipher: "aes-256-gcm",
+      cipherParams: { iv: iv.toString("hex"), tag: tag.toString("hex") },
+      ciphertext: ct.toString("hex")
+    };
+  } finally {
+    derived.fill(0);
+    plain.fill(0);
+  }
+}
+var isHexLen = (s, len) => HEX_RE.test(s) && s.length === len;
+function checkKdf(kdf) {
+  const { N, r, p, dklen, salt } = kdf;
+  return isPowerOfTwo(N) && r >= 1 && r <= 16 && p >= 1 && p <= 4 && dklen === SCRYPT_DKLEN && isHexLen(salt, 64);
+}
+function checkCipher(store) {
+  const { iv, tag } = store.cipherParams;
+  return isHexLen(iv, 24) && isHexLen(tag, 32) && HEX_RE.test(store.ciphertext);
+}
+function checkKeystoreShape(store) {
+  const raw = store;
+  const okHeader = raw.format === "safe-cli-keystore-v1" && raw.kdf === "scrypt" && raw.cipher === "aes-256-gcm" && isAddress(store.address);
+  if (!okHeader || !checkKdf(store.kdfParams) || !checkCipher(store)) {
+    throw usage("invalid encrypted keystore format");
+  }
+}
+function decryptKey(store, passphrase) {
+  checkKeystoreShape(store);
+  if (passphrase.length === 0) throw usage("keystore passphrase cannot be empty");
+  const { N, r, p, dklen, salt } = store.kdfParams;
+  const derived = scryptSync(
+    passphrase,
+    Buffer.from(salt, "hex"),
+    dklen,
+    { N, r, p, maxmem: SCRYPT_MAXMEM }
+  );
+  const plain = [];
+  try {
+    const decipher = createDecipheriv(
+      "aes-256-gcm",
+      derived,
+      Buffer.from(store.cipherParams.iv, "hex")
+    );
+    decipher.setAAD(aadOf(getAddress(store.address)));
+    decipher.setAuthTag(Buffer.from(store.cipherParams.tag, "hex"));
+    plain.push(decipher.update(Buffer.from(store.ciphertext, "hex")), decipher.final());
+    const out = Buffer.concat(plain);
+    const key = out.toString("utf8").trim();
+    out.fill(0);
+    if (!KEY_RE.test(key)) throw refused("decrypted keystore does not hold a valid private key");
+    if (privateKeyToAccount(key).address.toLowerCase() !== store.address.toLowerCase()) {
+      throw refused("decrypted key address does not match keystore metadata");
+    }
+    return key;
+  } catch (error) {
+    if (error instanceof CliError) throw error;
+    throw refused("cannot decrypt keystore: wrong passphrase or corrupted file");
+  } finally {
+    derived.fill(0);
+    for (const buf of plain) buf.fill(0);
+  }
+}
+function isKeystoreJson(text) {
+  const trimmed = text.trimStart();
+  if (!trimmed.startsWith("{")) return false;
+  try {
+    const parsed2 = JSON.parse(trimmed);
+    return isObject(parsed2) && parsed2.format === "safe-cli-keystore-v1";
+  } catch {
+    return false;
+  }
+}
+function validateOpRef(ref) {
+  if (!OP_REF_RE.test(ref) || ref.includes("..")) {
+    throw usage("--key-ref must be a valid op://<vault>/<item>/<field> reference");
+  }
+  return ref;
+}
+function validateKeychainName(name) {
+  if (!KEYCHAIN_NAME_RE.test(name)) {
+    throw usage("keychain name must be 1 to 80 letters, digits, dots, underscores, or hyphens");
+  }
+  return name;
+}
+function readOnePassword(ref, exec = defaultExec) {
+  const valid = validateOpRef(ref);
+  let raw;
+  try {
+    raw = exec("op", ["read", "--no-newline", valid]);
+  } catch (error) {
+    const code = error.code;
+    if (code === "ENOENT") {
+      throw usage("1Password CLI (op) is not installed; install with: brew install --cask 1password-cli");
+    }
+    throw refused(`1Password read failed for ${valid}: ensure op is signed in and item exists`);
+  }
+  const key = raw.trim();
+  if (!KEY_RE.test(key)) {
+    throw refused(`1Password item ${valid} does not contain a valid 32-byte hex private key`);
+  }
+  return key;
+}
+function writeOnePassword(spec, key, address3, exec = defaultExec) {
+  const m = OP_SPEC_RE.exec(spec);
+  if (m === null || spec.includes("..")) {
+    throw usage("--onepassword / --to-onepassword must have the form <vault>/<title>");
+  }
+  const [, vault, title] = m;
+  const template = JSON.stringify({
+    title,
+    category: "PASSWORD",
+    fields: [
+      { id: "private_key", label: "private_key", type: "CONCEALED", value: key },
+      { id: "address", label: "address", type: "STRING", value: address3 }
+    ]
+  });
+  try {
+    exec("op", ["item", "create", "--vault", vault, "--format", "json", "-"], template);
+  } catch (error) {
+    const code = error.code;
+    if (code === "ENOENT") {
+      throw usage("1Password CLI (op) is not installed; install with: brew install --cask 1password-cli");
+    }
+    throw refused(`1Password item creation failed in vault "${vault}"`);
+  }
+  return `op://${vault}/${title}/private_key`;
+}
+function readKeychain(name, exec = defaultExec, platform = process.platform) {
+  if (platform !== "darwin") {
+    throw usage("macOS Keychain is only available on macOS; use --key-ref op://... or an encrypted --key-file");
+  }
+  const account = validateKeychainName(name);
+  let raw;
+  try {
+    raw = exec(
+      "/usr/bin/security",
+      ["find-generic-password", "-s", KEYCHAIN_SERVICE, "-a", account, "-w"]
+    );
+  } catch {
+    throw refused(`macOS Keychain has no proposer key "${account}" (service ${KEYCHAIN_SERVICE})`);
+  }
+  const key = raw.trim();
+  if (!KEY_RE.test(key)) {
+    throw refused(`macOS Keychain item "${account}" does not hold a valid 32-byte hex private key`);
+  }
+  return key;
+}
+function writeKeychain(name, key, exec = defaultExec, platform = process.platform) {
+  if (platform !== "darwin") {
+    throw usage("macOS Keychain is only available on macOS; use --onepassword or --encrypt");
+  }
+  const account = validateKeychainName(name);
+  let exists2;
+  try {
+    exec("/usr/bin/security", ["find-generic-password", "-s", KEYCHAIN_SERVICE, "-a", account]);
+    exists2 = true;
+  } catch {
+    exists2 = false;
+  }
+  if (exists2) {
+    throw refused(`macOS Keychain already has proposer key "${account}": never overwrites`);
+  }
+  const cmd = `add-generic-password -s ${KEYCHAIN_SERVICE} -a ${account} -w ${key}
+`;
+  try {
+    exec("/usr/bin/security", ["-i"], cmd);
+  } catch {
+    throw refused(`failed to store proposer key "${account}" in macOS Keychain`);
+  }
+}
+async function readLineStdin() {
+  const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
+  const timer = setTimeout(() => {
+    rl.close();
+  }, STDIN_TIMEOUT_MS);
+  try {
+    for await (const line of rl) return line;
+    throw usage("--passphrase-stdin: stdin ended with no passphrase");
+  } finally {
+    clearTimeout(timer);
+    rl.close();
+  }
+}
+async function promptPassphrase(ctx, confirmNew) {
+  if (!ctx.io.isTTY || ctx.io.answer === void 0) {
+    throw usage("encrypted keystore requires a terminal prompt, --passphrase-stdin, or SAFE_KEYSTORE_PASSPHRASE");
+  }
+  const first = await ctx.io.answer("Keystore passphrase: ", true);
+  if (first === null || first === "") throw refused("cancelled: no passphrase entered");
+  if (!confirmNew) return first;
+  const second = await ctx.io.answer("Confirm passphrase: ", true);
+  if (second !== first) throw refused("passphrases do not match");
+  return first;
+}
+async function readPassphrase(ctx, fromStdin, confirmNew) {
+  if (fromStdin) return readLineStdin();
+  const envPass = process.env.SAFE_KEYSTORE_PASSPHRASE;
+  if (envPass !== void 0 && envPass !== "") return envPass;
+  return promptPassphrase(ctx, confirmNew);
+}
+function writeEncryptedKeyFile(out, store) {
+  try {
+    mkdirSync3(dirname4(out), { recursive: true, mode: KEY_DIR_MODE });
+    writeFileSync3(out, `${JSON.stringify(store, null, 2)}
+`, { mode: KEY_FILE_MODE, flag: "wx" });
+  } catch (error) {
+    const { code, syscall, message } = error;
+    if (code === "EEXIST" && syscall === "open") {
+      throw refused(`${out} exists. An existing key file is never replaced: choose another path.`);
+    }
+    throw usage(`cannot create ${out}: ${message}`);
+  }
+}
+function shredFile(path) {
+  const size4 = Math.max(statSync4(path).size, 1);
+  const fd = openSync3(path, "r+");
+  try {
+    writeSync(fd, Buffer.alloc(size4, 0), 0, size4, 0);
+    fsyncSync3(fd);
+  } finally {
+    closeSync3(fd);
+  }
+  unlinkSync(path);
+}
+function readKeyFileSmart(file) {
+  if ((statSync4(file).mode & OPEN_TO_OTHERS2) !== 0) {
+    throw usage(`${file} is readable by others: chmod 600`);
+  }
+  const raw = readFileSync4(file, "utf8");
+  if (isKeystoreJson(raw)) return { kind: "keystore", store: JSON.parse(raw) };
+  return { kind: "plain", key: loadKey(file) };
+}
+var optStr = (values, name) => typeof values[name] === "string" ? values[name] : void 0;
+async function loadFromFileOrKeystore(file, values, ctx) {
+  const loaded2 = readKeyFileSmart(file);
+  if (loaded2.kind === "plain") return loaded2.key;
+  const pass = await readPassphrase(ctx, values["passphrase-stdin"] === true, false);
+  return decryptKey(loaded2.store, pass);
+}
+async function resolveProposerKey(values, ctx) {
+  const [file, ref, kc] = [
+    optStr(values, "key-file"),
+    optStr(values, "key-ref"),
+    optStr(values, "key-keychain")
+  ];
+  if ([file, ref, kc].filter((v) => v !== void 0).length > 1) {
+    throw usage("give at most one of --key-file, --key-ref, or --key-keychain");
+  }
+  if (ref !== void 0) return readOnePassword(ref);
+  if (kc !== void 0) return readKeychain(kc);
+  if (file !== void 0) return loadFromFileOrKeystore(file, values, ctx);
+  const envRef = process.env.SAFE_KEY_REF;
+  return envRef !== void 0 && envRef !== "" ? readOnePassword(envRef) : loadKey(void 0);
+}
+
+// src/auth-web.ts
+var WEB_AUTH_TIMEOUT_MS = 12e4;
+var VERIFY_TIMEOUT_MS = 1e4;
+var MAX_POST_BYTES = 8192;
+var EXEC_TIMEOUT_MS2 = 3e4;
+var EXEC_MAX_BYTES2 = 8192;
+var API_KEY_KEYCHAIN_SERVICE = "safe-cli-api-key";
+var DEFAULT_VERIFY_URL = "https://api.safe.global/tx-service/eth/api/v1/about/";
+var OP_SPEC_RE2 = /^([A-Za-z0-9._-]+)\/([A-Za-z0-9._ -]+)$/;
+var DIGITS_RE = /^[0-9]{1,15}$/;
+var SOURCE_MAX_BYTES = 4096;
+var DIR_MODE3 = 448;
+var FILE_MODE3 = 384;
+var OPEN_TO_OTHERS3 = 63;
+var CSP = "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; form-action 'self'";
+var cachedKey;
+var usage2 = (msg) => new CliError("usage", msg);
+var refused2 = (msg) => new CliError("refused", msg);
+function defaultExec2(cmd, args, input2) {
+  return execFileSync2(cmd, args, {
+    encoding: "utf8",
+    timeout: EXEC_TIMEOUT_MS2,
+    maxBuffer: EXEC_MAX_BYTES2,
+    input: input2,
+    stdio: [input2 === void 0 ? "ignore" : "pipe", "pipe", "pipe"]
+  });
+}
+function authPointerPaths() {
+  const dir = dirname5(configPath());
+  return [join3(dir, "auth.json"), join3(dir, "api-key-source.json")];
+}
+function apiKeySourcePath() {
+  const [primary, legacy] = authPointerPaths();
+  try {
+    closeSync4(openSync4(primary, constants2.O_RDONLY | constants2.O_NONBLOCK));
+    return primary;
+  } catch {
+    return legacy;
+  }
+}
+function writeApiKeySource(source) {
+  const [path, legacy] = authPointerPaths();
+  const dir = dirname5(path);
+  const tmp = join3(dir, `.auth.${randomUUID3()}.tmp`);
+  const text = `${JSON.stringify(source)}
+`;
+  try {
+    mkdirSync4(dir, { recursive: true, mode: DIR_MODE3 });
+    if (!lstatSync3(dir).isSymbolicLink()) chmodSync3(dir, DIR_MODE3);
+    const fd = openSync4(tmp, "wx", FILE_MODE3);
+    try {
+      fchmodSync3(fd, FILE_MODE3);
+      writeFileSync4(fd, text);
+      fsyncSync4(fd);
+    } finally {
+      closeSync4(fd);
+    }
+    renameSync3(tmp, path);
+    rmSync3(legacy, { force: true });
+    cachedKey = void 0;
+  } catch (error) {
+    rmSync3(tmp, { force: true });
+    throw usage2(`cannot write ${path}: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+function saveAuthPointer(source) {
+  writeApiKeySource(source);
+  return authPointerPaths()[0];
+}
+function authSourceInfo() {
+  const entry = readApiKeySource();
+  if (entry === null) return null;
+  if (entry.source.backend === "keychain") {
+    return { source: "keychain", target: `${API_KEY_KEYCHAIN_SERVICE}/${entry.source.account}` };
+  }
+  return { source: "onepassword", target: entry.source.ref };
+}
+function clearApiKeySource() {
+  const [primary, legacy] = authPointerPaths();
+  rmSync3(primary, { force: true });
+  rmSync3(legacy, { force: true });
+  cachedKey = void 0;
+}
+function parseSource(path, raw) {
+  let value;
+  try {
+    value = JSON.parse(raw);
+  } catch {
+    throw usage2(`${path}: not valid JSON`);
+  }
+  if (!isObject(value)) throw usage2(`${path}: expected a JSON object`);
+  if (value.backend === "keychain" && typeof value.account === "string") {
+    return { backend: "keychain", account: validateKeychainName(value.account) };
+  }
+  if (value.backend === "onepassword" && typeof value.ref === "string") {
+    return { backend: "onepassword", ref: validateOpRef(value.ref) };
+  }
+  throw usage2(`${path}: unsupported api-key-source entry`);
+}
+function readApiKeySource() {
+  const path = apiKeySourcePath();
+  let fd;
+  try {
+    fd = openSync4(path, constants2.O_RDONLY | constants2.O_NONBLOCK);
+  } catch (error) {
+    if (error.code === "ENOENT") return null;
+    throw usage2(`cannot read ${path}: ${String(error)}`);
+  }
+  try {
+    const stat = fstatSync2(fd);
+    if ((stat.mode & OPEN_TO_OTHERS3) !== 0) {
+      throw usage2(`${path} is open to other users: run chmod 600 ${path}`);
+    }
+    if (!stat.isFile() || stat.size > SOURCE_MAX_BYTES) {
+      throw usage2(`${path} must be a regular file <= ${SOURCE_MAX_BYTES} bytes`);
+    }
+    const source = parseSource(path, readFileSync5(fd, "utf8"));
+    return { source, path, mtimeMs: stat.mtimeMs };
+  } finally {
+    closeSync4(fd);
+  }
+}
+function loadKeyFromSource(source, exec, platform) {
+  if (source.backend === "keychain") {
+    if (platform !== "darwin") {
+      throw usage2("macOS Keychain API key storage is only available on macOS");
+    }
+    let raw2;
+    try {
+      raw2 = exec(
+        "/usr/bin/security",
+        ["find-generic-password", "-s", API_KEY_KEYCHAIN_SERVICE, "-a", source.account, "-w"]
+      );
+    } catch {
+      throw refused2(`macOS Keychain has no API key "${source.account}" (service ${API_KEY_KEYCHAIN_SERVICE})`);
+    }
+    const key2 = raw2.trim();
+    if (!TOKEN_RE.test(key2)) throw refused2("stored Keychain API key is not a valid bearer token");
+    return key2;
+  }
+  let raw;
+  try {
+    raw = exec("op", ["read", "--no-newline", source.ref]);
+  } catch (error) {
+    if (error.code === "ENOENT") {
+      throw usage2("1Password CLI (op) is not installed; install with: brew install --cask 1password-cli");
+    }
+    throw refused2(`1Password read failed for ${source.ref}`);
+  }
+  const key = raw.trim();
+  if (!TOKEN_RE.test(key)) throw refused2("stored 1Password API key is not a valid bearer token");
+  return key;
+}
+function cachedApiKeyFor(path, mtimeMs) {
+  return cachedKey?.path === path && cachedKey.mtimeMs === mtimeMs ? cachedKey.key : void 0;
+}
+function readStoredApiKey(exec = defaultExec2, platform = process.platform) {
+  const entry = readApiKeySource();
+  if (entry === null) return void 0;
+  const cacheable = exec === defaultExec2 && platform === process.platform;
+  if (cacheable) {
+    const hit = cachedApiKeyFor(entry.path, entry.mtimeMs);
+    if (hit !== void 0) return hit;
+  }
+  const key = loadKeyFromSource(entry.source, exec, platform);
+  if (cacheable) cachedKey = { path: entry.path, mtimeMs: entry.mtimeMs, key };
+  return key;
+}
+function storeInKeychain(key, account, exec, platform) {
+  if (platform !== "darwin") {
+    throw usage2("macOS Keychain is only available on macOS; choose 1Password or 0600 config");
+  }
+  const validAccount = validateKeychainName(account);
+  if (!TOKEN_RE.test(key)) throw usage2("API key is not a valid bearer token");
+  const cmd = `add-generic-password -U -s ${API_KEY_KEYCHAIN_SERVICE} -a ${validAccount} -w ${key}
+`;
+  try {
+    exec("/usr/bin/security", ["-i"], cmd);
+  } catch {
+    throw refused2(`failed to store API key "${validAccount}" in macOS Keychain`);
+  }
+}
+function storeInOnePassword(key, spec, exec) {
+  const m = OP_SPEC_RE2.exec(spec);
+  if (m === null || spec.includes("..")) {
+    throw usage2("1Password target must have the form <vault>/<title>");
+  }
+  const [, vault, title] = m;
+  const template = JSON.stringify({
+    title,
+    category: "API_CREDENTIAL",
+    fields: [{ id: "api_key", label: "api_key", type: "CONCEALED", value: key }]
+  });
+  try {
+    exec("op", ["item", "create", "--vault", vault, "--format", "json", "-"], template);
+  } catch (error) {
+    if (error.code === "ENOENT") {
+      throw usage2("1Password CLI (op) is not installed; install with: brew install --cask 1password-cli");
+    }
+    throw refused2(`1Password item creation failed in vault "${vault}"`);
+  }
+  return `op://${vault}/${title}/api_key`;
+}
+function stripPlaintextApiKey(existingApiKey, safe, nextSafe) {
+  if (existingApiKey !== void 0 || safe !== void 0) saveConfig({ safe: nextSafe });
+}
+function persistApiKey(sub, exec, platform) {
+  const existing = configForInit().config;
+  const nextSafe = sub.safe ?? existing.safe;
+  if (sub.storage === "config") {
+    saveConfig({ apiKey: sub.apiKey, safe: nextSafe });
+    clearApiKeySource();
+    return { target: configPath(), safe: nextSafe ?? null };
+  }
+  if (sub.storage === "keychain") {
+    const account = sub.target === "" ? "default" : sub.target;
+    storeInKeychain(sub.apiKey, account, exec, platform);
+    writeApiKeySource({ backend: "keychain", account });
+    stripPlaintextApiKey(existing.apiKey, sub.safe, nextSafe);
+    return { target: `${API_KEY_KEYCHAIN_SERVICE}/${account}`, safe: nextSafe ?? null };
+  }
+  const ref = storeInOnePassword(sub.apiKey, sub.target, exec);
+  writeApiKeySource({ backend: "onepassword", ref });
+  stripPlaintextApiKey(existing.apiKey, sub.safe, nextSafe);
+  return { target: ref, safe: nextSafe ?? null };
+}
+function parseHeaderNum(headers, name) {
+  const v = headers.get(name) ?? "";
+  return DIGITS_RE.test(v) ? Number(v) : null;
+}
+function parseQuota(headers) {
+  const limit = parseHeaderNum(headers, "x-ratelimit-limit");
+  const remaining = parseHeaderNum(headers, "x-ratelimit-remaining");
+  if (limit === null || remaining === null) return null;
+  return { limit, remaining, resetInSeconds: parseHeaderNum(headers, "x-ratelimit-reset") };
+}
+function verifyResponseStatus(res) {
+  if (res.status === 401 || res.status === 403) {
+    return { ok: false, error: `API key rejected by Safe API (HTTP ${res.status}). Check your key at https://developer.safe.global.` };
+  }
+  if (res.status === 429) {
+    return {
+      ok: false,
+      error: "Safe API returned HTTP 429 (rate limit or monthly quota reached)."
+    };
+  }
+  if (res.status < 200 || res.status >= 300) {
+    return { ok: false, error: `Safe API verification failed (HTTP ${res.status}).` };
+  }
+  return { ok: true, quota: parseQuota(res.headers) };
+}
+async function verifyApiKey(key, verifyUrl) {
+  if (!TOKEN_RE.test(key)) return { ok: false, error: "API key is not a valid bearer token." };
+  const txBase = process.env.SAFE_TX_SERVICE_URL?.replace(/\/$/, "");
+  const url = verifyUrl ?? (txBase ? `${txBase}/api/v1/about/` : DEFAULT_VERIFY_URL);
+  try {
+    const res = await fetch(url, {
+      method: "GET",
+      headers: {
+        Accept: "application/json",
+        Authorization: `Bearer ${key}`,
+        "User-Agent": identity(APP, false).userAgent
+      },
+      signal: AbortSignal.timeout(VERIFY_TIMEOUT_MS)
+    });
+    return verifyResponseStatus(res);
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : String(error);
+    return { ok: false, error: `could not reach Safe API: ${msg}` };
+  }
+}
+function formatWebAuthLine(res) {
+  if (res.quota === null) return `API key saved & verified (backend: ${res.backend}).`;
+  return `API key saved & verified (backend: ${res.backend}, quota: ${res.quota.remaining} of ${res.quota.limit} left).`;
+}
+function escapeHtml(value) {
+  return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
+}
+function renderSetupScript(csrf) {
+  return [
+    "<script>",
+    `const CSRF = ${JSON.stringify(csrf)};`,
+    'const form = document.getElementById("f");',
+    'const statusEl = document.getElementById("status");',
+    'const btn = document.getElementById("btn");',
+    'const kcBox = document.getElementById("kcBox");',
+    'const opBox = document.getElementById("opBox");',
+    "function syncBoxes() {",
+    "  const v = form.storage.value;",
+    '  kcBox.style.display = v === "keychain" ? "block" : "none";',
+    '  opBox.style.display = v === "onepassword" ? "block" : "none";',
+    "}",
+    'form.querySelectorAll("input[name=storage]").forEach(',
+    '  r => r.addEventListener("change", syncBoxes));',
+    "syncBoxes();",
+    'form.addEventListener("submit", async (e) => {',
+    "  e.preventDefault();",
+    '  btn.disabled = true; statusEl.className = "msg"; statusEl.textContent = "Verifying...";',
+    "  const storage = form.storage.value;",
+    '  const target = storage === "keychain" ? form.kcAccount.value.trim()',
+    '    : storage === "onepassword" ? form.opSpec.value.trim() : "";',
+    "  const payload = { csrf: CSRF, apiKey: form.apiKey.value.trim(),",
+    "    storage, target, safe: form.safe.value.trim() };",
+    "  try {",
+    '    const r = await fetch("/submit", { method: "POST",',
+    '      headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });',
+    "    const d = await r.json();",
+    "    if (d.ok) {",
+    '      form.apiKey.value = "";',
+    '      statusEl.className = "msg ok";',
+    '      const next = d.nextStep ? " Next: " + d.nextStep.message : "";',
+    '      statusEl.textContent = d.message + next + " You can close this tab.";',
+    "    } else {",
+    '      statusEl.className = "msg err";',
+    '      statusEl.textContent = d.error || "Verification failed.";',
+    "      btn.disabled = false;",
+    "    }",
+    "  } catch {",
+    '    statusEl.className = "msg err";',
+    '    statusEl.textContent = "Local server closed or unreachable.";',
+    "    btn.disabled = false;",
+    "  }",
+    "});",
+    "</script>"
+  ].join("\n");
+}
+function renderSetupHtml(opts) {
+  const kcChecked = opts.isDarwin ? " checked" : " disabled";
+  const cfgChecked = opts.isDarwin ? "" : " checked";
+  const kcNote = opts.isDarwin ? "" : " (macOS only)";
+  const safeVal = escapeHtml(opts.defaultSafe ?? "");
+  return [
+    '<!doctype html><html lang="en"><head><meta charset="utf-8">',
+    "<title>Safe CLI \u2014 API Key Setup</title><style>",
+    "body{font-family:system-ui,-apple-system,sans-serif;background:#0f172a;color:#e2e8f0;margin:0;padding:2rem;display:flex;justify-content:center}",
+    ".card{background:#1e293b;border:1px solid #334155;border-radius:12px;max-width:480px;width:100%;padding:1.5rem}",
+    "h1{margin:0 0 .5rem;font-size:1.25rem}p{color:#94a3b8;font-size:.9rem;line-height:1.4}",
+    "a{color:#38bdf8}label{display:block;margin:.85rem 0 .3rem;font-size:.85rem;font-weight:600}",
+    "input[type=password],input[type=text]{width:100%;box-sizing:border-box;padding:.6rem;border-radius:8px;border:1px solid #475569;background:#0f172a;color:#f8fafc}",
+    ".radio{display:flex;align-items:center;gap:.5rem;margin:.35rem 0;font-weight:400}",
+    "button{margin-top:1.2rem;width:100%;padding:.7rem;border:0;border-radius:8px;background:#12ff80;color:#0f172a;font-weight:700;cursor:pointer}",
+    "button:disabled{opacity:.5;cursor:not-allowed}.msg{margin-top:1rem;font-size:.9rem}",
+    ".ok{color:#4ade80}.err{color:#f87171}",
+    '</style></head><body><div class="card"><h1>Safe CLI \u2014 API Key Setup</h1>',
+    '<p>Get an API key at <a href="https://developer.safe.global" target="_blank" rel="noopener noreferrer">https://developer.safe.global</a>. Your key is verified locally and never shown to the terminal or AI agent.</p>',
+    '<form id="f">',
+    '<label for="apiKey">Safe API Key</label>',
+    '<input id="apiKey" name="apiKey" type="password" autocomplete="off" spellcheck="false" placeholder="Paste your Safe API key" required>',
+    "<label>Storage backend</label>",
+    `<label class="radio"><input type="radio" name="storage" value="keychain"${kcChecked}>macOS Keychain${kcNote}</label>`,
+    '<div id="kcBox"><input name="kcAccount" type="text" value="default" placeholder="Keychain account name"></div>',
+    '<label class="radio"><input type="radio" name="storage" value="onepassword">1Password (op CLI)</label>',
+    '<div id="opBox" style="display:none"><input name="opSpec" type="text" placeholder="Vault/Item Title (e.g. Private/Safe CLI API Key)"></div>',
+    `<label class="radio"><input type="radio" name="storage" value="config"${cfgChecked}>0600 config (${escapeHtml(opts.configFile)})</label>`,
+    '<label for="safe">Default Safe address (optional)</label>',
+    `<input id="safe" name="safe" type="text" value="${safeVal}" placeholder="0x...">`,
+    '<button id="btn" type="submit">Verify &amp; Save</button>',
+    '<div id="status" class="msg"></div>',
+    "</form></div>",
+    renderSetupScript(opts.csrf),
+    "</body></html>"
+  ].join("\n");
+}
+function setSecurityHeaders(res) {
+  res.setHeader("Cache-Control", "no-store");
+  res.setHeader("X-Frame-Options", "DENY");
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("Referrer-Policy", "no-referrer");
+  res.setHeader("Content-Security-Policy", CSP);
+}
+function sendJson(res, status2, body) {
+  setSecurityHeaders(res);
+  res.writeHead(status2, { "Content-Type": "application/json; charset=utf-8" });
+  res.end(JSON.stringify(body));
+}
+function safeEqual(a, b) {
+  const ab = Buffer.from(a, "utf8");
+  const bb = Buffer.from(b, "utf8");
+  return ab.length === bb.length && timingSafeEqual2(ab, bb);
+}
+async function readBody(req) {
+  const chunks = [];
+  let size4 = 0;
+  for await (const chunk of req) {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    size4 += buf.length;
+    if (size4 > MAX_POST_BYTES) return null;
+    chunks.push(buf);
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
+var BACKENDS = /* @__PURE__ */ new Set(["keychain", "onepassword", "config"]);
+var strField = (raw, key) => typeof raw[key] === "string" ? raw[key].trim() : "";
+function validateSubmission(raw) {
+  const apiKey2 = strField(raw, "apiKey");
+  if (!TOKEN_RE.test(apiKey2)) return "API key must be a valid non-empty bearer token.";
+  const storage = raw.storage;
+  if (typeof storage !== "string" || !BACKENDS.has(storage)) {
+    return "Select a valid storage backend.";
+  }
+  const safeRaw = strField(raw, "safe");
+  if (safeRaw !== "" && !isAddress(safeRaw)) {
+    return "Default Safe must be a valid checksummed Ethereum address.";
+  }
+  return {
+    apiKey: apiKey2,
+    storage,
+    target: strField(raw, "target"),
+    safe: safeRaw === "" ? void 0 : getAddress(safeRaw)
+  };
+}
+function openBrowser(url, platform) {
+  const cmd = platform === "darwin" ? "open" : platform === "linux" ? "xdg-open" : void 0;
+  if (cmd === void 0) return;
+  const child = execFile(cmd, [url], () => {
+  });
+  child.unref();
+}
+function closeServer(server) {
+  server.close();
+  server.closeAllConnections();
+}
+function hasValidCsrf(parsed2, expected) {
+  return isObject(parsed2) && typeof parsed2.csrf === "string" && safeEqual(parsed2.csrf, expected);
+}
+async function parseAndAuthorizeSubmit(req, ctx) {
+  const origin = req.headers.origin;
+  if (origin !== void 0 && origin !== `http://127.0.0.1:${ctx.port}`) {
+    return { ok: false, status: 403, error: "forbidden origin" };
+  }
+  const bodyText = await readBody(req);
+  if (bodyText === null) return { ok: false, status: 413, error: "payload too large" };
+  let parsed2;
+  try {
+    parsed2 = JSON.parse(bodyText);
+  } catch {
+    return { ok: false, status: 400, error: "invalid JSON body" };
+  }
+  if (!hasValidCsrf(parsed2, ctx.csrfToken)) {
+    return { ok: false, status: 403, error: "invalid CSRF token" };
+  }
+  const sub = validateSubmission(parsed2);
+  return typeof sub === "string" ? { ok: false, status: 400, error: sub } : { ok: true, sub };
+}
+async function handleSubmit(req, res, ctx) {
+  if (ctx.completed) {
+    sendJson(res, 410, { ok: false, error: "setup completed" });
+    return;
+  }
+  if (ctx.busy) {
+    sendJson(res, 409, { ok: false, error: "verification in progress" });
+    return;
+  }
+  const parsed2 = await parseAndAuthorizeSubmit(req, ctx);
+  if (!parsed2.ok) {
+    sendJson(res, parsed2.status, { ok: false, error: parsed2.error });
+    return;
+  }
+  ctx.busy = true;
+  try {
+    const check2 = await verifyApiKey(parsed2.sub.apiKey, ctx.opts.verifyUrl);
+    if (!check2.ok) {
+      sendJson(res, 400, { ok: false, error: check2.error });
+      return;
+    }
+    const saved = persistApiKey(parsed2.sub, ctx.exec, ctx.platform);
+    ctx.completed = true;
+    const safeFlag = saved.safe === null ? "" : ` --safe ${saved.safe}`;
+    const result = {
+      verified: true,
+      backend: parsed2.sub.storage,
+      target: saved.target,
+      safe: saved.safe,
+      quota: check2.quota,
+      nextStep: {
+        action: "proposer_setup",
+        tool: "safe_proposer_setup",
+        command: `safe proposer setup --chain <chain>${safeFlag}`,
+        message: "Set up a vault-backed proposer key (safe_proposer_setup) so agents can draft and propose Safe transactions."
+      }
+    };
+    res.on("finish", () => {
+      ctx.onSuccess(result);
+    });
+    sendJson(res, 200, { ok: true, message: formatWebAuthLine(result), ...result });
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : String(error);
+    sendJson(res, 400, { ok: false, error: msg });
+  } finally {
+    ctx.busy = false;
+  }
+}
+function handleRequest(req, res, ctx) {
+  if (req.headers.host !== `127.0.0.1:${ctx.port}`) {
+    sendJson(res, 403, { ok: false, error: "forbidden host" });
+    return;
+  }
+  if (req.method === "GET" && req.url === `/setup/${ctx.pathToken}`) {
+    if (ctx.completed) {
+      sendJson(res, 410, { ok: false, error: "setup completed" });
+      return;
+    }
+    setSecurityHeaders(res);
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+    res.end(ctx.html);
+    return;
+  }
+  if (req.method === "POST" && req.url === "/submit") {
+    void handleSubmit(req, res, ctx);
+    return;
+  }
+  sendJson(res, 404, { ok: false, error: "not found" });
+}
+function runWebAuth(opts = {}) {
+  const pathToken = randomBytes4(16).toString("hex");
+  const csrfToken = randomBytes4(32).toString("hex");
+  const platform = opts.platform ?? process.platform;
+  const exec = opts.exec ?? defaultExec2;
+  const timeoutMs = opts.timeoutMs ?? WEB_AUTH_TIMEOUT_MS;
+  const html = renderSetupHtml({
+    csrf: csrfToken,
+    defaultSafe: opts.defaultSafe,
+    isDarwin: platform === "darwin",
+    configFile: configPath()
+  });
+  return new Promise((resolve5, reject) => {
+    let settled = false;
+    let timer;
+    const finish = (fn) => {
+      if (settled) return;
+      settled = true;
+      if (timer !== void 0) clearTimeout(timer);
+      closeServer(server);
+      fn();
+    };
+    const ctx = {
+      port: 0,
+      pathToken,
+      csrfToken,
+      opts,
+      platform,
+      exec,
+      html,
+      busy: false,
+      completed: false,
+      onSuccess: (r) => {
+        finish(() => {
+          resolve5(r);
+        });
+      }
+    };
+    const server = createServer((req, res) => {
+      handleRequest(req, res, ctx);
+    });
+    server.on("error", (err2) => {
+      finish(() => {
+        reject(usage2(`local setup server failed: ${err2.message}`));
+      });
+    });
+    server.listen(0, "127.0.0.1", () => {
+      const addr = server.address();
+      if (addr === null || typeof addr === "string") {
+        finish(() => {
+          reject(usage2("could not determine local setup server port"));
+        });
+        return;
+      }
+      ctx.port = addr.port;
+      const url = `http://127.0.0.1:${addr.port}/setup/${pathToken}`;
+      timer = setTimeout(() => {
+        finish(() => {
+          reject(refused2("web setup timed out before an API key was submitted. Nothing was saved."));
+        });
+      }, timeoutMs);
+      timer.unref();
+      opts.onUrl?.(url);
+      opts.ioErr?.(`Open in your browser to save your Safe API key:
+  ${url}
+`);
+      if (opts.noOpen !== true) openBrowser(url, platform);
+    });
+  });
+}
+
+// src/http.ts
+import { setTimeout as sleep2 } from "node:timers/promises";
+var API = "https://api.safe.global";
+var MAX_ATTEMPTS2 = 3;
+var MAX_RETRY_AFTER_S = 30;
+var BACKOFF_BASE_MS2 = 1e3;
+var MAX_JITTER_MS2 = 999;
+var MIN_GAP_MS = 200;
+var TIMEOUT_MS2 = 6e4;
+var MAX_BODY_BYTES2 = 10 * 1024 * 1024;
+var METHODS = /* @__PURE__ */ new Set(["GET", "POST", "PUT", "PATCH", "DELETE"]);
+var CHAIN_RE = /^[a-z0-9_-]+$/;
+var PATH_RE = /^(\/decoder|\/queue)?\/api\/v[0-9]+\/[^\s\p{Cc}]*$/u;
+var DOT_SEGMENT_RE = /\/(\.|%2[eE]){1,2}\//;
+var ENCODED_SEPARATOR_RE = /%2[fF]|%5[cC]|\\/;
+var SERVICE_URL_RE = /^https?:\/\/[^\s\p{Cc}?#]+$/u;
+var DIGITS_RE2 = /^[0-9]+$/;
+var HTTP_DATE_RE = /^[A-Z][a-z]{2}, \d{2} [A-Z][a-z]{2} \d{4} \d{2}:\d{2}:\d{2} GMT$/;
+var MONTHLY_QUOTA_RE = /monthly quota/i;
+var RETRY_ON_GET = /* @__PURE__ */ new Set([502, 503, 504]);
+var LIMIT_HEADERS = [
+  "Retry-After",
+  "X-RateLimit-Limit",
+  "X-RateLimit-Remaining",
+  "X-RateLimit-Reset"
+];
+var missingKey = () => [
+  "SAFE_API_KEY is not set. The hosted Safe Transaction Service needs an API key.",
+  "  1. Create a key at https://developer.safe.global (API Keys section).",
+  "  2. Export it in the environment, never as an argument: export SAFE_API_KEY=<your key>",
+  `     Or save it with safe init: the config ${configPath()} has no API key.`,
+  "  For a self-hosted service, set SAFE_TX_SERVICE_URL instead."
+];
+var STILL_WORKS = "Still works: Safe{Wallet}, where owners review, confirm and execute. Do not retry in a loop.";
+var note = (line) => void process.stderr.write(`safe: ${escapeUnsafe(line, false)}
+`);
+function apiKey() {
+  const key = process.env.SAFE_API_KEY;
+  if (key !== void 0 && key !== "") return key;
+  return config().apiKey ?? readStoredApiKey();
+}
+var usage3 = (message) => new CliError("usage", message);
+var aborted = (p) => new CliError("network_error", `${p.line} -> aborted: ${describe2(p.signal?.reason)}`);
+var monthlyQuota = (keySent, body) => keySent && MONTHLY_QUOTA_RE.test(typeof body === "string" ? body : JSON.stringify(body));
+function checkRequest(chain, method, path, body) {
+  if (!CHAIN_RE.test(chain)) throw usage3(`invalid chain slug: ${chain}`);
+  if (!METHODS.has(method)) throw usage3(`invalid method: ${method}`);
+  if (!PATH_RE.test(path)) {
+    throw usage3("invalid path: /api/vN/... with no spaces or control characters");
+  }
+  const route = path.replace(/[?#].*/s, "");
+  if (DOT_SEGMENT_RE.test(`${route}/`)) {
+    throw usage3("invalid path: a . or .. segment (also %2e) would send the request to another endpoint");
+  }
+  if (ENCODED_SEPARATOR_RE.test(route)) {
+    throw usage3("invalid path: an encoded slash or a backslash (%2f, %5c) could hide a . or .. segment");
+  }
+  if (method === "GET" && body !== void 0) throw usage3("GET takes no body");
+}
+function serviceUrl(name, value) {
+  const url = URL.parse(value);
+  if (!SERVICE_URL_RE.test(value) || !url?.host || url.username || url.password) {
+    throw usage3(`${name} must be an http(s):// URL with a host and no user name, password, query, fragment, spaces or control characters`);
+  }
+  return value.replace(/\/$/, "");
+}
+function hosted(chain, path, queueUrl) {
+  if (queueUrl) {
+    throw usage3("SAFE_QUEUE_SERVICE_URL works only together with SAFE_TX_SERVICE_URL: set both or neither.");
+  }
+  const key = apiKey();
+  if (!key) throw usage3(missingKey());
+  if (!TOKEN_RE.test(key)) throw usage3("SAFE_API_KEY is not a valid bearer token");
+  const service = /^\/(decoder|queue)\//.test(path) ? "" : `/tx-service/${chain}`;
+  return { url: `${API}${service}${path}`, key };
+}
+function target(chain, path) {
+  const { SAFE_TX_SERVICE_URL: txUrl, SAFE_QUEUE_SERVICE_URL: queueUrl } = process.env;
+  if (!txUrl) return hosted(chain, path, queueUrl);
+  if (path.startsWith("/decoder/")) {
+    throw usage3("The decoder is hosted only: unset SAFE_TX_SERVICE_URL.");
+  }
+  let url = `${serviceUrl("SAFE_TX_SERVICE_URL", txUrl)}${path}`;
+  if (path.startsWith("/queue/")) {
+    if (!queueUrl) {
+      throw usage3("SAFE_TX_SERVICE_URL is set: set SAFE_QUEUE_SERVICE_URL to the Safe Queue Service too.");
+    }
+    url = `${serviceUrl("SAFE_QUEUE_SERVICE_URL", queueUrl)}${path.slice("/queue".length)}`;
+  }
+  if (process.env.SAFE_API_KEY) note("SAFE_TX_SERVICE_URL is set: SAFE_API_KEY is not sent.");
+  return { url, key: null };
+}
+function serialize(body) {
+  if (body === void 0) return void 0;
+  let text;
+  try {
+    text = JSON.stringify(body);
+  } catch (error) {
+    throw usage3(`body is not valid JSON: ${describe2(error)}`);
+  }
+  if (typeof text !== "string") throw usage3(`body is not valid JSON: a ${typeof body}`);
+  return text;
+}
+function prepare(chain, method, path, body) {
+  checkRequest(chain, method, path, body);
+  const { url, key } = target(chain, path);
+  const payload = serialize(body);
+  const test = process.env.SAFE_AGENT_SKILL_TEST === "1";
+  const headers = { "User-Agent": identity(APP, test).userAgent, Accept: "application/json" };
+  if (payload !== void 0) headers["Content-Type"] = "application/json";
+  if (key !== null) headers.Authorization = `Bearer ${key}`;
+  const init2 = { method, headers, body: payload, redirect: "manual" };
+  return { line: `${chain} ${method} ${path}`, method, url, init: init2, keySent: key !== null };
+}
+async function readText2(body) {
+  const decoder3 = new TextDecoder();
+  let text = "";
+  let size4 = 0;
+  for await (const chunk of body ?? []) {
+    size4 += chunk.byteLength;
+    if (size4 > MAX_BODY_BYTES2) return null;
+    text += decoder3.decode(chunk, { stream: true });
+  }
+  return text + decoder3.decode();
+}
+var blockedPort = (error) => error instanceof TypeError && error.cause instanceof Error && error.cause.message === "bad port";
+function noteStatus(line, status2, headers) {
+  const left = headers.get("x-ratelimit-remaining");
+  const limit = headers.get("x-ratelimit-limit") ?? "";
+  note(`${line} -> ${status2}${left ? ` (rate limit: ${left} of ${limit} left)` : ""}`);
+  const warning = headers.get("x-ratelimit-warning");
+  if (warning) note(`X-RateLimit-Warning: ${warning}`);
+}
+async function send(p) {
+  try {
+    const timeout = AbortSignal.timeout(TIMEOUT_MS2);
+    const signal = p.signal ? AbortSignal.any([timeout, p.signal]) : timeout;
+    const response = await fetch(p.url, { ...p.init, signal });
+    const text = await readText2(response.body);
+    if (text === null) {
+      noteStatus(p.line, response.status, response.headers);
+      return { fatal: new CliError("server_error", `${p.line} -> ${response.status}: the response body is over MAX_BODY_BYTES = ${MAX_BODY_BYTES2} bytes; the rest was not read`) };
+    }
+    return { status: response.status, headers: response.headers, body: parseBody(text) };
+  } catch (error) {
+    if (!blockedPort(error)) return { error };
+    return { fatal: usage3(`${p.line} -> fetch rejected the URL; nothing was sent: bad port`) };
+  }
+}
+var lane = Promise.resolve();
+var laneFreeAt = 0;
+function paced(p) {
+  const turn = lane.then(async () => {
+    while (performance.now() < laneFreeAt) await sleep2(Math.ceil(laneFreeAt - performance.now()));
+    if (p.signal?.aborted) return { fatal: aborted(p) };
+    const outcome = await send(p);
+    laneFreeAt = performance.now() + MIN_GAP_MS;
+    return outcome;
+  });
+  lane = turn;
+  if (p.signal === void 0) return turn;
+  return raceAbort(turn, p.signal).catch(() => ({ fatal: aborted(p) }));
+}
+function retryable(method, outcome, keySent) {
+  if ("fatal" in outcome) return false;
+  if ("error" in outcome) return method === "GET";
+  if (outcome.status === 429) return !monthlyQuota(keySent, outcome.body);
+  return method === "GET" && RETRY_ON_GET.has(outcome.status);
+}
+function retryAfterS(headers) {
+  const value = headers.get("retry-after") ?? "";
+  if (DIGITS_RE2.test(value)) return Number(value);
+  const at = Date.parse(value);
+  if (!HTTP_DATE_RE.test(value) || Number.isNaN(at)) return null;
+  return Math.max(Math.ceil((at - Date.now()) / 1e3), 0);
+}
+function nextWait(p, outcome, attempt) {
+  if (attempt >= MAX_ATTEMPTS2 || !retryable(p.method, outcome, p.keySent)) return null;
+  const seconds = "headers" in outcome ? retryAfterS(outcome.headers) : null;
+  if (seconds === null) {
+    const ms = 2 ** (attempt - 1) * BACKOFF_BASE_MS2 + Math.floor(Math.random() * (MAX_JITTER_MS2 + 1));
+    return { ms, text: (ms / 1e3).toFixed(3) };
+  }
+  return seconds <= MAX_RETRY_AFTER_S ? { ms: seconds * 1e3, text: String(seconds) } : null;
+}
+function describe2(error) {
+  if (!(error instanceof Error)) return String(error);
+  if (!(error.cause instanceof Error)) return error.message;
+  return `${error.message}: ${causeText(error.cause)}`;
+}
+function causeText(cause) {
+  if (cause.message) return cause.message;
+  const errors = cause instanceof AggregateError ? cause.errors : [];
+  const messages4 = errors.map((e) => e instanceof Error ? e.message : String(e));
+  return messages4.join("; ") || ("code" in cause ? String(cause.code) : cause.name);
+}
+function parseBody(text) {
+  if (text === "") return null;
+  try {
+    return JSON.parse(text);
+  } catch {
+    return text;
+  }
+}
+function settle2(p, outcome, attempts2) {
+  if ("fatal" in outcome) throw outcome.fatal;
+  if ("error" in outcome) {
+    throw new CliError(
+      "network_error",
+      `${p.line} -> network error after ${attempts2} attempt(s): ${describe2(outcome.error)}`
+    );
+  }
+  const { status: status2, headers, body } = outcome;
+  noteStatus(p.line, status2, headers);
+  return { status: status2, headers, body, attempts: attempts2, keySent: p.keySent };
+}
+async function call2(chain, method, path, body, signal) {
+  const p = { ...prepare(chain, method, path, body), signal };
+  for (let attempt = 1; ; attempt++) {
+    const outcome = await paced(p);
+    const wait = nextWait(p, outcome, attempt);
+    if (wait === null) return settle2(p, outcome, attempt);
+    note(`${p.line} -> ${"status" in outcome ? outcome.status : "network error"}; retry in ${wait.text}s`);
+    if ("status" in outcome && outcome.status === 429) {
+      laneFreeAt = Math.max(laneFreeAt, performance.now() + wait.ms);
+    }
+    await sleep2(wait.ms, void 0, { signal }).catch(() => Promise.reject(aborted(p)));
+  }
+}
+function utcIn(seconds) {
+  const at = new Date((Math.ceil(Date.now() / 1e3) + seconds) * 1e3);
+  return Number.isNaN(at.getTime()) ? "out of range" : at.toISOString().replace(".000Z", "Z");
+}
+function limitLines(headers) {
+  const lines = LIMIT_HEADERS.flatMap((name) => {
+    const value = headers.get(name);
+    return value ? [`${name}: ${value}`] : [];
+  });
+  const retryAfter = retryAfterS(headers);
+  const reset = headers.get("x-ratelimit-reset") ?? "";
+  const resets = DIGITS_RE2.test(reset);
+  if (retryAfter !== null) lines.push(`Retry after ${retryAfter}s (${utcIn(retryAfter)}).`);
+  if (resets) lines.push(`The rate limit resets in ${reset}s (${utcIn(Number(reset))}).`);
+  if (retryAfter === null && !resets) lines.push("The response gives no reset time.");
+  return lines;
+}
+function tooManyRequests(reply) {
+  const monthly = monthlyQuota(reply.keySent, reply.body);
+  const what = monthly ? "the monthly quota of the Safe API account is used up." : "rate limited.";
+  const lines = [
+    `429 Too Many Requests after ${reply.attempts} attempt(s): ${what}`,
+    ...limitLines(reply.headers),
+    STILL_WORKS
+  ];
+  return new CliError(monthly ? "quota_exhausted" : "rate_limited", lines);
+}
+var KEY_OR_CHAIN = { code: "rejected", hint: "Check SAFE_API_KEY and the chain slug." };
+var BY_STATUS = {
+  401: KEY_OR_CHAIN,
+  403: KEY_OR_CHAIN,
+  404: { code: "rejected", hint: "Not found: unknown address, chain slug or selector." }
+};
+var BY_CLASS = {
+  3: { code: "rejected", hint: "Redirected: check the trailing slash (Transaction Service paths end with /, Queue Service paths do not)." },
+  4: { code: "rejected", hint: "Rejected: the response body says why." }
+};
+var SERVER_ERROR = { code: "server_error", hint: "Server error." };
+function failure(reply) {
+  const status2 = reply.status;
+  if (status2 >= 200 && status2 < 300) return null;
+  if (status2 === 429) return tooManyRequests(reply);
+  const rule = BY_STATUS[status2] ?? BY_CLASS[Math.floor(status2 / 100)] ?? SERVER_ERROR;
+  return new CliError(rule.code, `HTTP ${status2} after ${reply.attempts} attempt(s). ${hintOf(rule, reply)}`);
+}
+function hintOf(rule, reply) {
+  if (rule !== KEY_OR_CHAIN || !reply.keySent || process.env.SAFE_API_KEY) return rule.hint;
+  return `Check the API key of the config ${configPath()} (safe init) and the chain slug.`;
+}
+
+// src/labels.ts
+import { randomUUID as randomUUID4 } from "node:crypto";
+import { existsSync as existsSync3, mkdirSync as mkdirSync5, readFileSync as readFileSync7, renameSync as renameSync4, rmSync as rmSync4, statSync as statSync6, writeFileSync as writeFileSync5 } from "node:fs";
+import { dirname as dirname7, join as join5 } from "node:path";
+
+// src/build.ts
+import { createReadStream } from "node:fs";
 
 // src/deployments.ts
 var ZKSYNC_SINGLETONS = new Set([
@@ -29682,620 +31356,201 @@ async function slotAddress(ep, at, slot, read2 = {}) {
 }
 var readSingleton = (ep, safe, read2) => slotAddress(ep, safe, "0x0", read2);
 
-// src/simulate.ts
-var NO_REVERT_DATA = new Set([...BATCH_CONTRACTS].filter(([, c]) => ["1.1.1", "1.3.0", "1.4.1"].includes(c.version)).map(([address3]) => address3));
-var ABI = parseAbi([
-  "function VERSION() view returns (string)",
-  "function simulateAndRevert(address targetContract, bytes calldataPayload)",
-  "function simulate(address, uint256, bytes, uint8) returns (uint256, bool, bytes)"
-]);
-var VERSION_CALL = encodeFunctionData({ abi: ABI, functionName: "VERSION" });
-var HEX_RE = /^0x(?:[0-9a-fA-F]{2})*$/;
-var QUANTITY_RE = /^0x[0-9a-fA-F]{1,64}$/;
-var WEI_RE = /^[0-9]{1,78}$/;
-var VERSION_RE = /^(\d{1,6})\.(\d{1,6})\.\d{1,6}$/;
-var HEAD_HEX_CHARS = 128;
-var MIN_PAYLOAD_BYTES = 128n;
-var FROM_1_3_0 = "simulateAndRevert exists from Safe 1.3.0";
-var BATCH_NOTE = "a call in the batch reverted; MultiSend 1.1.1, 1.3.0 and 1.4.1 do not return its reason";
-var usage = (message) => new CliError("usage", message);
-var refused = (message) => new CliError("refused", message);
-var unexpected = (why) => new CliError("server_error", `unexpected answer from simulateAndRevert: ${why}`);
-var isHex2 = (value, re = HEX_RE) => typeof value === "string" && re.test(value);
-var option = (values, name) => {
-  const value = values[name];
-  return typeof value === "string" ? value : void 0;
-};
-function address(values, name) {
-  const value = option(values, name) ?? "";
-  if (!isAddress(value)) throw usage(`--${name} is not an address with a valid checksum: ${value}`);
-  return getAddress(value);
-}
-function wei(values) {
-  const value = option(values, "value") ?? "0";
-  if (WEI_RE.test(value) && BigInt(value) <= maxUint256) return BigInt(value);
-  throw usage("--value must be a whole number of wei, from 0 to 2^256 - 1");
-}
-function calldata(values) {
-  const data = option(values, "data") ?? "0x";
-  if (!isHex2(data)) throw usage("--data must be 0x and an even number of hex digits");
-  return data;
-}
-function rpcOption(values) {
-  const value = option(values, "rpc-url");
-  const ep = value === void 0 ? null : endpoint(value);
-  if (ep !== null || value === void 0) return ep;
-  throw usage("--rpc-url must be an http(s):// URL with a host and no user name or password");
-}
-function readInput(values) {
-  const chain = option(values, "chain") ?? "";
-  return {
-    chain,
-    chainId: chainIdOf(chain),
-    safe: address(values, "safe"),
-    to: address(values, "to"),
-    value: wei(values),
-    data: calldata(values),
-    operation: values.delegatecall === true ? 1 : 0,
-    ep: rpcOption(values)
-  };
-}
-function resultOf(ep, method, answer, re = HEX_RE) {
-  const result = "result" in answer ? answer.result : void 0;
-  if (!isHex2(result, re)) throw new CliError("server_error", `${ep.host} ${method}: not hex`);
-  return result;
-}
-async function codeAt(ep, address3, deadline) {
-  return resultOf(ep, "eth_getCode", await rpc(ep, "eth_getCode", [address3, "latest"], deadline));
-}
-async function connect(input2, configUrl, signal) {
-  const ep = input2.ep ?? await publicRpc(input2.chainId, configUrl);
-  const id = BigInt(resultOf(
-    ep,
-    "eth_chainId",
-    await rpc(ep, "eth_chainId", [], signal),
-    QUANTITY_RE
-  ));
-  if (id !== BigInt(input2.chainId)) {
-    throw refused(`the RPC ${ep.host} serves chain ${id}, not ${input2.chain} (${input2.chainId}). Nothing was simulated.`);
-  }
-  return ep;
-}
-function versionOf(answer) {
-  if (!("result" in answer) || !isHex2(answer.result) || answer.result === "0x") return null;
-  try {
-    return decodeFunctionResult({ abi: ABI, functionName: "VERSION", data: answer.result });
-  } catch {
-    return null;
-  }
-}
-async function safeVersion(ep, input2, signal) {
-  const code = await codeAt(ep, input2.safe, signal);
-  if (code === "0x") throw refused(`no contract at ${input2.safe} on ${input2.chain}`);
-  const version4 = versionOf(await rpc(
-    ep,
-    "eth_call",
-    [{ to: input2.safe, data: VERSION_CALL }, "latest"],
-    signal
-  ));
-  if (version4 === null) {
-    throw refused(`${input2.safe} on ${input2.chain} has no readable VERSION(): ${FROM_1_3_0}`);
-  }
-  const match = VERSION_RE.exec(version4);
-  if (match === null) throw refused(`Safe version ${quote(version4)}: ${FROM_1_3_0}`);
-  const [major, minor] = [Number(match[1]), Number(match[2])];
-  if (major < 1 || major === 1 && minor < 3) {
-    throw refused(`Safe version ${version4} is below 1.3.0: ${FROM_1_3_0}`);
-  }
-  return version4;
-}
-async function findAccessor(ep, input2, signal) {
-  const flavour = isZksyncSingleton(await readSingleton(ep, input2.safe, { signal })) ? "zksync" : "evm";
-  for (const accessor of ACCESSORS[flavour]) {
-    if (await codeAt(ep, accessor, signal) !== "0x") return accessor;
-  }
-  throw refused(`no SimulateTxAccessor for a Safe of the ${flavour} flavour on ${input2.chain}: no code at ${ACCESSORS[flavour].join(", ")}`);
-}
-function decodeSimulation(raw) {
-  const hex = raw.slice(2);
-  if (hex.length < HEAD_HEX_CHARS) throw unexpected("the revert data is shorter than 64 bytes");
-  if (BigInt(`0x${hex.slice(0, 64)}`) !== 1n) {
-    throw unexpected("the delegatecall to the accessor failed");
-  }
-  const length = BigInt(`0x${hex.slice(64, HEAD_HEX_CHARS)}`);
-  const rest = (hex.length - HEAD_HEX_CHARS) / 2;
-  if (length < MIN_PAYLOAD_BYTES || length !== BigInt(rest)) {
-    throw unexpected(`the length word ${length} is below 128 or does not match the ${rest} bytes after it`);
-  }
-  try {
-    const [estimate, success, returnData] = decodeFunctionResult({
-      abi: ABI,
-      functionName: "simulate",
-      data: `0x${hex.slice(HEAD_HEX_CHARS)}`
-    });
-    return { estimate, success, returnData };
-  } catch {
-    throw unexpected("the payload is not (uint256, bool, bytes)");
-  }
-}
-async function run(ep, input2, accessor, signal) {
-  const payload = encodeFunctionData({
-    abi: ABI,
-    functionName: "simulate",
-    args: [input2.to, input2.value, input2.data, input2.operation]
-  });
-  const data = encodeFunctionData({
-    abi: ABI,
-    functionName: "simulateAndRevert",
-    args: [accessor, payload]
-  });
-  const answer = await rpc(ep, "eth_call", [{ to: input2.safe, data }, "latest"], signal);
-  if (!("error" in answer)) throw unexpected("the call did not revert");
-  if (!isHex2(answer.error.data)) throw unexpected("no hex revert data in error.data");
-  return decodeSimulation(answer.error.data);
-}
-function revertOf(data) {
-  if (data === "0x") return { raw: data };
-  try {
-    const { errorName, args } = decodeErrorResult({ abi: [], data });
-    const [arg] = args;
-    if (errorName === "Error" && typeof arg === "string") return { reason: arg };
-    if (errorName === "Panic" && typeof arg === "bigint") return { panic: `0x${arg.toString(16)}` };
-  } catch {
-  }
-  return { raw: data };
-}
-function revertText(revert, input2) {
-  if ("reason" in revert) return quote(revert.reason);
-  if ("panic" in revert) return `panic ${revert.panic}`;
-  if (revert.raw !== "0x") return `revert data ${cut(revert.raw)}`;
-  const batch = input2.operation === 1 && NO_REVERT_DATA.has(input2.to.toLowerCase());
-  return `the call reverted without a reason${batch ? `; ${BATCH_NOTE}` : ""}`;
-}
-async function simulateTx(ep, safe, tx, chain, signal) {
-  const call3 = { ...tx, chain, safe };
-  const version4 = await safeVersion(ep, call3, signal);
-  const accessor = await findAccessor(ep, call3, signal);
-  const targetHasCode = await codeAt(ep, tx.to, signal) !== "0x";
-  const { estimate, success, returnData } = await run(ep, call3, accessor, signal);
-  const revert = success ? null : revertOf(returnData);
-  return {
-    version: version4,
-    accessor,
-    targetHasCode,
-    success,
-    estimate,
-    revert,
-    revertText: revert === null ? null : revertText(revert, call3)
-  };
-}
-async function simulate(values, configUrl = CONFIG_URL) {
-  const input2 = readInput(values);
-  const ep = await connect(input2, configUrl);
-  const { version: version4, accessor, targetHasCode, success, estimate, revert, revertText: why } = await simulateTx(ep, input2.safe, input2, input2.chain);
-  const outcome = why === null ? "would succeed" : `would revert: ${why}`;
-  const warning = !targetHasCode && (input2.data !== "0x" || input2.operation === 1) ? [`WARNING the target ${input2.to} has no code on ${input2.chain}: the call does nothing.`] : [];
-  return {
-    data: {
-      chain: input2.chain,
-      chainId: input2.chainId,
-      safe: input2.safe,
-      version: version4,
-      rpcHost: ep.host,
-      accessor,
-      targetHasCode,
-      success,
-      estimate,
-      revert
-    },
-    text: [
-      `Safe ${input2.safe} ${version4} on ${input2.chain} (${input2.chainId}), RPC ${ep.host}`,
-      `Result: ${outcome}`,
-      ...warning,
-      `Estimate: ${estimate} gas for the inner call only, without the signature checks and the execTransaction overhead.`,
-      "Guards do not run in a simulation."
-    ]
-  };
-}
-var SIMULATE = {
-  name: "tx simulate",
-  writes: false,
-  summary: "Simulate a Safe transaction on the current chain state; no signature needed.",
-  options: {
-    chain: { type: "string", required: true, description: "The chain slug, for example sep." },
-    safe: { type: "string", required: true, description: "The Safe address (1.3.0 or later)." },
-    to: { type: "string", required: true, description: "The target of the transaction." },
-    value: { type: "string", description: "The value in wei, a whole number (default 0)." },
-    data: { type: "string", description: "The calldata as hex (default 0x)." },
-    delegatecall: { type: "boolean", description: "Run the transaction as a delegatecall." },
-    "rpc-url": { type: "string", description: "The JSON-RPC URL (default: the public RPC of the chain in the Safe Config Service)." }
-  },
-  run: (values) => simulate(values)
-};
-
-// src/build.ts
-var MAX_CALLS = 100;
-var MAX_FILE_BYTES = 1024 * 1024;
-var MAX_NESTING = 16;
+// src/guard.ts
+var BATCH_CALLS_MAX = 1e3;
+var CALL_HEAD_BYTES = 85;
 var MULTISEND_ABI = parseAbi(["function multiSend(bytes transactions) payable"]);
-var OPERATION_CALL = "0x00";
-var OPERATIONS = ["call", "delegatecall"];
-var NO_CALLDATA = /* @__PURE__ */ new Set(["receive", "fallback"]);
-var BOOLS = /* @__PURE__ */ new Map([["true", true], ["1", true], ["false", false], ["0", false]]);
-var CHAIN_ID_RE = /^[1-9][0-9]{0,19}$/;
-var ADDRESS_RE = /^0x[0-9a-fA-F]{40}$/;
-var NAME_RE = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
-var ARG_NAME_RE = /^(?:[A-Za-z_$][A-Za-z0-9_$]*)?$/;
-var INT_BITS = Array.from({ length: 32 }, (_, i) => 8 * (i + 1)).join("|");
-var TYPE_RE = new RegExp(`^(?:address|bool|string|tuple|bytes(?:[1-9]|[12][0-9]|3[0-2])?|u?int(?:${INT_BITS}))(?:\\[(?:[1-9][0-9]{0,5})?\\])*$`);
-var TYPE_RULE = "not a supported ABI type: address, bool, string, bytes, bytes1 to bytes32, uint8 to uint256 and int8 to int256 in steps of 8, tuple, and arrays of them";
-var ARRAY_RE = /^(.+)\[([0-9]*)\]$/;
-var DIMS_RE = /\[.*$/;
-var INT_RE = /^-?(?:0x[0-9a-fA-F]{1,64}|[0-9]{1,78})$/;
-var QUOTES_RE = /["']/g;
-var UTF8 = new TextDecoder("utf-8", { fatal: true });
-var usage2 = (message) => new CliError("usage", message);
-var refused2 = (message) => new CliError("refused", message);
-var present = (value) => value !== void 0 && value !== null && value !== "";
-var lowerHex = (hex) => hex.toLowerCase();
-function toAddress(value, path) {
-  if (typeof value !== "string" || !ADDRESS_RE.test(value)) {
-    throw usage2(`${path}: not an address (0x and 40 hex digits)`);
-  }
-  const digits = value.slice(2);
-  const oneCase = digits === digits.toLowerCase() || digits === digits.toUpperCase();
-  if (!oneCase && !isAddress(value)) throw usage2(`${path}: the address checksum is not valid`);
-  return getAddress(value);
-}
-function checkType(value, where2, depth) {
-  if (typeof value !== "string" || !TYPE_RE.test(value)) throw usage2(`${where2}.type: ${TYPE_RULE}`);
-  const nesting = depth + value.split("[").length - 1;
-  if (nesting > MAX_NESTING) {
-    throw usage2(`${where2}: arrays and tuples nested deeper than MAX_NESTING = ${MAX_NESTING}`);
-  }
-  return { type: value, nesting };
-}
-function parseParam(raw, where2, depth) {
-  if (!isObject(raw)) throw usage2(`${where2}: not an object`);
-  const { name = "", components } = raw;
-  if (typeof name !== "string" || !ARG_NAME_RE.test(name)) throw usage2(`${where2}.name: not a name`);
-  const { type: type2, nesting } = checkType(raw.type, where2, depth);
-  if (!type2.startsWith("tuple")) return { name, type: type2 };
-  if (!Array.isArray(components) || components.length === 0) {
-    throw usage2(`${where2}.components: not a non-empty array`);
-  }
-  return { name, type: type2, components: components.map((c, k) => parseParam(c, `${where2}.components[${k}]`, nesting + 1)) };
-}
-function parseMethod(raw, where2) {
-  if (!isObject(raw)) throw usage2(`${where2}: not an object`);
-  const { name, inputs, payable } = raw;
-  if (typeof name !== "string" || !NAME_RE.test(name)) throw usage2(`${where2}.name: not a name`);
-  if (typeof payable !== "boolean") throw usage2(`${where2}.payable: not true or false`);
-  if (!Array.isArray(inputs)) throw usage2(`${where2}.inputs: not an array`);
-  return {
-    name,
-    payable,
-    inputs: inputs.map((p, j) => parseParam(p, `${where2}.inputs[${j}]`, 0))
-  };
-}
-function parseValues(raw, where2) {
-  if (raw === void 0 || raw === null) return /* @__PURE__ */ new Map();
-  if (!isObject(raw)) throw usage2(`${where2}: not an object`);
-  const values = /* @__PURE__ */ new Map();
-  for (const [key, value] of Object.entries(raw)) {
-    if (typeof value !== "string") throw usage2(`${where2}.${quote(key)}: not a string`);
-    values.set(key, value);
-  }
-  return values;
-}
-function parseBody(raw, at) {
-  const [hasData, hasMethod] = [present(raw.data), present(raw.contractMethod)];
-  if (hasData && hasMethod) throw usage2(`${at}: both data and contractMethod; give one`);
-  if (hasData) {
-    if (!isHex2(raw.data)) throw usage2(`${at}.data: not 0x and an even number of hex digits`);
-    return { data: raw.data };
-  }
-  if (!hasMethod) return { data: "0x" };
-  return {
-    method: parseMethod(raw.contractMethod, `${at}.contractMethod`),
-    values: parseValues(raw.contractInputsValues, `${at}.contractInputsValues`)
-  };
-}
-function parseTx(raw, index) {
-  const at = `transactions[${index}]`;
-  if (!isObject(raw)) throw usage2(`${at}: not an object`);
-  const to2 = toAddress(raw.to, `${at}.to`);
-  if (to2 === zeroAddress) {
-    throw usage2(`${at}.to: the zero address; use the Safe address to call the Safe itself`);
-  }
-  const value = typeof raw.value === "string" && WEI_RE.test(raw.value) ? BigInt(raw.value) : -1n;
-  if (value < 0n || value > maxUint256) {
-    throw usage2(`${at}.value: not a whole number of wei from 0 to 2^256 - 1, as a string`);
-  }
-  return { index, to: to2, value, ...parseBody(raw, at) };
-}
-function parseBatch(text) {
-  const file = parseJson(text);
-  if (!isObject(file)) throw usage2("the file is not a JSON object");
-  const { chainId, transactions, meta } = file;
-  if (typeof chainId !== "string" || !CHAIN_ID_RE.test(chainId)) {
-    throw usage2("chainId: not a chain ID as a string of digits");
-  }
-  if (!Array.isArray(transactions) || transactions.length < 1 || transactions.length > MAX_CALLS) {
-    throw usage2(`transactions: not an array of 1 to MAX_CALLS = ${MAX_CALLS} items`);
-  }
-  return {
-    chainId,
-    createdFromSafe: isObject(meta) ? meta.createdFromSafeAddress : void 0,
-    transactions: transactions.map(parseTx)
-  };
-}
-function integer(value) {
-  if (typeof value === "bigint") return value;
-  const text = typeof value === "string" ? value.replace(QUOTES_RE, "").trim() : "";
-  if (!INT_RE.test(text)) return null;
-  return text.startsWith("-") ? -BigInt(text.slice(1)) : BigInt(text);
-}
-function toInt(value, type2, at) {
-  const n = integer(value);
-  if (n === null) throw usage2(`${at.path} (${type2}): not an integer, decimal or 0x hex`);
-  const signed = !type2.startsWith("u");
-  const bits = BigInt(type2.replace(/^u?int/, "")) - (signed ? 1n : 0n);
-  const [min, max] = [signed ? -(2n ** bits) : 0n, 2n ** bits - 1n];
-  if (n < min || n > max) throw usage2(`${at.path} (${type2}): ${n} is not in ${min} to ${max}`);
-  return n;
-}
-function toBool(value, at) {
-  if (typeof value === "boolean") return value;
-  const text = typeof value === "string" && !at.json ? value.trim().toLowerCase() : "";
-  const bool = BOOLS.get(text);
-  if (bool !== void 0) return bool;
-  throw usage2(`${at.path} (bool): ${at.json ? "in JSON, write true or false" : "not true or false"}`);
-}
-function toBytes5(value, type2, at) {
-  if (!isHex2(value)) throw usage2(`${at.path} (${type2}): not 0x and an even number of hex digits`);
-  const want = type2 === "bytes" ? null : Number(type2.slice("bytes".length));
-  if (want !== null && size(value) !== want) {
-    throw usage2(`${at.path} (${type2}): ${size(value)} bytes, not ${want}`);
-  }
-  return value;
-}
-function leaf(type2, value, at) {
-  if (/^u?int/.test(type2)) return toInt(value, type2, at);
-  if (type2.startsWith("bytes")) return toBytes5(value, type2, at);
-  if (type2 === "address") return toAddress(value, `${at.path} (address)`);
-  if (type2 === "bool") return toBool(value, at);
-  if (typeof value !== "string") throw usage2(`${at.path} (string): not a string`);
-  return value;
-}
-function splitList(text) {
-  const inner = text.slice(1, -1);
-  if (inner.trim() === "") return [];
-  const items = [];
-  let [depth, start] = [0, 0];
-  for (let i = 0; i < inner.length; i++) {
-    const c = inner.charAt(i);
-    if (c === "[") depth++;
-    else if (c === "]") depth--;
-    else if (c === "," && depth === 0) {
-      items.push(inner.slice(start, i));
-      start = i + 1;
-    }
-  }
-  items.push(inner.slice(start));
-  return items.map((item) => item.replace(QUOTES_RE, "").trim());
-}
-function listItems(value, at) {
-  if (at.json) return Array.isArray(value) ? value : null;
-  const text = typeof value === "string" ? value.trim() : "";
-  return text.startsWith("[") && text.endsWith("]") ? splitList(text) : null;
-}
-function convertArray(element, length, value, at) {
-  const type2 = `${element.type}[${length}]`;
-  const items = listItems(value, at);
-  if (items === null) throw usage2(`${at.path} (${type2}): not an array`);
-  if (length !== "" && items.length !== Number(length)) {
-    throw usage2(`${at.path} (${type2}): ${items.length} items, not ${length}`);
-  }
-  return items.map((item, k) => convert(element, item, { ...at, path: `${at.path}[${k}]` }));
-}
-function convertTuple(components, value, at) {
-  if (Array.isArray(value) && value.length === components.length) {
-    return components.map((c, k) => convert(c, value[k], { ...at, path: `${at.path}[${k}]` }));
-  }
-  if (!isObject(value)) {
-    throw usage2(`${at.path} (tuple): not a JSON array of ${components.length} values or an object`);
-  }
-  return components.map((c, k) => {
-    if (c.name === "" || !Object.hasOwn(value, c.name)) {
-      throw usage2(`${at.path} (tuple): no value for component ${c.name || k}`);
-    }
-    return convert(c, value[c.name], { ...at, path: `${at.path}.${c.name}` });
-  });
-}
-function convert(param, value, at) {
-  const array = ARRAY_RE.exec(param.type);
-  if (array !== null) {
-    return convertArray({ ...param, type: array[1] ?? "" }, array[2] ?? "", value, at);
-  }
-  if (param.type === "tuple") return convertTuple(param.components ?? [], value, at);
-  return leaf(param.type, value, at);
-}
-function parseExact(text) {
-  try {
-    return JSON.parse(text, (_key, value, context) => typeof value === "number" && INT_RE.test(context?.source ?? "") ? BigInt(context?.source ?? "") : value);
-  } catch {
-    return void 0;
-  }
-}
-function argValue(param, text, path) {
-  const base2 = param.type.replace(DIMS_RE, "");
-  const json = base2 === "tuple" || base2 === "string" && param.type !== "string";
-  if (!json) return convert(param, text, { path, json });
-  const parsed2 = parseExact(text);
-  if (parsed2 === void 0) throw usage2(`${path} (${param.type}): not valid JSON`);
-  return convert(param, parsed2, { path, json });
-}
-function encodeCall(tx) {
-  const { to: to2, value } = tx;
-  if ("data" in tx) return { to: to2, value, data: lowerHex(tx.data), method: null, args: null };
-  const { name, inputs, payable } = tx.method;
-  const args = inputs.map((p, j) => {
-    const key = p.name || String(j);
-    const path = `transactions[${tx.index}].contractInputsValues.${quote(key)}`;
-    return { name: p.name, type: p.type, value: argValue(p, tx.values.get(key) ?? "", path) };
-  });
-  const abi = [{
-    type: "function",
-    name,
-    inputs,
-    outputs: [],
-    stateMutability: payable ? "payable" : "nonpayable"
-  }];
-  const data = NO_CALLDATA.has(name) ? "0x" : encodeFunctionData({ abi, functionName: name, args: args.map((a) => a.value) });
-  return { to: to2, value, data: lowerHex(data), method: name, args };
-}
-function multiSendData(calls) {
-  const packed = calls.map((c) => concat([
-    OPERATION_CALL,
-    c.to,
-    toHex(c.value, { size: 32 }),
-    toHex(size(c.data), { size: 32 }),
-    c.data
-  ]));
-  return lowerHex(encodeFunctionData({
-    abi: MULTISEND_ABI,
-    functionName: "multiSend",
-    args: [concat(packed)]
-  }));
-}
-function toSafeTx(calls, multiSend) {
-  const [first, ...rest] = calls;
-  if (first === void 0) throw new Error("toSafeTx needs at least one call");
-  if (rest.length === 0) {
-    return { to: first.to, value: first.value, data: first.data, operation: 0 };
-  }
-  if (multiSend === null) throw new Error("several calls need a MultiSendCallOnly address");
-  return { to: multiSend, value: 0n, data: multiSendData(calls), operation: 1 };
-}
-async function readSource(path) {
-  const source = path === "-" ? process.stdin : createReadStream(path);
-  const chunks = [];
-  let bytes = 0;
-  try {
-    for await (const chunk of source) {
-      bytes += chunk.byteLength;
-      if (bytes > MAX_FILE_BYTES) break;
-      chunks.push(chunk);
-    }
-    if (bytes <= MAX_FILE_BYTES) return UTF8.decode(Buffer.concat(chunks));
-  } catch (error) {
-    throw usage2(`--from-file: ${error instanceof Error ? error.message : String(error)}`);
-  }
-  throw usage2(`--from-file: over MAX_FILE_BYTES = ${MAX_FILE_BYTES}`);
-}
-function warnSafe(created, safe, io) {
-  if (!present(created)) return;
-  const shown = typeof created === "string" && ADDRESS_RE.test(created) ? created : null;
-  if (shown?.toLowerCase() === safe.toLowerCase()) return;
-  io.err(`safe: warning: meta.createdFromSafeAddress is ${shown ?? "not an address"}, not --safe ${safe}
-`);
-}
-async function findMultiSend(ep, chain, chainId, safe, signal) {
-  const id = BigInt(resultOf(
-    ep,
-    "eth_chainId",
-    await rpc(ep, "eth_chainId", [], signal),
-    QUANTITY_RE
-  ));
-  if (id !== BigInt(chainId)) {
-    throw refused2(`the RPC ${ep.host} serves chain ${id}, not ${chain} (${chainId})`);
-  }
-  const flavour = isZksyncSingleton(await readSingleton(ep, safe, { signal })) ? "zksync" : "evm";
-  const answer = await rpc(ep, "eth_call", [{ to: safe, data: VERSION_CALL }, "latest"], signal);
-  const version4 = versionOf(answer) ?? "";
-  const candidates = MULTISEND_CALL_ONLY[flavour].get(version4) ?? [];
-  for (const candidate of candidates) {
-    const code = resultOf(
-      ep,
-      "eth_getCode",
-      await rpc(ep, "eth_getCode", [candidate, "latest"], signal)
-    );
-    if (code !== "0x") return { address: candidate, version: version4, flavour };
-  }
-  const why = candidates.length === 0 ? `known versions ${[...MULTISEND_CALL_ONLY[flavour].keys()].join(", ")}` : `no code at ${candidates.join(", ")}`;
-  throw refused2(`no MultiSendCallOnly for a Safe ${quote(version4)} of the ${flavour} flavour on ${chain}: ${why}`);
-}
-function callText(call3) {
-  if (call3.args === null) return `data ${call3.data}`;
-  const args = call3.args.map(({ name, type: type2, value }) => {
-    const shown = typeof value === "object" || type2 === "string" ? JSON.stringify(value, (_key, v) => typeof v === "bigint" ? v.toString() : v) : String(value);
-    return name ? `${name}: ${shown}` : shown;
-  });
-  return `${String(call3.method)}(${args.join(", ")})`;
-}
-async function buildOn(batch, on, io) {
-  const { chain, chainId, safe } = on;
-  if (batch.chainId !== String(chainId)) {
-    throw refused2(`the file is for chain ${batch.chainId}, not ${chain} (${chainId}). Nothing was built.`);
-  }
-  warnSafe(batch.createdFromSafe, safe, io);
-  const calls = batch.transactions.map(encodeCall);
-  const msco = calls.length === 1 ? null : await on.find();
-  return { chain, chainId, safe, calls, msco, safeTx: toSafeTx(calls, msco?.address ?? null) };
-}
-async function build(values, io, configUrl = CONFIG_URL) {
-  const chain = option(values, "chain") ?? "";
-  const chainId = chainIdOf(chain);
-  const safe = address(values, "safe");
-  const ep = rpcOption(values);
-  const batch = parseBatch(await readSource(option(values, "from-file") ?? ""));
-  const find2 = async () => findMultiSend(ep ?? await publicRpc(chainId, configUrl), chain, chainId, safe);
-  return summary(await buildOn(batch, { chain, chainId, safe, find: find2 }, io));
-}
-function summary({ chain, chainId, safe, calls, msco, safeTx }) {
-  const via = msco === null ? "" : ` (MultiSendCallOnly ${msco.version}, ${msco.flavour} flavour)`;
-  return {
-    data: { chain, chainId, safe, calls, multiSend: msco?.address ?? null, safeTx },
-    text: [
-      `Safe ${safe} on ${chain} (${chainId}), ${calls.length} call(s):`,
-      ...calls.map((c, i) => `${i + 1}. to ${c.to}, value ${c.value} wei: ${callText(c)}`),
-      `Safe transaction: to ${safeTx.to}${via}, value ${safeTx.value} wei, operation ${safeTx.operation} (${OPERATIONS[safeTx.operation]})`,
-      `Data: ${safeTx.data}`
-    ]
-  };
-}
-var BUILD = {
-  name: "tx build",
-  writes: false,
-  summary: "Build one Safe transaction from a Transaction Builder JSON file; several calls become a MultiSendCallOnly batch.",
-  options: {
-    chain: { type: "string", required: true, description: "The chain slug, for example sep." },
-    safe: { type: "string", required: true, description: "The Safe address." },
-    "from-file": {
-      type: "string",
-      required: true,
-      description: "The Transaction Builder JSON file; - reads stdin."
-    },
-    "rpc-url": { type: "string", description: "The JSON-RPC URL to find MultiSendCallOnly (default: the public RPC of the chain in the Safe Config Service)." }
+var SELECTOR = toFunctionSelector(MULTISEND_ABI[0]);
+var NOT_EXACT = "the calldata is not the exact ABI encoding of multiSend(bytes)";
+var UNLIMITED_MIN = 2n ** 255n;
+var PERMIT2_UNLIMITED_MIN = 2n ** 159n;
+var PERMIT2 = "0x000000000022d473030f116ddee9f6b43ac78ba3";
+var SELF = "calls the Safe itself: it can change the owners, the threshold, the modules, the guard, the fallback handler or the singleton";
+var field = (hex, at, bytes) => hex.slice(2 * at, 2 * (at + bytes));
+var word2 = (hex, i) => BigInt(`0x${field(hex, 4 + 32 * i, 32)}`);
+var wordAddress = (hex, i) => getAddress(`0x${field(hex, 16 + 32 * i, 20)}`);
+var selector = (signature) => toFunctionSelector(signature).slice(2);
+var isPlain = (c) => c.operation === 0 && c.data === "0x";
+var RISKS = {
+  [selector("function approve(address spender, uint256 amount)")]: {
+    bytes: 68,
+    text: (token, hex) => word2(hex, 1) < UNLIMITED_MIN ? null : `approves ${wordAddress(hex, 0)} for an unlimited amount of ${token}`
   },
-  run: (values, ctx) => build(values, ctx.io)
+  [selector("function increaseAllowance(address spender, uint256 addedValue)")]: {
+    bytes: 68,
+    text: (token, hex) => word2(hex, 1) < UNLIMITED_MIN ? null : `raises the allowance of ${wordAddress(hex, 0)} by an unlimited amount of ${token}`
+  },
+  [selector("function setApprovalForAll(address operator, bool approved)")]: {
+    bytes: 68,
+    text: (token, hex) => word2(hex, 1) === 0n ? null : `approves ${wordAddress(hex, 0)} for all tokens of ${token}`
+  },
+  [selector("function approve(address, address, uint160, uint48)")]: {
+    bytes: 132,
+    text: (to2, hex) => {
+      const unlimited = to2.toLowerCase() === PERMIT2 && word2(hex, 2) >= PERMIT2_UNLIMITED_MIN;
+      return unlimited ? `approves ${wordAddress(hex, 1)} through Permit2 for an unlimited amount of ${wordAddress(hex, 0)}` : null;
+    }
+  }
 };
-
-// src/export.ts
-import { randomUUID as randomUUID2 } from "node:crypto";
-import {
-  closeSync as closeSync2,
-  fchmodSync as fchmodSync2,
-  fsyncSync as fsyncSync2,
-  linkSync,
-  lstatSync as lstatSync2,
-  openSync as openSync2,
-  rmSync as rmSync2,
-  statSync as statSync2,
-  writeFileSync as writeFileSync2
-} from "node:fs";
-import { basename, dirname as dirname2, join as join2, resolve as resolve2 } from "node:path";
+function packedCalls(data) {
+  const lower = data.toLowerCase();
+  if (lower.slice(0, 10) !== SELECTOR) {
+    return { error: `the calldata starts with ${data.slice(0, 10)}, not the multiSend(bytes) selector ${SELECTOR}` };
+  }
+  try {
+    const [packed] = decodeFunctionData({ abi: MULTISEND_ABI, data: lower }).args;
+    const again = encodeFunctionData({
+      abi: MULTISEND_ABI,
+      functionName: "multiSend",
+      args: [packed]
+    });
+    if (again === lower) return { packed: packed.slice(2) };
+  } catch {
+  }
+  return { error: NOT_EXACT };
+}
+function readCall(hex, at, index) {
+  const left = hex.length / 2 - at;
+  if (left < CALL_HEAD_BYTES) {
+    return { error: `call ${index} is cut short: ${left} of the ${CALL_HEAD_BYTES} bytes of operation, to, value and data length` };
+  }
+  const operation = Number.parseInt(field(hex, at, 1), 16);
+  if (operation > 1) return { error: `call ${index} has operation ${operation}, not 0 or 1` };
+  const size4 = BigInt(`0x${field(hex, at + 53, 32)}`);
+  if (size4 > BigInt(left - CALL_HEAD_BYTES)) {
+    return { error: `call ${index} has a data length of ${size4} bytes, past the end of the batch` };
+  }
+  const start = at + CALL_HEAD_BYTES;
+  const end = start + Number(size4);
+  return { end, call: {
+    operation,
+    to: getAddress(`0x${field(hex, at + 1, 20)}`),
+    value: BigInt(`0x${field(hex, at + 21, 32)}`),
+    data: `0x${hex.slice(2 * start, 2 * end)}`
+  } };
+}
+function decodeBatch(data) {
+  const arg = packedCalls(data);
+  if ("error" in arg) return arg;
+  const calls = [];
+  for (let at = 0; at < arg.packed.length / 2; ) {
+    if (calls.length === BATCH_CALLS_MAX) {
+      return { error: `more than BATCH_CALLS_MAX = ${BATCH_CALLS_MAX} calls` };
+    }
+    const step2 = readCall(arg.packed, at, calls.length + 1);
+    if ("error" in step2) return step2;
+    calls.push(step2.call);
+    at = step2.end;
+  }
+  return { calls };
+}
+function trustedRole(to2, trusted) {
+  const found = trusted.find((t) => t.address.toLowerCase() === to2.toLowerCase());
+  return found === void 0 ? null : `${found.role} ${found.address} of the Safe`;
+}
+function callChanges(call3, index, safe, trusted) {
+  const at = `call ${index} of the batch`;
+  const self = call3.to.toLowerCase() === safe.toLowerCase() || call3.to === zeroAddress;
+  const role = trustedRole(call3.to, trusted);
+  return [
+    ...self && !isPlain(call3) ? [`${at} calls the Safe itself`] : [],
+    ...role === null ? [] : [`${at} calls ${role}`],
+    ...call3.operation === 1 ? [`${at} is a delegatecall to ${call3.to}`] : []
+  ];
+}
+function safeChanges(tx, safe, trusted) {
+  const role = trustedRole(tx.to, trusted);
+  const reasons = [
+    ...tx.to.toLowerCase() === safe.toLowerCase() && !isPlain(tx) ? [SELF] : [],
+    ...role === null ? [] : [`calls ${role}`]
+  ];
+  if (tx.operation === 0) return reasons;
+  if (!BATCH_CONTRACTS.has(tx.to.toLowerCase())) {
+    return [...reasons, `delegatecall to ${tx.to}, which is not an official MultiSend: that code runs as the Safe and can change it`];
+  }
+  const decoded = decodeBatch(tx.data);
+  if ("error" in decoded) return [...reasons, `the batch does not decode: ${decoded.error}`];
+  return [
+    ...reasons,
+    ...decoded.calls.flatMap((call3, i) => callChanges(call3, i + 1, safe, trusted))
+  ];
+}
+function batchNote(tx) {
+  const contract = tx.operation === 1 ? BATCH_CONTRACTS.get(tx.to.toLowerCase()) : void 0;
+  if (contract === void 0) return null;
+  const decoded = decodeBatch(tx.data);
+  if ("error" in decoded) return null;
+  const n = decoded.calls.length;
+  return `batch of ${n} call${n === 1 ? "" : "s"} through ${contract.name} ${contract.version}`;
+}
+function riskOf(to2, data) {
+  const hex = data.slice(2).toLowerCase();
+  const risk = RISKS[hex.slice(0, 8)];
+  if (risk === void 0 || hex.length < 2 * risk.bytes) return null;
+  return risk.text(to2, hex);
+}
+function risks(tx) {
+  if (tx.operation === 0) {
+    const risk = riskOf(tx.to, tx.data);
+    return risk === null ? [] : [`the transaction ${risk}`];
+  }
+  const decoded = BATCH_CONTRACTS.has(tx.to.toLowerCase()) ? decodeBatch(tx.data) : null;
+  if (decoded === null || "error" in decoded) return [];
+  return decoded.calls.flatMap((call3, i) => {
+    const risk = call3.operation === 0 ? riskOf(call3.to, call3.data) : null;
+    return risk === null ? [] : [`call ${i + 1} ${risk}`];
+  });
+}
+var wordHex = (hex, i) => `0x${field(hex, 4 + 32 * i, 32)}`;
+var ADMIN_RISKS = {
+  [selector("function upgradeTo(address newImplementation)")]: {
+    bytes: 36,
+    text: (to2, hex) => `upgrades proxy ${to2} to implementation ${wordAddress(hex, 0)}`
+  },
+  [selector("function upgradeToAndCall(address newImplementation, bytes data)")]: {
+    bytes: 68,
+    text: (to2, hex) => `upgrades proxy ${to2} to implementation ${wordAddress(hex, 0)} and executes init calldata`
+  },
+  [selector("function transferOwnership(address newOwner)")]: {
+    bytes: 36,
+    text: (to2, hex) => `transfers ownership of ${to2} to ${wordAddress(hex, 0)}`
+  },
+  [selector("function renounceOwnership()")]: {
+    bytes: 4,
+    text: (to2) => `renounces ownership of ${to2}`
+  },
+  [selector("function grantRole(bytes32 role, address account)")]: {
+    bytes: 68,
+    text: (to2, hex) => `grants role ${wordHex(hex, 0)} on ${to2} to ${wordAddress(hex, 1)}`
+  },
+  [selector("function revokeRole(bytes32 role, address account)")]: {
+    bytes: 68,
+    text: (to2, hex) => `revokes role ${wordHex(hex, 0)} on ${to2} from ${wordAddress(hex, 1)}`
+  }
+};
+function adminRiskOf(to2, data) {
+  const hex = data.slice(2).toLowerCase();
+  const risk = ADMIN_RISKS[hex.slice(0, 8)];
+  if (risk === void 0 || hex.length < 2 * risk.bytes) return null;
+  return risk.text(to2, hex);
+}
+function adminRisks(tx) {
+  if (tx.operation === 0) {
+    const risk = adminRiskOf(tx.to, tx.data);
+    return risk === null ? [] : [`the transaction ${risk}`];
+  }
+  const decoded = BATCH_CONTRACTS.has(tx.to.toLowerCase()) ? decodeBatch(tx.data) : null;
+  if (decoded === null || "error" in decoded) return [];
+  return decoded.calls.flatMap((call3, i) => {
+    const risk = call3.operation === 0 ? adminRiskOf(call3.to, call3.data) : null;
+    return risk === null ? [] : [`call ${i + 1} ${risk}`];
+  });
+}
+var SEL_TRANSFER = selector("function transfer(address to, uint256 value)");
+var SEL_TRANSFER_FROM = selector(
+  "function transferFrom(address from, address to, uint256 value)"
+);
+var SEL_APPROVE = selector("function approve(address spender, uint256 value)");
 
 // node_modules/viem/_esm/chains/index.js
 var chains_exports = {};
@@ -41367,8 +42622,8 @@ async function estimateGas2(client, args) {
       gasLimit: BigInt(gasLimit),
       priorityFeePerGas: BigInt(priorityFeePerGas)
     };
-  } catch (err) {
-    throw getCallError(err, {
+  } catch (err2) {
+    throw getCallError(err2, {
       ...args,
       account,
       chain: client.chain
@@ -49596,7 +50851,7 @@ function isEmpty2(data) {
 // node_modules/viem/_esm/tempo/chainConfig.js
 init_Transaction3();
 var expiringNonceExpiry = 270;
-var serializeTransaction6 = ((transaction, signature) => serialize5(transaction, signature));
+var serializeTransaction6 = ((transaction, signature) => serialize6(transaction, signature));
 var chainConfig5 = {
   blockTime: 1e3,
   extendSchema: extendSchema(),
@@ -49623,8 +50878,8 @@ var chainConfig5 = {
     async (r, { client, error, phase }) => {
       const request = r;
       if (phase === "afterFillTransactionError") {
-        const refused5 = error instanceof BaseError2 && error.walk((cause) => cause.details?.includes("KeyAlreadyExists"));
-        const pending2 = refused5 ? await getPending(request) : void 0;
+        const refused9 = error instanceof BaseError2 && error.walk((cause) => cause.details?.includes("KeyAlreadyExists"));
+        const pending2 = refused9 ? await getPending(request) : void 0;
         if (!pending2)
           return void 0;
         await pending2.manager.remove(pending2.key);
@@ -53101,287 +54356,9 @@ var zoraTestnet = /* @__PURE__ */ defineChain({
   testnet: true
 });
 
-// src/http.ts
-import { setTimeout as sleep2 } from "node:timers/promises";
-var API = "https://api.safe.global";
-var MAX_ATTEMPTS2 = 3;
-var MAX_RETRY_AFTER_S = 30;
-var BACKOFF_BASE_MS2 = 1e3;
-var MAX_JITTER_MS2 = 999;
-var MIN_GAP_MS = 200;
-var TIMEOUT_MS2 = 6e4;
-var MAX_BODY_BYTES2 = 10 * 1024 * 1024;
-var METHODS = /* @__PURE__ */ new Set(["GET", "POST", "PUT", "PATCH", "DELETE"]);
-var CHAIN_RE = /^[a-z0-9_-]+$/;
-var PATH_RE = /^(\/decoder|\/queue)?\/api\/v[0-9]+\/[^\s\p{Cc}]*$/u;
-var DOT_SEGMENT_RE = /\/(\.|%2[eE]){1,2}\//;
-var ENCODED_SEPARATOR_RE = /%2[fF]|%5[cC]|\\/;
-var SERVICE_URL_RE = /^https?:\/\/[^\s\p{Cc}?#]+$/u;
-var DIGITS_RE = /^[0-9]+$/;
-var HTTP_DATE_RE = /^[A-Z][a-z]{2}, \d{2} [A-Z][a-z]{2} \d{4} \d{2}:\d{2}:\d{2} GMT$/;
-var MONTHLY_QUOTA_RE = /monthly quota/i;
-var RETRY_ON_GET = /* @__PURE__ */ new Set([502, 503, 504]);
-var LIMIT_HEADERS = [
-  "Retry-After",
-  "X-RateLimit-Limit",
-  "X-RateLimit-Remaining",
-  "X-RateLimit-Reset"
-];
-var missingKey = () => [
-  "SAFE_API_KEY is not set. The hosted Safe Transaction Service needs an API key.",
-  "  1. Create a key at https://developer.safe.global (API Keys section).",
-  "  2. Export it in the environment, never as an argument: export SAFE_API_KEY=<your key>",
-  `     Or save it with safe init: the config ${configPath()} has no API key.`,
-  "  For a self-hosted service, set SAFE_TX_SERVICE_URL instead."
-];
-var STILL_WORKS = "Still works: Safe{Wallet}, where owners review, confirm and execute. Do not retry in a loop.";
-var note = (line) => void process.stderr.write(`safe: ${escapeUnsafe(line, false)}
-`);
-function apiKey() {
-  const key = process.env.SAFE_API_KEY;
-  return key !== void 0 && key !== "" ? key : config().apiKey;
-}
-var usage3 = (message) => new CliError("usage", message);
-var aborted = (p) => new CliError("network_error", `${p.line} -> aborted: ${describe2(p.signal?.reason)}`);
-var monthlyQuota = (keySent, body) => keySent && MONTHLY_QUOTA_RE.test(typeof body === "string" ? body : JSON.stringify(body));
-function checkRequest(chain, method, path, body) {
-  if (!CHAIN_RE.test(chain)) throw usage3(`invalid chain slug: ${chain}`);
-  if (!METHODS.has(method)) throw usage3(`invalid method: ${method}`);
-  if (!PATH_RE.test(path)) {
-    throw usage3("invalid path: /api/vN/... with no spaces or control characters");
-  }
-  const route = path.replace(/[?#].*/s, "");
-  if (DOT_SEGMENT_RE.test(`${route}/`)) {
-    throw usage3("invalid path: a . or .. segment (also %2e) would send the request to another endpoint");
-  }
-  if (ENCODED_SEPARATOR_RE.test(route)) {
-    throw usage3("invalid path: an encoded slash or a backslash (%2f, %5c) could hide a . or .. segment");
-  }
-  if (method === "GET" && body !== void 0) throw usage3("GET takes no body");
-}
-function serviceUrl(name, value) {
-  const url = URL.parse(value);
-  if (!SERVICE_URL_RE.test(value) || !url?.host || url.username || url.password) {
-    throw usage3(`${name} must be an http(s):// URL with a host and no user name, password, query, fragment, spaces or control characters`);
-  }
-  return value.replace(/\/$/, "");
-}
-function hosted(chain, path, queueUrl) {
-  if (queueUrl) {
-    throw usage3("SAFE_QUEUE_SERVICE_URL works only together with SAFE_TX_SERVICE_URL: set both or neither.");
-  }
-  const key = apiKey();
-  if (!key) throw usage3(missingKey());
-  if (!TOKEN_RE.test(key)) throw usage3("SAFE_API_KEY is not a valid bearer token");
-  const service = /^\/(decoder|queue)\//.test(path) ? "" : `/tx-service/${chain}`;
-  return { url: `${API}${service}${path}`, key };
-}
-function target(chain, path) {
-  const { SAFE_TX_SERVICE_URL: txUrl, SAFE_QUEUE_SERVICE_URL: queueUrl } = process.env;
-  if (!txUrl) return hosted(chain, path, queueUrl);
-  if (path.startsWith("/decoder/")) {
-    throw usage3("The decoder is hosted only: unset SAFE_TX_SERVICE_URL.");
-  }
-  let url = `${serviceUrl("SAFE_TX_SERVICE_URL", txUrl)}${path}`;
-  if (path.startsWith("/queue/")) {
-    if (!queueUrl) {
-      throw usage3("SAFE_TX_SERVICE_URL is set: set SAFE_QUEUE_SERVICE_URL to the Safe Queue Service too.");
-    }
-    url = `${serviceUrl("SAFE_QUEUE_SERVICE_URL", queueUrl)}${path.slice("/queue".length)}`;
-  }
-  if (process.env.SAFE_API_KEY) note("SAFE_TX_SERVICE_URL is set: SAFE_API_KEY is not sent.");
-  return { url, key: null };
-}
-function serialize6(body) {
-  if (body === void 0) return void 0;
-  let text;
-  try {
-    text = JSON.stringify(body);
-  } catch (error) {
-    throw usage3(`body is not valid JSON: ${describe2(error)}`);
-  }
-  if (typeof text !== "string") throw usage3(`body is not valid JSON: a ${typeof body}`);
-  return text;
-}
-function prepare(chain, method, path, body) {
-  checkRequest(chain, method, path, body);
-  const { url, key } = target(chain, path);
-  const payload = serialize6(body);
-  const test = process.env.SAFE_AGENT_SKILL_TEST === "1";
-  const headers = { "User-Agent": identity(APP, test).userAgent, Accept: "application/json" };
-  if (payload !== void 0) headers["Content-Type"] = "application/json";
-  if (key !== null) headers.Authorization = `Bearer ${key}`;
-  const init2 = { method, headers, body: payload, redirect: "manual" };
-  return { line: `${chain} ${method} ${path}`, method, url, init: init2, keySent: key !== null };
-}
-async function readText2(body) {
-  const decoder3 = new TextDecoder();
-  let text = "";
-  let size4 = 0;
-  for await (const chunk of body ?? []) {
-    size4 += chunk.byteLength;
-    if (size4 > MAX_BODY_BYTES2) return null;
-    text += decoder3.decode(chunk, { stream: true });
-  }
-  return text + decoder3.decode();
-}
-var blockedPort = (error) => error instanceof TypeError && error.cause instanceof Error && error.cause.message === "bad port";
-function noteStatus(line, status2, headers) {
-  const left = headers.get("x-ratelimit-remaining");
-  const limit = headers.get("x-ratelimit-limit") ?? "";
-  note(`${line} -> ${status2}${left ? ` (rate limit: ${left} of ${limit} left)` : ""}`);
-  const warning = headers.get("x-ratelimit-warning");
-  if (warning) note(`X-RateLimit-Warning: ${warning}`);
-}
-async function send(p) {
-  try {
-    const timeout = AbortSignal.timeout(TIMEOUT_MS2);
-    const signal = p.signal ? AbortSignal.any([timeout, p.signal]) : timeout;
-    const response = await fetch(p.url, { ...p.init, signal });
-    const text = await readText2(response.body);
-    if (text === null) {
-      noteStatus(p.line, response.status, response.headers);
-      return { fatal: new CliError("server_error", `${p.line} -> ${response.status}: the response body is over MAX_BODY_BYTES = ${MAX_BODY_BYTES2} bytes; the rest was not read`) };
-    }
-    return { status: response.status, headers: response.headers, body: parseBody2(text) };
-  } catch (error) {
-    if (!blockedPort(error)) return { error };
-    return { fatal: usage3(`${p.line} -> fetch rejected the URL; nothing was sent: bad port`) };
-  }
-}
-var lane = Promise.resolve();
-var laneFreeAt = 0;
-function paced(p) {
-  const turn = lane.then(async () => {
-    while (performance.now() < laneFreeAt) await sleep2(Math.ceil(laneFreeAt - performance.now()));
-    if (p.signal?.aborted) return { fatal: aborted(p) };
-    const outcome = await send(p);
-    laneFreeAt = performance.now() + MIN_GAP_MS;
-    return outcome;
-  });
-  lane = turn;
-  if (p.signal === void 0) return turn;
-  return raceAbort(turn, p.signal).catch(() => ({ fatal: aborted(p) }));
-}
-function retryable(method, outcome, keySent) {
-  if ("fatal" in outcome) return false;
-  if ("error" in outcome) return method === "GET";
-  if (outcome.status === 429) return !monthlyQuota(keySent, outcome.body);
-  return method === "GET" && RETRY_ON_GET.has(outcome.status);
-}
-function retryAfterS(headers) {
-  const value = headers.get("retry-after") ?? "";
-  if (DIGITS_RE.test(value)) return Number(value);
-  const at = Date.parse(value);
-  if (!HTTP_DATE_RE.test(value) || Number.isNaN(at)) return null;
-  return Math.max(Math.ceil((at - Date.now()) / 1e3), 0);
-}
-function nextWait(p, outcome, attempt) {
-  if (attempt >= MAX_ATTEMPTS2 || !retryable(p.method, outcome, p.keySent)) return null;
-  const seconds = "headers" in outcome ? retryAfterS(outcome.headers) : null;
-  if (seconds === null) {
-    const ms = 2 ** (attempt - 1) * BACKOFF_BASE_MS2 + Math.floor(Math.random() * (MAX_JITTER_MS2 + 1));
-    return { ms, text: (ms / 1e3).toFixed(3) };
-  }
-  return seconds <= MAX_RETRY_AFTER_S ? { ms: seconds * 1e3, text: String(seconds) } : null;
-}
-function describe2(error) {
-  if (!(error instanceof Error)) return String(error);
-  if (!(error.cause instanceof Error)) return error.message;
-  return `${error.message}: ${causeText(error.cause)}`;
-}
-function causeText(cause) {
-  if (cause.message) return cause.message;
-  const errors = cause instanceof AggregateError ? cause.errors : [];
-  const messages3 = errors.map((e) => e instanceof Error ? e.message : String(e));
-  return messages3.join("; ") || ("code" in cause ? String(cause.code) : cause.name);
-}
-function parseBody2(text) {
-  if (text === "") return null;
-  try {
-    return JSON.parse(text);
-  } catch {
-    return text;
-  }
-}
-function settle3(p, outcome, attempts2) {
-  if ("fatal" in outcome) throw outcome.fatal;
-  if ("error" in outcome) {
-    throw new CliError(
-      "network_error",
-      `${p.line} -> network error after ${attempts2} attempt(s): ${describe2(outcome.error)}`
-    );
-  }
-  const { status: status2, headers, body } = outcome;
-  noteStatus(p.line, status2, headers);
-  return { status: status2, headers, body, attempts: attempts2, keySent: p.keySent };
-}
-async function call2(chain, method, path, body, signal) {
-  const p = { ...prepare(chain, method, path, body), signal };
-  for (let attempt = 1; ; attempt++) {
-    const outcome = await paced(p);
-    const wait = nextWait(p, outcome, attempt);
-    if (wait === null) return settle3(p, outcome, attempt);
-    note(`${p.line} -> ${"status" in outcome ? outcome.status : "network error"}; retry in ${wait.text}s`);
-    if ("status" in outcome && outcome.status === 429) {
-      laneFreeAt = Math.max(laneFreeAt, performance.now() + wait.ms);
-    }
-    await sleep2(wait.ms, void 0, { signal }).catch(() => Promise.reject(aborted(p)));
-  }
-}
-function utcIn(seconds) {
-  const at = new Date((Math.ceil(Date.now() / 1e3) + seconds) * 1e3);
-  return Number.isNaN(at.getTime()) ? "out of range" : at.toISOString().replace(".000Z", "Z");
-}
-function limitLines(headers) {
-  const lines = LIMIT_HEADERS.flatMap((name) => {
-    const value = headers.get(name);
-    return value ? [`${name}: ${value}`] : [];
-  });
-  const retryAfter = retryAfterS(headers);
-  const reset = headers.get("x-ratelimit-reset") ?? "";
-  const resets = DIGITS_RE.test(reset);
-  if (retryAfter !== null) lines.push(`Retry after ${retryAfter}s (${utcIn(retryAfter)}).`);
-  if (resets) lines.push(`The rate limit resets in ${reset}s (${utcIn(Number(reset))}).`);
-  if (retryAfter === null && !resets) lines.push("The response gives no reset time.");
-  return lines;
-}
-function tooManyRequests(reply) {
-  const monthly = monthlyQuota(reply.keySent, reply.body);
-  const what = monthly ? "the monthly quota of the Safe API account is used up." : "rate limited.";
-  const lines = [
-    `429 Too Many Requests after ${reply.attempts} attempt(s): ${what}`,
-    ...limitLines(reply.headers),
-    STILL_WORKS
-  ];
-  return new CliError(monthly ? "quota_exhausted" : "rate_limited", lines);
-}
-var KEY_OR_CHAIN = { code: "rejected", hint: "Check SAFE_API_KEY and the chain slug." };
-var BY_STATUS = {
-  401: KEY_OR_CHAIN,
-  403: KEY_OR_CHAIN,
-  404: { code: "rejected", hint: "Not found: unknown address, chain slug or selector." }
-};
-var BY_CLASS = {
-  3: { code: "rejected", hint: "Redirected: check the trailing slash (Transaction Service paths end with /, Queue Service paths do not)." },
-  4: { code: "rejected", hint: "Rejected: the response body says why." }
-};
-var SERVER_ERROR = { code: "server_error", hint: "Server error." };
-function failure(reply) {
-  const status2 = reply.status;
-  if (status2 >= 200 && status2 < 300) return null;
-  if (status2 === 429) return tooManyRequests(reply);
-  const rule = BY_STATUS[status2] ?? BY_CLASS[Math.floor(status2 / 100)] ?? SERVER_ERROR;
-  return new CliError(rule.code, `HTTP ${status2} after ${reply.attempts} attempt(s). ${hintOf(rule, reply)}`);
-}
-function hintOf(rule, reply) {
-  if (rule !== KEY_OR_CHAIN || !reply.keySent || process.env.SAFE_API_KEY) return rule.hint;
-  return `Check the API key of the config ${configPath()} (safe init) and the chain slug.`;
-}
-
 // src/owner.ts
 var SENTINEL = "0x0000000000000000000000000000000000000001";
-var ABI2 = parseAbi([
+var ABI = parseAbi([
   "function getOwners() view returns (address[])",
   "function getThreshold() view returns (uint256)",
   "function swapOwner(address prevOwner, address oldOwner, address newOwner)",
@@ -53391,12 +54368,12 @@ var ABI2 = parseAbi([
 ]);
 var KINDS = ["swap", "add", "remove"];
 var THRESHOLD_RE = /^[0-9]{1,9}$/;
-var FROM_1_3_02 = "tx owner supports Safe 1.3.0 and later";
+var FROM_1_3_0 = "tx owner supports Safe 1.3.0 and later";
 var DELEGATION = "0xef0100";
 var EVM_ERROR_RE = / -> (JSON-RPC error -32003: .+)$/;
 var usage4 = (message) => new CliError("usage", message);
 var refused3 = (message) => new CliError("refused", message);
-var unexpected2 = (ep, why) => new CliError("server_error", `${ep.host} eth_call: unexpected answer: ${why}`);
+var unexpected = (ep, why) => new CliError("server_error", `${ep.host} eth_call: unexpected answer: ${why}`);
 var prevLine = (prevOwner, owner) => `prevOwner: ${prevOwner} (${prevOwner === SENTINEL ? `the sentinel: ${owner} is the first owner` : `the owner before ${owner}`})`;
 function isFrom130(version4) {
   const match = VERSION_RE.exec(version4);
@@ -53407,7 +54384,7 @@ function isFrom130(version4) {
 function checkVersion(version4, where2) {
   if (version4 !== null && isFrom130(version4)) return version4;
   const shown = version4 === null ? "no readable VERSION()" : `Safe version ${quote(version4)}`;
-  throw refused3(`${where2} has ${shown}: ${FROM_1_3_02}`);
+  throw refused3(`${where2} has ${shown}: ${FROM_1_3_0}`);
 }
 async function callSafe(ep, at, name, data) {
   const notSafe = (why) => refused3(`${at.safe} on ${at.chain} is not a set-up Safe: ${name} failed (${why})`);
@@ -53423,21 +54400,21 @@ async function callSafe(ep, at, name, data) {
   return answer;
 }
 async function view(ep, at, name) {
-  const data = encodeFunctionData({ abi: ABI2, functionName: name });
+  const data = encodeFunctionData({ abi: ABI, functionName: name });
   return resultOf(ep, `eth_call ${name}()`, await callSafe(ep, at, `${name}()`, data));
 }
 function decode3(ep, owners, threshold) {
   try {
     return {
-      owners: decodeFunctionResult({ abi: ABI2, functionName: "getOwners", data: owners }),
+      owners: decodeFunctionResult({ abi: ABI, functionName: "getOwners", data: owners }),
       threshold: decodeFunctionResult({
-        abi: ABI2,
+        abi: ABI,
         functionName: "getThreshold",
         data: threshold
       })
     };
   } catch {
-    throw unexpected2(ep, "getOwners() or getThreshold() is not an ABI address[] or uint256");
+    throw unexpected(ep, "getOwners() or getThreshold() is not an ABI address[] or uint256");
   }
 }
 function brokenOwnerRule(owners, threshold) {
@@ -53453,7 +54430,7 @@ function brokenOwnerRule(owners, threshold) {
 }
 function checkState(ep, owners, threshold) {
   const rule = brokenOwnerRule(owners, threshold);
-  if (rule !== null) throw unexpected2(ep, rule);
+  if (rule !== null) throw unexpected(ep, rule);
   return Number(threshold);
 }
 async function readOwners(ep, chain, safe, deadline) {
@@ -53514,7 +54491,7 @@ function swapPlan(state, [oldOwner, newOwner]) {
   const { i, prevOwner } = locate(state, oldOwner);
   checkNew(state, newOwner);
   const data = encodeFunctionData({
-    abi: ABI2,
+    abi: ABI,
     functionName: "swapOwner",
     args: [prevOwner, oldOwner, newOwner]
   });
@@ -53533,7 +54510,7 @@ function addPlan(state, owner, threshold = state.threshold) {
   const owners = [owner, ...state.owners];
   checkThreshold(threshold, owners.length);
   const data = encodeFunctionData({
-    abi: ABI2,
+    abi: ABI,
     functionName: "addOwnerWithThreshold",
     args: [owner, BigInt(threshold)]
   });
@@ -53557,7 +54534,7 @@ function removePlan(state, owner, wanted) {
   checkThreshold(threshold, owners.length);
   const lowered = threshold < state.threshold && wanted === void 0 ? [`The threshold goes down from ${state.threshold} to ${threshold}: it cannot be above the ${owners.length} owner(s) left.`] : [];
   const data = encodeFunctionData({
-    abi: ABI2,
+    abi: ABI,
     functionName: "removeOwner",
     args: [prevOwner, owner, BigInt(threshold)]
   });
@@ -53577,7 +54554,7 @@ function thresholdPlan(state, threshold) {
     throw refused3(`the threshold is already ${threshold}: nothing to change`);
   }
   const data = encodeFunctionData({
-    abi: ABI2,
+    abi: ABI,
     functionName: "changeThreshold",
     args: [BigInt(threshold)]
   });
@@ -53634,7 +54611,7 @@ function thresholdOption(values) {
 function swapPair(values) {
   const parts = (option(values, "swap") ?? "").split(":");
   if (parts.length !== 2) throw usage4("--swap must be <old owner>:<new owner>");
-  return [address({ swap: parts[0] }, "swap"), address({ swap: parts[1] }, "swap")];
+  return [address2({ swap: parts[0] }, "swap"), address2({ swap: parts[1] }, "swap")];
 }
 function readChange(values) {
   const threshold = thresholdOption(values);
@@ -53644,15 +54621,15 @@ function readChange(values) {
     throw usage4("--threshold combines with --add or --remove, not with --swap");
   }
   if (kinds[0] === "swap") return { swap: swapPair(values) };
-  if (kinds[0] === "add") return { add: address(values, "add"), threshold };
-  if (kinds[0] === "remove") return { remove: address(values, "remove"), threshold };
+  if (kinds[0] === "add") return { add: address2(values, "add"), threshold };
+  if (kinds[0] === "remove") return { remove: address2(values, "remove"), threshold };
   if (threshold === void 0) throw usage4("give one of --swap, --add, --remove or --threshold");
   return { threshold };
 }
 async function ownerTx(values, configUrl = CONFIG_URL) {
   const chain = option(values, "chain") ?? "";
   const chainId = chainIdOf(chain);
-  const safe = address(values, "safe");
+  const safe = address2(values, "safe");
   const change2 = readChange(values);
   const ep = rpcOption(values) ?? await publicRpc(chainId, configUrl);
   const state = await readOwners(ep, chain, safe);
@@ -53703,10 +54680,10 @@ var MODULE_PAGE_SIZE = 10n;
 var SENTINEL2 = "0x0000000000000000000000000000000000000001";
 var GUARD_SLOT = "0x4a204f620c8c5ccdca3fd54d003badd85ba500436a431f0cbda4f558c93c34c8";
 var NOT_LISTED = "the chain is not in the chain list of the Safe Config Service";
-var WHOLE_RE = /^[0-9]{1,78}$/;
+var WHOLE_RE2 = /^[0-9]{1,78}$/;
 var BUILD_RE = /\+.*$/s;
 var REVERTED_RE = /execution reverted/i;
-var ABI3 = parseAbi([
+var ABI2 = parseAbi([
   "function VERSION() view returns (string)",
   "function getOwners() view returns (address[])",
   "function getThreshold() view returns (uint256)",
@@ -53715,16 +54692,16 @@ var ABI3 = parseAbi([
   "function getModules() view returns (address[])"
 ]);
 var CALLS = {
-  VERSION: encodeFunctionData({ abi: ABI3, functionName: "VERSION" }),
-  getOwners: encodeFunctionData({ abi: ABI3, functionName: "getOwners" }),
-  getThreshold: encodeFunctionData({ abi: ABI3, functionName: "getThreshold" }),
-  nonce: encodeFunctionData({ abi: ABI3, functionName: "nonce" }),
+  VERSION: encodeFunctionData({ abi: ABI2, functionName: "VERSION" }),
+  getOwners: encodeFunctionData({ abi: ABI2, functionName: "getOwners" }),
+  getThreshold: encodeFunctionData({ abi: ABI2, functionName: "getThreshold" }),
+  nonce: encodeFunctionData({ abi: ABI2, functionName: "nonce" }),
   getModulesPaginated: encodeFunctionData({
-    abi: ABI3,
+    abi: ABI2,
     functionName: "getModulesPaginated",
     args: [SENTINEL2, MODULE_PAGE_SIZE]
   }),
-  getModules: encodeFunctionData({ abi: ABI3, functionName: "getModules" })
+  getModules: encodeFunctionData({ abi: ABI2, functionName: "getModules" })
 };
 function callData(answer) {
   const data = "result" in answer ? answer.result : void 0;
@@ -53756,19 +54733,19 @@ function paginated(version4) {
 function readModules(r, version4, start = SENTINEL2) {
   if (paginated(version4)) {
     const call3 = start === SENTINEL2 ? void 0 : encodeFunctionData({
-      abi: ABI3,
+      abi: ABI2,
       functionName: "getModulesPaginated",
       args: [start, MODULE_PAGE_SIZE]
     });
-    return must(r, "getModulesPaginated", (data) => decodeFunctionResult({ abi: ABI3, functionName: "getModulesPaginated", data }), call3);
+    return must(r, "getModulesPaginated", (data) => decodeFunctionResult({ abi: ABI2, functionName: "getModulesPaginated", data }), call3);
   }
-  return must(r, "getModules", (data) => [decodeFunctionResult({ abi: ABI3, functionName: "getModules", data }), SENTINEL2]);
+  return must(r, "getModules", (data) => [decodeFunctionResult({ abi: ABI2, functionName: "getModules", data }), SENTINEL2]);
 }
 async function readState(r, version4) {
   const [owners, threshold, nonce2, singleton, guard2, [modules, next]] = await Promise.all([
-    must(r, "getOwners", (data) => decodeFunctionResult({ abi: ABI3, functionName: "getOwners", data })),
-    must(r, "getThreshold", (data) => decodeFunctionResult({ abi: ABI3, functionName: "getThreshold", data })),
-    must(r, "nonce", (data) => decodeFunctionResult({ abi: ABI3, functionName: "nonce", data })),
+    must(r, "getOwners", (data) => decodeFunctionResult({ abi: ABI2, functionName: "getOwners", data })),
+    must(r, "getThreshold", (data) => decodeFunctionResult({ abi: ABI2, functionName: "getThreshold", data })),
+    must(r, "nonce", (data) => decodeFunctionResult({ abi: ABI2, functionName: "nonce", data })),
     readSingleton(r.ep, r.safe, r),
     slotAddress(r.ep, r.safe, GUARD_SLOT, r),
     readModules(r, version4)
@@ -53805,7 +54782,7 @@ async function readChain(r, where2) {
   const code = await rpc(r.ep, "eth_getCode", [r.safe, r.tag], r.signal);
   if (resultOf(r.ep, "eth_getCode", code) === "0x") return { status: "absent" };
   r.sawCode = true;
-  const version4 = await view2(r, "VERSION", (data) => decodeFunctionResult({ abi: ABI3, functionName: "VERSION", data }));
+  const version4 = await view2(r, "VERSION", (data) => decodeFunctionResult({ abi: ABI2, functionName: "VERSION", data }));
   if (version4 === null) throw new CliError("server_error", "not a Safe: no readable VERSION()");
   return checked({ status: "deployed", block: block4, version: version4, ...await readState(r, version4) });
 }
@@ -53859,7 +54836,7 @@ function addressesOf(value, name) {
 }
 function wholeOf(value, name) {
   if (typeof value === "number" && Number.isSafeInteger(value) && value >= 0) return BigInt(value);
-  if (typeof value === "string" && WHOLE_RE.test(value) && BigInt(value) <= maxUint256) {
+  if (typeof value === "string" && WHOLE_RE2.test(value) && BigInt(value) <= maxUint256) {
     return BigInt(value);
   }
   throw invalid2(name);
@@ -53958,909 +54935,706 @@ async function lookupAt(address3, chains = Object.keys(CHAINS), opts = {}) {
   });
 }
 
-// src/export.ts
-var FALLBACK_SLOT = "0x6c9a6c4a39284e37ed1cf53d337577d14212a4870fb976a4366c693b939918d5";
-var MODULE_GUARD_SLOT = "0xb104e0b93118902c651344349b610029d694cfdec91c589c91ebafbcd0289947";
-var MODULES_MAX = 100;
-var OWNERS_MAX = 100;
-var NESTED_DEPTH_MAX = 3;
-var NESTED_SAFES_MAX = 20;
-var READS_DEADLINE_MS = 12e4;
-var API_DEADLINE_MS = 3e4;
-var FILE_MODE2 = 420;
-var HEADER = ["# Generated by safe export setup (safe-cli). Read-only: the onchain state of the Safe only.", '# Owner kinds: "safe", "contract", or "no code": no code at the block that was read, as for an EOA,', "# or for a Safe or another contract that is not deployed on that chain."];
-var FIELDS = [
-  "version",
-  "singleton",
-  "threshold",
-  "owners",
-  "modules",
-  "guard",
-  "moduleGuard",
-  "fallbackHandler"
-];
-var PLAIN_KEY_RE = /^[a-z][a-zA-Z0-9-]*$/;
-var RESERVED_RE = /^(y|yes|n|no|true|false|on|off|null)$/;
-var ESCAPED_RE = /[^\x20\x21\x23-\x5b\x5d-\x7e]/gu;
-var ESCAPES = { '"': '\\"', "\\": "\\\\", "\n": "\\n", "	": "\\t" };
-var CONTRACT = { kind: "contract" };
-var byAddress = (a, b) => {
-  const [x, y] = [a.toLowerCase(), b.toLowerCase()];
-  return x < y ? -1 : Number(x > y);
+// src/simulate.ts
+var NO_REVERT_DATA = new Set([...BATCH_CONTRACTS].filter(([, c]) => ["1.1.1", "1.3.0", "1.4.1"].includes(c.version)).map(([address3]) => address3));
+var ABI3 = parseAbi([
+  "function VERSION() view returns (string)",
+  "function simulateAndRevert(address targetContract, bytes calldataPayload)",
+  "function simulate(address, uint256, bytes, uint8) returns (uint256, bool, bytes)"
+]);
+var VERSION_CALL = encodeFunctionData({ abi: ABI3, functionName: "VERSION" });
+var HEX_RE2 = /^0x(?:[0-9a-fA-F]{2})*$/;
+var QUANTITY_RE = /^0x[0-9a-fA-F]{1,64}$/;
+var WEI_RE = /^[0-9]{1,78}$/;
+var VERSION_RE = /^(\d{1,6})\.(\d{1,6})\.\d{1,6}$/;
+var HEAD_HEX_CHARS = 128;
+var MIN_PAYLOAD_BYTES = 128n;
+var FROM_1_3_02 = "simulateAndRevert exists from Safe 1.3.0";
+var BATCH_NOTE = "a call in the batch reverted; MultiSend 1.1.1, 1.3.0 and 1.4.1 do not return its reason";
+var usage5 = (message) => new CliError("usage", message);
+var refused4 = (message) => new CliError("refused", message);
+var unexpected2 = (why) => new CliError("server_error", `unexpected answer from simulateAndRevert: ${why}`);
+var isHex2 = (value, re = HEX_RE2) => typeof value === "string" && re.test(value);
+var option = (values, name) => {
+  const value = values[name];
+  return typeof value === "string" ? value : void 0;
 };
-var exists = (path) => new CliError("refused", `--out: ${path} exists; an export never replaces a file`);
-var naming = (what) => (error) => {
-  throw error instanceof CliError ? new CliError(error.code, `${what}: ${error.message}`) : error;
-};
-function from1(version4, minor) {
+function address2(values, name) {
+  const value = option(values, name) ?? "";
+  if (!isAddress(value)) throw usage5(`--${name} is not an address with a valid checksum: ${value}`);
+  return getAddress(value);
+}
+function wei(values) {
+  const value = option(values, "value") ?? "0";
+  if (WEI_RE.test(value) && BigInt(value) <= maxUint256) return BigInt(value);
+  throw usage5("--value must be a whole number of wei, from 0 to 2^256 - 1");
+}
+function calldata(values) {
+  const data = option(values, "data") ?? "0x";
+  if (!isHex2(data)) throw usage5("--data must be 0x and an even number of hex digits");
+  return data;
+}
+function rpcOption(values) {
+  const value = option(values, "rpc-url");
+  const ep = value === void 0 ? null : endpoint(value);
+  if (ep !== null || value === void 0) return ep;
+  throw usage5("--rpc-url must be an http(s):// URL with a host and no user name or password");
+}
+function readInput(values) {
+  const chain = option(values, "chain") ?? "";
+  return {
+    chain,
+    chainId: chainIdOf(chain),
+    safe: address2(values, "safe"),
+    to: address2(values, "to"),
+    value: wei(values),
+    data: calldata(values),
+    operation: values.delegatecall === true ? 1 : 0,
+    ep: rpcOption(values)
+  };
+}
+function resultOf(ep, method, answer, re = HEX_RE2) {
+  const result = "result" in answer ? answer.result : void 0;
+  if (!isHex2(result, re)) throw new CliError("server_error", `${ep.host} ${method}: not hex`);
+  return result;
+}
+async function codeAt(ep, address3, deadline) {
+  return resultOf(ep, "eth_getCode", await rpc(ep, "eth_getCode", [address3, "latest"], deadline));
+}
+async function connect(input2, configUrl, signal) {
+  const ep = input2.ep ?? await publicRpc(input2.chainId, configUrl);
+  const id = BigInt(resultOf(
+    ep,
+    "eth_chainId",
+    await rpc(ep, "eth_chainId", [], signal),
+    QUANTITY_RE
+  ));
+  if (id !== BigInt(input2.chainId)) {
+    throw refused4(`the RPC ${ep.host} serves chain ${id}, not ${input2.chain} (${input2.chainId}). Nothing was simulated.`);
+  }
+  return ep;
+}
+function versionOf(answer) {
+  if (!("result" in answer) || !isHex2(answer.result) || answer.result === "0x") return null;
+  try {
+    return decodeFunctionResult({ abi: ABI3, functionName: "VERSION", data: answer.result });
+  } catch {
+    return null;
+  }
+}
+async function safeVersion(ep, input2, signal) {
+  const code = await codeAt(ep, input2.safe, signal);
+  if (code === "0x") throw refused4(`no contract at ${input2.safe} on ${input2.chain}`);
+  const version4 = versionOf(await rpc(
+    ep,
+    "eth_call",
+    [{ to: input2.safe, data: VERSION_CALL }, "latest"],
+    signal
+  ));
+  if (version4 === null) {
+    throw refused4(`${input2.safe} on ${input2.chain} has no readable VERSION(): ${FROM_1_3_02}`);
+  }
   const match = VERSION_RE.exec(version4);
-  if (match === null) return false;
-  return Number(match[1]) > 1 || Number(match[1]) === 1 && Number(match[2]) >= minor;
+  if (match === null) throw refused4(`Safe version ${quote(version4)}: ${FROM_1_3_02}`);
+  const [major, minor] = [Number(match[1]), Number(match[2])];
+  if (major < 1 || major === 1 && minor < 3) {
+    throw refused4(`Safe version ${version4} is below 1.3.0: ${FROM_1_3_02}`);
+  }
+  return version4;
 }
-async function slotOrNull(r, slot) {
-  const value = await slotAddress(r.ep, r.safe, slot, r);
-  return value === zeroAddress ? null : value;
+async function findAccessor(ep, input2, signal) {
+  const flavour = isZksyncSingleton(await readSingleton(ep, input2.safe, { signal })) ? "zksync" : "evm";
+  for (const accessor of ACCESSORS[flavour]) {
+    if (await codeAt(ep, accessor, signal) !== "0x") return accessor;
+  }
+  throw refused4(`no SimulateTxAccessor for a Safe of the ${flavour} flavour on ${input2.chain}: no code at ${ACCESSORS[flavour].join(", ")}`);
 }
-async function readAllModules(r, version4) {
-  const modules = [];
-  for (let start = SENTINEL2; ; ) {
-    const [page, next] = await readModules(r, version4, start);
-    modules.push(...page);
-    if (modules.length > MODULES_MAX) {
-      throw new CliError("refused", `${r.safe} has more than MODULES_MAX = ${MODULES_MAX} modules`);
-    }
-    const last = page.at(-1);
-    if (next === SENTINEL2 || next === zeroAddress || last === void 0) return modules;
-    start = last;
+function decodeSimulation(raw) {
+  const hex = raw.slice(2);
+  if (hex.length < HEAD_HEX_CHARS) throw unexpected2("the revert data is shorter than 64 bytes");
+  if (BigInt(`0x${hex.slice(0, 64)}`) !== 1n) {
+    throw unexpected2("the delegatecall to the accessor failed");
+  }
+  const length = BigInt(`0x${hex.slice(64, HEAD_HEX_CHARS)}`);
+  const rest = (hex.length - HEAD_HEX_CHARS) / 2;
+  if (length < MIN_PAYLOAD_BYTES || length !== BigInt(rest)) {
+    throw unexpected2(`the length word ${length} is below 128 or does not match the ${rest} bytes after it`);
+  }
+  try {
+    const [estimate, success, returnData] = decodeFunctionResult({
+      abi: ABI3,
+      functionName: "simulate",
+      data: `0x${hex.slice(HEAD_HEX_CHARS)}`
+    });
+    return { estimate, success, returnData };
+  } catch {
+    throw unexpected2("the payload is not (uint256, bool, bytes)");
   }
 }
-async function readSetup(r, item, owners) {
-  const at = { ...r, safe: item.safe };
-  const [singleton, modules, guard2, moduleGuard, fallbackHandler] = await Promise.all([
-    readSingleton(at.ep, at.safe, at),
-    readAllModules(at, item.version),
-    slotOrNull(at, GUARD_SLOT),
-    from1(item.version, 5) ? slotOrNull(at, MODULE_GUARD_SLOT) : void 0,
-    slotOrNull(at, FALLBACK_SLOT)
-  ]).catch(item.depth > 0 ? naming(`the nested Safe ${item.safe}`) : void 0);
+async function run(ep, input2, accessor, signal) {
+  const payload = encodeFunctionData({
+    abi: ABI3,
+    functionName: "simulate",
+    args: [input2.to, input2.value, input2.data, input2.operation]
+  });
+  const data = encodeFunctionData({
+    abi: ABI3,
+    functionName: "simulateAndRevert",
+    args: [accessor, payload]
+  });
+  const answer = await rpc(ep, "eth_call", [{ to: input2.safe, data }, "latest"], signal);
+  if (!("error" in answer)) throw unexpected2("the call did not revert");
+  if (!isHex2(answer.error.data)) throw unexpected2("no hex revert data in error.data");
+  return decodeSimulation(answer.error.data);
+}
+function revertOf(data) {
+  if (data === "0x") return { raw: data };
+  try {
+    const { errorName, args } = decodeErrorResult({ abi: [], data });
+    const [arg] = args;
+    if (errorName === "Error" && typeof arg === "string") return { reason: arg };
+    if (errorName === "Panic" && typeof arg === "bigint") return { panic: `0x${arg.toString(16)}` };
+  } catch {
+  }
+  return { raw: data };
+}
+function revertText(revert, input2) {
+  if ("reason" in revert) return quote(revert.reason);
+  if ("panic" in revert) return `panic ${revert.panic}`;
+  if (revert.raw !== "0x") return `revert data ${cut(revert.raw)}`;
+  const batch = input2.operation === 1 && NO_REVERT_DATA.has(input2.to.toLowerCase());
+  return `the call reverted without a reason${batch ? `; ${BATCH_NOTE}` : ""}`;
+}
+async function simulateTx(ep, safe, tx, chain, signal) {
+  const call3 = { ...tx, chain, safe };
+  const version4 = await safeVersion(ep, call3, signal);
+  const accessor = await findAccessor(ep, call3, signal);
+  const targetHasCode = await codeAt(ep, tx.to, signal) !== "0x";
+  const { estimate, success, returnData } = await run(ep, call3, accessor, signal);
+  const revert = success ? null : revertOf(returnData);
   return {
-    version: item.version,
-    singleton,
-    threshold: Number(item.threshold),
-    owners,
-    modules: modules.toSorted(byAddress),
-    guard: guard2,
-    ...moduleGuard === void 0 ? {} : { moduleGuard },
-    fallbackHandler
+    version: version4,
+    accessor,
+    targetHasCode,
+    success,
+    estimate,
+    revert,
+    revertText: revert === null ? null : revertText(revert, call3)
   };
 }
-async function probe(r, owner) {
-  const code = await rpc(r.ep, "eth_getCode", [owner, r.tag], r.signal);
-  if (resultOf(r.ep, "eth_getCode", code) === "0x") return { kind: "no code" };
-  const at = { ...r, safe: owner };
-  const version4 = await view2(at, "VERSION", (data) => decodeFunctionResult({ abi: ABI3, functionName: "VERSION", data }));
-  if (version4 === null || !VERSION_RE.test(version4)) return CONTRACT;
-  const [owners, threshold] = await Promise.all([
-    view2(at, "getOwners", (data) => decodeFunctionResult({ abi: ABI3, functionName: "getOwners", data })),
-    view2(at, "getThreshold", (data) => decodeFunctionResult({ abi: ABI3, functionName: "getThreshold", data }))
-  ]);
-  if (owners === null || threshold === null || brokenOwnerRule(owners, threshold) !== null) {
-    return CONTRACT;
-  }
-  return { kind: "safe", version: version4, owners, threshold };
-}
-function nestedItem(owner, found, depth, listed) {
-  if (depth > NESTED_DEPTH_MAX) {
-    throw new CliError("refused", `the nested Safe ${owner} is at depth ${depth}: more than NESTED_DEPTH_MAX = ${NESTED_DEPTH_MAX}`);
-  }
-  if (listed > NESTED_SAFES_MAX) {
-    throw new CliError("refused", `more than NESTED_SAFES_MAX = ${NESTED_SAFES_MAX} nested Safes`);
-  }
-  return {
-    safe: owner,
-    depth,
-    version: found.version,
-    owners: found.owners,
-    threshold: found.threshold
-  };
-}
-function readerOf([c, ep], safe, signal) {
-  if (c.block === null || ep === null) {
-    throw new Error(`lookup() gave no RPC and block for ${c.chain}`);
-  }
-  return { ep, safe, signal, sawCode: true, tag: `0x${c.block.toString(16)}` };
-}
-function ownersOf(item) {
-  if (item.owners.length > OWNERS_MAX) {
-    throw new CliError("refused", `${item.safe} has more than OWNERS_MAX = ${OWNERS_MAX} owners`);
-  }
-  return item.owners.toSorted(byAddress);
-}
-async function readChain2(at, safe, signal) {
-  const [c] = at;
-  const r = readerOf(at, safe, signal);
-  const probes = /* @__PURE__ */ new Map();
-  const list2 = [{
-    safe,
-    depth: 0,
-    version: c.version,
-    owners: c.owners,
-    threshold: c.threshold
-  }];
-  const read2 = [];
-  for (const item of list2) {
-    const owners = {};
-    for (const owner of ownersOf(item)) {
-      const found = probes.get(owner) ?? await probe(r, owner).catch(naming(`the owner ${owner}`));
-      probes.set(owner, found);
-      owners[owner] = found.kind;
-      if (found.kind === "safe" && !list2.some((i) => i.safe === owner)) {
-        list2.push(nestedItem(owner, found, item.depth + 1, list2.length));
-      }
-    }
-    read2.push([item.safe, await readSetup(r, item, owners)]);
-  }
-  const [first, ...nested] = read2;
-  if (first === void 0) throw new Error("readChain: no Safe was read");
-  return {
-    chain: c.chain,
-    chainId: c.chainId,
-    block: BigInt(r.tag),
-    setup: first[1],
-    nested: Object.fromEntries(nested.toSorted(([a], [b]) => byAddress(a, b)))
-  };
-}
-async function readAll(safe, deployed) {
-  const timeout = AbortSignal.timeout(READS_DEADLINE_MS);
-  const stop = new AbortController();
-  const signal = AbortSignal.any([timeout, stop.signal]);
-  let first = null;
-  const read2 = (at) => readChain2(at, safe, signal).catch((error) => {
-    first ??= error instanceof CliError ? new CliError(error.code, `${at[0].chain}: ${error.message}`) : error;
-    stop.abort();
-    throw first;
+var PINPOINT_MAX = 25;
+var GUARD_CHECK_ABI = [{
+  type: "function",
+  name: "checkTransaction",
+  stateMutability: "nonpayable",
+  outputs: [],
+  inputs: [
+    { name: "to", type: "address" },
+    { name: "value", type: "uint256" },
+    { name: "data", type: "bytes" },
+    { name: "operation", type: "uint8" },
+    { name: "safeTxGas", type: "uint256" },
+    { name: "baseGas", type: "uint256" },
+    { name: "gasPrice", type: "uint256" },
+    { name: "gasToken", type: "address" },
+    { name: "refundReceiver", type: "address" },
+    { name: "signatures", type: "bytes" },
+    { name: "msgSender", type: "address" }
+  ]
+}];
+async function checkGuard(ep, safe, tx, signal) {
+  const guard2 = await slotAddress(ep, safe, GUARD_SLOT, { signal });
+  if (guard2 === zeroAddress) return { guard: null, allowed: true, revertText: null };
+  const data = encodeFunctionData({
+    abi: GUARD_CHECK_ABI,
+    functionName: "checkTransaction",
+    args: [
+      tx.to,
+      tx.value,
+      tx.data,
+      tx.operation,
+      0n,
+      0n,
+      0n,
+      zeroAddress,
+      zeroAddress,
+      "0x",
+      safe
+    ]
   });
-  try {
-    return await pool(deployed, read2);
-  } catch (error) {
-    if (!timeout.aborted) throw error;
-    throw new CliError(
-      "network_error",
-      `the onchain reads took over READS_DEADLINE_MS = ${READS_DEADLINE_MS} ms`
-    );
+  const answer = await rpc(ep, "eth_call", [{ from: safe, to: guard2, data }, "latest"], signal);
+  if (!("error" in answer)) return { guard: guard2, allowed: true, revertText: null };
+  const raw = isHex2(answer.error.data) ? answer.error.data : "0x";
+  const rev = revertOf(raw);
+  const text = "reason" in rev ? quote(rev.reason) : "panic" in rev ? `panic ${rev.panic}` : quote(answer.error.message);
+  return { guard: guard2, allowed: false, revertText: text };
+}
+async function pinpointBatch(ep, safe, tx, chain, signal) {
+  if (tx.operation !== 1 || !BATCH_CONTRACTS.has(tx.to.toLowerCase())) return [];
+  const decoded = decodeBatch(tx.data);
+  if ("error" in decoded) return [];
+  const steps = [];
+  const limit = Math.min(decoded.calls.length, PINPOINT_MAX);
+  for (let i = 0; i < limit; i++) {
+    const inner = decoded.calls[i];
+    if (inner === void 0) break;
+    const innerTx = {
+      to: inner.to,
+      value: inner.value,
+      data: inner.data,
+      operation: inner.operation === 1 ? 1 : 0
+    };
+    const sim = await simulateTx(ep, safe, innerTx, chain, signal);
+    steps.push({
+      index: i + 1,
+      to: inner.to,
+      success: sim.success,
+      estimate: sim.estimate,
+      revertText: sim.revertText
+    });
   }
+  return steps;
 }
-function onchain(reads) {
-  const failed2 = reads.flatMap(({ state: c }) => c.status === "error" ? [`${c.chain}: ${c.error}`] : []);
-  if (failed2.length > 0) {
-    throw new CliError(
-      "network_error",
-      ["an export needs the onchain state of each chain; no state for:", ...failed2]
-    );
-  }
-  const deployed = reads.flatMap(({ state, ep }) => state.status === "deployed" ? [[state, ep]] : []);
-  if (deployed.length === 0) throw new CliError("refused", "the Safe has no code on the chains");
-  return deployed;
+function guardLine(g) {
+  if (g === void 0) return ["Guards do not run in a simulation."];
+  if (g.guard === null) return ["Guard: none installed."];
+  return [g.allowed ? `Guard ${g.guard}: allowed.` : `Guard ${g.guard}: REVERTED (${g.revertText ?? "no reason"}).`];
 }
-function differ(setups) {
-  const out = {};
-  for (const field2 of FIELDS) {
-    const values = setups.map(([chain, s]) => [chain, s[field2] ?? null]);
-    if (new Set(values.map(([, v]) => JSON.stringify(v))).size > 1) {
-      out[field2] = Object.fromEntries(values);
-    }
-  }
-  return out;
+function pinpointLines(pinpoint) {
+  if (pinpoint === void 0 || pinpoint.length === 0) return [];
+  return ["Batch call breakdown:", ...pinpoint.map((s) => {
+    const res = s.success ? `ok (${s.estimate} gas)` : `REVERT: ${s.revertText ?? "no reason"}`;
+    return `  call ${s.index} (${s.to}): ${res}`;
+  })];
 }
-function nestedDifferences(chains) {
-  const out = {};
-  const safes = [...new Set(chains.flatMap((c) => Object.keys(c.nested)))].toSorted(byAddress);
-  for (const safe of safes) {
-    const differences = differ(chains.flatMap((c) => {
-      const setup = c.nested[safe];
-      return setup === void 0 ? [] : [[c.chain, setup]];
-    }));
-    if (Object.keys(differences).length > 0) out[safe] = differences;
-  }
-  return out;
+function noCodeWarning(input2, targetHasCode) {
+  const warns = !targetHasCode && (input2.data !== "0x" || input2.operation === 1);
+  return warns ? [`WARNING the target ${input2.to} has no code on ${input2.chain}: the call does nothing.`] : [];
 }
-function documentOf(safe, read2, chains, absent) {
-  const differences = differ(chains.map((c) => [c.chain, c.setup]));
-  const nested = nestedDifferences(chains);
-  if (Object.keys(nested).length > 0) differences.nested = nested;
-  return { safe, read: read2, chains: Object.fromEntries(chains.map((c) => [c.chain, { chainId: c.chainId, ...c.setup, nested: c.nested }])), differences, absent };
-}
-function quoted(text) {
-  return `"${text.replace(ESCAPED_RE, (c) => {
-    const code = c.codePointAt(0) ?? 0;
-    const hex = code.toString(16).padStart(code > 65535 ? 8 : 4, "0");
-    return ESCAPES[c] ?? (code > 65535 ? `\\U${hex}` : `\\u${hex}`);
-  })}"`;
-}
-var keyOf = (key) => PLAIN_KEY_RE.test(key) && !RESERVED_RE.test(key) ? key : quoted(key);
-var scalar = (value) => typeof value === "string" ? quoted(value) : String(value);
-function emit(map, indent) {
-  return Object.entries(map).flatMap(([key, value]) => {
-    const head = `${indent}${keyOf(key)}:`;
-    if (value === void 0) return [];
-    if (Array.isArray(value)) {
-      return value.length === 0 ? [`${head} []`] : [head, ...value.map((item) => `${indent}  - ${scalar(item)}`)];
-    }
-    if (value === null || typeof value !== "object") return [`${head} ${scalar(value)}`];
-    if (Object.keys(value).length === 0) return [`${head} {}`];
-    return [head, ...emit(value, `${indent}  `)];
-  });
-}
-function writeNew(path, text) {
-  const temp = join2(dirname2(path), `.${basename(path)}.${randomUUID2()}.tmp`);
-  try {
-    const fd = openSync2(temp, "wx", FILE_MODE2);
-    try {
-      writeFileSync2(fd, text);
-      fchmodSync2(fd, FILE_MODE2);
-      fsyncSync2(fd);
-    } finally {
-      closeSync2(fd);
-    }
-    linkSync(temp, path);
-  } catch (error) {
-    if (error instanceof Error && "code" in error && error.code === "EEXIST") throw exists(path);
-    throw new CliError("refused", `--out: cannot write ${path}: ${error instanceof Error ? error.message : String(error)}`);
-  } finally {
-    rmSync2(temp, { force: true });
-  }
-}
-function outPath(value) {
-  if (value === void 0) return null;
-  const path = resolve2(value);
-  try {
-    if (lstatSync2(path, { throwIfNoEntry: false }) !== void 0) throw exists(path);
-    if (statSync2(dirname2(path), { throwIfNoEntry: false })?.isDirectory() === true) return path;
-  } catch (error) {
-    if (error instanceof CliError) throw error;
-    throw new CliError("usage", `--out: cannot use ${path}: ${error instanceof Error ? error.message : String(error)}`);
-  }
-  throw new CliError("usage", `--out: ${dirname2(path)} is not a directory`);
-}
-function notCounted() {
-  if (process.env.SAFE_TX_SERVICE_URL) return "SAFE_TX_SERVICE_URL is set";
-  return process.env.SAFE_API_KEY ? null : "SAFE_API_KEY is not set";
-}
-function apiLine(c, api) {
-  if (api.status === "error") return `${c.chain}: no state from the hosted API: ${api.error}`;
-  if (api.status !== "deployed") return null;
-  const owners = api.owners.toSorted(byAddress).join(", ");
-  const onchainOwners = Object.keys(c.setup.owners).join(", ");
-  if (api.threshold === BigInt(c.setup.threshold) && owners === onchainOwners) return null;
-  return `WARNING ${c.chain}: the hosted API gives threshold ${api.threshold} and owners ${owners}; block ${c.block} gives threshold ${c.setup.threshold} and owners ${onchainOwners}. The API can lag; the file holds the onchain state.`;
-}
-async function compareApi(io, safe, chains, deadlineMs) {
-  const deadline = AbortSignal.timeout(deadlineMs);
-  const apis = await pool(chains, async (c) => {
-    const api = await viaApi(safe, c.chain, deadline);
-    const late2 = api.status === "error" && deadline.aborted;
-    return { api, line: late2 ? `WARNING ${c.chain}: no answer of the hosted API in API_DEADLINE_MS = ${deadlineMs} ms; the output does not change.` : apiLine(c, api) };
-  });
-  for (const { line } of apis) {
-    if (line !== null) io.err(`safe: ${line}
-`);
-  }
-  return apis.some(({ api }) => api.status === "deployed");
-}
-async function countRun(io, safe, chains, deadlineMs = API_DEADLINE_MS) {
-  const why = notCounted();
-  if (why !== null) {
-    io.err(`safe: ${why}: this run reads RPCs only and is not counted.
-`);
-    return false;
-  }
-  if (await compareApi(io, safe, chains, deadlineMs)) return true;
-  io.err("safe: the hosted API gave the state of the Safe on no chain: this run is not counted.\n");
-  return false;
-}
-function everyChainLine(io, read2, absent) {
-  if (absent.length > 0) {
-    io.err(`safe: no code on ${absent.length} chain${absent.length === 1 ? "" : "s"}: ${absent.join(", ")}
-`);
-  }
-  return `# safe-cli ${VERSION} read its ${read2} chains; the Safe has no code on ${absent.length} of them.`;
-}
-async function exportRun(safe, scope, file, ctx) {
-  const reads = await lookupAt(safe, scope.slugs, { api: false });
-  const chains = (await readAll(safe, onchain(reads))).toSorted((a, b) => a.chain < b.chain ? -1 : 1);
-  for (const { chain, block: block4, setup } of chains) {
-    ctx.io.err(`safe: ${chain}: block ${block4}, version ${quote(setup.version)}, threshold ${setup.threshold}/${Object.keys(setup.owners).length}
-`);
-  }
-  const absent = reads.flatMap(({ state: c }) => c.status === "absent" ? [c.chain] : []).toSorted();
-  const named = scope.read !== "all";
-  const doc = documentOf(safe, scope.read, chains, named ? absent : void 0);
-  const header2 = named ? HEADER : [...HEADER, everyChainLine(ctx.io, reads.length, absent)];
-  const lines = [...header2, ...emit(doc, "")];
-  if (file !== null) {
-    writeNew(file, `${lines.join("\n")}
-`);
-    ctx.io.err(`safe: wrote ${file}
-`);
-  } else if (!ctx.json) {
-    for (const line of lines) ctx.io.out(`${line}
-`);
-  }
-  const counted = await countRun(ctx.io, safe, chains);
-  const blocks = Object.fromEntries(chains.map((c) => [c.chain, String(c.block)]));
-  return { data: { ...doc, absent, blocks, counted, file }, text: [] };
-}
-async function exportSetup(values, ctx) {
-  const safe = address(values, "safe");
-  const file = outPath(option(values, "out"));
-  const chains = option(values, "chains") ?? "all";
-  const slugs = chains === "all" ? Object.keys(CHAINS) : [...new Set(chains.split(",").map((slug) => slug.trim()))];
-  const scope = { slugs, read: chains === "all" ? "all" : slugs.toSorted() };
-  setRunComment("export");
-  try {
-    return await exportRun(safe, scope, file, ctx);
-  } finally {
-    setRunComment(null);
-  }
-}
-var EXPORT_SETUP = {
-  name: "export setup",
-  writes: false,
-  summary: "Write the onchain setup of a Safe on each chain, and where the chains differ, as YAML.",
-  options: {
-    safe: { type: "string", required: true, description: "The Safe address." },
-    chains: { type: "string", description: "The chain slugs to read, separated by commas, or all (default: all)." },
-    out: { type: "string", description: "Write the YAML to this new file, not to stdout. An existing file is refused." }
-  },
-  run: exportSetup
-};
-
-// src/init.ts
-import { addAbortSignal } from "node:stream";
-
-// src/status.ts
-var DIGITS_RE2 = /^[0-9]{1,15}$/;
-var ABOUT = "/api/v1/about/";
-function header(headers, name) {
-  const value = headers.get(name) ?? "";
-  return DIGITS_RE2.test(value) ? Number(value) : null;
-}
-function quotaOf(reply) {
-  const limit = header(reply.headers, "x-ratelimit-limit");
-  const remaining = header(reply.headers, "x-ratelimit-remaining");
-  if (limit === null || remaining === null) {
-    return { quota: null, why: failure(reply)?.message ?? `HTTP ${reply.status} without X-RateLimit-Limit and X-RateLimit-Remaining headers` };
-  }
-  return { quota: {
-    limit,
-    remaining,
-    resetInSeconds: header(reply.headers, "x-ratelimit-reset")
-  } };
-}
-async function readQuota(chain, signal) {
-  if (chain === void 0) return { quota: null, why: "the Safe is on no chain" };
-  if (process.env.SAFE_TX_SERVICE_URL) {
-    return { quota: null, why: "SAFE_TX_SERVICE_URL is set; the quota is of the hosted API" };
-  }
-  if (!apiKey()) {
-    return { quota: null, why: `SAFE_API_KEY is not set, and the config ${configPath()} has no API key` };
-  }
-  try {
-    return quotaOf(await call2(chain, "GET", ABOUT, void 0, signal));
-  } catch (error) {
-    if (error instanceof CliError) return { quota: null, why: error.message };
-    throw error;
-  }
-}
-var FROM_API = " (from the API)";
-function chainLine(c) {
-  const parts = [
-    `${c.chain}: ${quote(c.version)} ${c.flavour}`,
-    `threshold ${c.threshold}/${c.owners.length}`,
-    `nonce ${c.nonce}`
-  ];
-  if (c.guard !== null) parts.push(`guard ${c.guard}`);
-  if (c.modules.length > 0) parts.push(`modules: ${c.modules.length}${c.moreModules ? "+" : ""}`);
-  return parts.join(", ") + (c.source === "api" ? FROM_API : "");
-}
-function quotaLine(read2) {
-  if (read2.quota === null) return `Quota: unknown: ${read2.why}`;
-  const { limit, remaining, resetInSeconds } = read2.quota;
-  const reset = resetInSeconds === null ? "" : `, resets in ${resetInSeconds} s`;
-  return `Quota: ${remaining} of ${limit} requests left${reset}.`;
-}
-async function status(values) {
-  const safe = address(values, "safe");
-  const slugs = typeof values.chains === "string" ? [...new Set(values.chains.split(",").map((slug) => slug.trim()))] : void 0;
-  const chains = await lookup(safe, slugs);
-  const errors = chains.flatMap((c) => c.status === "error" ? [`${c.chain}: ${c.error}`] : []);
-  if (errors.length === chains.length) {
-    throw new CliError("network_error", ["no chain answered:", ...errors]);
-  }
-  const deployed = chains.filter((c) => c.status === "deployed");
-  const absent = chains.filter((c) => c.status === "absent").map((c) => c.chain);
-  const deployedOn2 = deployed.map((c) => c.chain);
-  const read2 = await readQuota(deployedOn2[0]);
+async function simulate(values, configUrl = CONFIG_URL) {
+  const input2 = readInput(values);
+  const ep = await connect(input2, configUrl);
+  const sim = await simulateTx(ep, input2.safe, input2, input2.chain);
+  const guardCheck = values["check-guard"] === true ? await checkGuard(ep, input2.safe, input2) : void 0;
+  const batchPinpoint = !sim.success && values["pinpoint-batch"] === true ? await pinpointBatch(ep, input2.safe, input2, input2.chain) : void 0;
+  const outcome = sim.revertText === null ? "would succeed" : `would revert: ${sim.revertText}`;
   return {
-    data: { safe, chains, deployedOn: deployedOn2, quota: read2.quota },
+    data: {
+      chain: input2.chain,
+      chainId: input2.chainId,
+      safe: input2.safe,
+      version: sim.version,
+      rpcHost: ep.host,
+      accessor: sim.accessor,
+      targetHasCode: sim.targetHasCode,
+      success: sim.success,
+      estimate: sim.estimate,
+      revert: sim.revert,
+      ...guardCheck === void 0 ? {} : { guardCheck },
+      ...batchPinpoint === void 0 ? {} : { batchPinpoint }
+    },
     text: [
-      `Safe ${safe}: deployed on ${deployed.length} of ${chains.length} chains.`,
-      ...deployed.map(chainLine),
-      ...absent.length > 0 ? [`Absent: ${absent.join(", ")}`] : [],
-      ...errors.map((line) => `Error on ${line}`),
-      quotaLine(read2)
+      `Safe ${input2.safe} ${sim.version} on ${input2.chain} (${input2.chainId}), RPC ${ep.host}`,
+      `Result: ${outcome}`,
+      ...noCodeWarning(input2, sim.targetHasCode),
+      `Estimate: ${sim.estimate} gas for the inner call only, without the signature checks and the execTransaction overhead.`,
+      ...pinpointLines(batchPinpoint),
+      ...guardLine(guardCheck)
     ]
   };
 }
-var STATUS = {
-  name: "status",
+var SIMULATE = {
+  name: "tx simulate",
   writes: false,
-  summary: "Show the chains where a Safe is deployed, its state on each, and the API quota.",
+  summary: "Simulate a Safe transaction on the current chain state; no signature needed.",
   options: {
-    safe: { type: "string", required: true, description: "The Safe address." },
-    chains: { type: "string", description: "The chain slugs to check, separated by commas (default: every chain)." }
-  },
-  run: status
-};
-
-// src/init.ts
-var KEY_STDIN_MAX_BYTES = 4096;
-var KEY_STDIN_WAIT_MS = 1e4;
-var QUOTA_DEADLINE_MS = 1e4;
-var QUOTA_CHAIN = "eth";
-var DASHBOARD = "Create an API key at https://developer.safe.global (API Keys section).";
-var UNPROVEN = "A gateway can accept an unknown key, so this reply does not prove the key.";
-var FLAGS = "safe init asks its questions only in a terminal and without --json: pass --api-key-stdin, --safe <address> or both.";
-var NOTHING = "Nothing was saved.";
-var NO_LINE = `no line on stdin in KEY_STDIN_WAIT_MS = ${KEY_STDIN_WAIT_MS} ms. Pipe the key as one line: printf '%s\\n' "$KEY" | safe init --api-key-stdin. ${NOTHING}`;
-var ADDRESS_FORM_RE = /^0x[0-9a-fA-F]{40}$/;
-var usage5 = (message) => new CliError("usage", message);
-var interrupted = () => new CliError("refused", `interrupted. ${NOTHING}`);
-function checkKey(key) {
-  if (key === "") throw usage5(`no API key was given. ${NOTHING}`);
-  if (!TOKEN_RE.test(key)) throw usage5(`the API key is not a valid bearer token. ${NOTHING}`);
-  return key;
-}
-function safeOf(value, label2) {
-  if (isAddress(value)) return getAddress(value);
-  if (!ADDRESS_FORM_RE.test(value)) {
-    throw usage5(`${label2} is not an address. It is not shown, as it can be a key. ${NOTHING}`);
-  }
-  throw usage5(`${label2} is not an address with a valid checksum: ${value}`);
-}
-async function firstLine(input2) {
-  const chunks = [];
-  let size4 = 0;
-  for await (const chunk of input2) {
-    const end = chunk.indexOf("\n");
-    const part = end === -1 ? chunk : chunk.subarray(0, end);
-    size4 += part.length;
-    if (size4 > KEY_STDIN_MAX_BYTES) {
-      throw usage5(`stdin has more than KEY_STDIN_MAX_BYTES = ${KEY_STDIN_MAX_BYTES} bytes`);
-    }
-    chunks.push(part);
-    if (end !== -1) break;
-  }
-  return Buffer.concat(chunks).toString("utf8");
-}
-async function keyFromStdin() {
-  if (process.stdin.isTTY) {
-    throw usage5("--api-key-stdin reads a pipe, not a terminal. Run safe init without it to type the key hidden.");
-  }
-  const deadline = AbortSignal.timeout(KEY_STDIN_WAIT_MS);
-  addAbortSignal(deadline, process.stdin);
-  const line = await firstLine(process.stdin).catch((error) => {
-    throw deadline.aborted ? usage5(NO_LINE) : error;
-  });
-  return checkKey(line);
-}
-async function fromFlags(values) {
-  const safe = typeof values.safe === "string" ? safeOf(values.safe, "--safe") : void 0;
-  const apiKey2 = values["api-key-stdin"] === true ? await keyFromStdin() : void 0;
-  return { apiKey: apiKey2, safe };
-}
-async function fromPrompts(io, answer, saved) {
-  io.err(`${DASHBOARD}
-`);
-  const keep = saved.apiKey === void 0 ? "" : "; empty: keep the saved key";
-  const key = await answer(`API key (hidden${keep}): `, true);
-  if (key === null) throw interrupted();
-  const apiKey2 = key === "" && saved.apiKey !== void 0 ? void 0 : checkKey(key);
-  const safe = await answer("Default Safe address (empty: none): ", false);
-  if (safe === null) throw interrupted();
-  return { apiKey: apiKey2, safe: safe === "" ? null : safeOf(safe, "the Safe answer") };
-}
-async function given(values, ctx, saved) {
-  if (values["api-key-stdin"] === true || values.safe !== void 0) return fromFlags(values);
-  const { answer } = ctx.io;
-  if (ctx.json || !ctx.io.isTTY || answer === void 0) throw usage5(FLAGS);
-  return fromPrompts(ctx.io, answer, saved);
-}
-function change(before, after, shown, none) {
-  if (after === void 0) return before === void 0 ? none : `${none} (removed)`;
-  if (before === void 0) return `${shown} (new)`;
-  return `${shown} (${before === after ? "kept" : "replaced"})`;
-}
-function summary2(saved, next) {
-  const lines = [
-    `API key: ${change(saved.config.apiKey, next.apiKey, "set", "not set")}`,
-    `Default Safe: ${change(saved.config.safe, next.safe, next.safe ?? "", "none")}`
-  ];
-  if (saved.open !== void 0) {
-    lines.unshift(`the saved config was open to other users (mode ${saved.open.toString(8)}), so it gets mode 600`);
-  }
-  if (saved.why !== void 0) {
-    lines.unshift(`the saved config was not valid: ${saved.why}; it is replaced`);
-  }
-  return lines;
-}
-async function confirm(saved, lines, ctx, path) {
-  if (!saved.exists || ctx.yes) return;
-  const what = lines.join("; ");
-  if (ctx.json || !ctx.io.isTTY) {
-    throw new CliError("refused", `${path} exists. Add --yes to save: ${what}`);
-  }
-  if (await ctx.io.confirm(`${path} exists. Save: ${what}? [y/N] `)) return;
-  throw new CliError("refused", `not confirmed; ${path} is unchanged`);
-}
-async function showQuota(io) {
-  if (process.env.SAFE_API_KEY) {
-    io.err("safe: SAFE_API_KEY is set, and it overrides the key of the config.\n");
-  }
-  const deadline = new AbortController();
-  const timer = setTimeout(() => {
-    deadline.abort(new Error(`no reply in QUOTA_DEADLINE_MS = ${QUOTA_DEADLINE_MS} ms`));
-  }, QUOTA_DEADLINE_MS);
-  const read2 = await readQuota(QUOTA_CHAIN, deadline.signal).finally(() => {
-    clearTimeout(timer);
-  });
-  io.err(read2.quota === null ? `safe: warning: ${quotaLine(read2)}
-` : `safe: ${quotaLine(read2)} ${UNPROVEN}
-`);
-}
-async function init(values, ctx) {
-  const path = configPath();
-  const saved = configForInit();
-  const set = await given(values, ctx, saved.config);
-  const next = {
-    apiKey: set.apiKey ?? saved.config.apiKey,
-    safe: set.safe === void 0 ? saved.config.safe : set.safe ?? void 0
-  };
-  const lines = summary2(saved, next);
-  await confirm(saved, lines, ctx, path);
-  saveConfig(next);
-  for (const line of [`Saved: ${path}`, ...lines]) {
-    if (ctx.json) ctx.io.err(`safe: ${line}
-`);
-    else ctx.io.out(`${line}
-`);
-  }
-  await showQuota(ctx.io);
-  return { data: {
-    path,
-    apiKey: next.apiKey === void 0 ? "not set" : "set",
-    safe: next.safe ?? null
-  }, text: [] };
-}
-var INIT = {
-  name: "init",
-  writes: false,
-  secretArgs: true,
-  run: init,
-  summary: "Save the API key and a default Safe for the commands that do not write. There is no default chain. A saved config changes only after a confirmation or with --yes.",
-  options: {
-    "api-key-stdin": {
+    chain: { type: "string", required: true, description: "The chain slug, for example sep." },
+    safe: { type: "string", required: true, description: "The Safe address (1.3.0 or later)." },
+    to: { type: "string", required: true, description: "The target of the transaction." },
+    value: { type: "string", description: "The value in wei, a whole number (default 0)." },
+    data: { type: "string", description: "The calldata as hex (default 0x)." },
+    delegatecall: { type: "boolean", description: "Run the transaction as a delegatecall." },
+    "check-guard": {
       type: "boolean",
-      description: "Read the API key from stdin, one line; ask nothing. Keeps the saved Safe without --safe."
+      description: "Also call guard.checkTransaction(...) if a transaction guard is installed."
     },
-    safe: { type: "string", description: "The default Safe of the commands that do not write; ask nothing. Keeps the saved key without --api-key-stdin." }
-  }
+    "pinpoint-batch": {
+      type: "boolean",
+      description: "When a MultiSend batch reverts, simulate each inner call to locate it."
+    },
+    "rpc-url": { type: "string", description: "The JSON-RPC URL (default: the public RPC of the chain in the Safe Config Service)." }
+  },
+  run: (values) => simulate(values)
 };
 
-// node_modules/viem/_esm/accounts/generatePrivateKey.js
-init_secp256k1();
-init_toHex();
-function generatePrivateKey() {
-  return toHex(secp256k1.utils.randomPrivateKey());
-}
-
-// node_modules/viem/_esm/accounts/privateKeyToAccount.js
-init_secp256k1();
-init_toHex();
-
-// node_modules/viem/_esm/accounts/toAccount.js
-init_address();
-init_isAddress();
-function toAccount(source) {
-  if (typeof source === "string") {
-    if (!isAddress(source, { strict: false }))
-      throw new InvalidAddressError({ address: source });
-    return {
-      address: source,
-      type: "json-rpc"
-    };
+// src/build.ts
+var MAX_CALLS = 100;
+var MAX_FILE_BYTES = 1024 * 1024;
+var MAX_NESTING = 16;
+var MULTISEND_ABI2 = parseAbi(["function multiSend(bytes transactions) payable"]);
+var OPERATION_CALL = "0x00";
+var OPERATIONS = ["call", "delegatecall"];
+var NO_CALLDATA = /* @__PURE__ */ new Set(["receive", "fallback"]);
+var BOOLS = /* @__PURE__ */ new Map([["true", true], ["1", true], ["false", false], ["0", false]]);
+var CHAIN_ID_RE = /^[1-9][0-9]{0,19}$/;
+var ADDRESS_RE = /^0x[0-9a-fA-F]{40}$/;
+var NAME_RE = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
+var ARG_NAME_RE = /^(?:[A-Za-z_$][A-Za-z0-9_$]*)?$/;
+var INT_BITS = Array.from({ length: 32 }, (_, i) => 8 * (i + 1)).join("|");
+var TYPE_RE = new RegExp(`^(?:address|bool|string|tuple|bytes(?:[1-9]|[12][0-9]|3[0-2])?|u?int(?:${INT_BITS}))(?:\\[(?:[1-9][0-9]{0,5})?\\])*$`);
+var TYPE_RULE = "not a supported ABI type: address, bool, string, bytes, bytes1 to bytes32, uint8 to uint256 and int8 to int256 in steps of 8, tuple, and arrays of them";
+var ARRAY_RE = /^(.+)\[([0-9]*)\]$/;
+var DIMS_RE = /\[.*$/;
+var INT_RE = /^-?(?:0x[0-9a-fA-F]{1,64}|[0-9]{1,78})$/;
+var QUOTES_RE = /["']/g;
+var UTF8 = new TextDecoder("utf-8", { fatal: true });
+var usage6 = (message) => new CliError("usage", message);
+var refused5 = (message) => new CliError("refused", message);
+var present = (value) => value !== void 0 && value !== null && value !== "";
+var lowerHex = (hex) => hex.toLowerCase();
+function toAddress2(value, path) {
+  if (typeof value !== "string" || !ADDRESS_RE.test(value)) {
+    throw usage6(`${path}: not an address (0x and 40 hex digits)`);
   }
-  if (!isAddress(source.address, { strict: false }))
-    throw new InvalidAddressError({ address: source.address });
+  const digits = value.slice(2);
+  const oneCase = digits === digits.toLowerCase() || digits === digits.toUpperCase();
+  if (!oneCase && !isAddress(value)) throw usage6(`${path}: the address checksum is not valid`);
+  return getAddress(value);
+}
+function checkType(value, where2, depth) {
+  if (typeof value !== "string" || !TYPE_RE.test(value)) throw usage6(`${where2}.type: ${TYPE_RULE}`);
+  const nesting = depth + value.split("[").length - 1;
+  if (nesting > MAX_NESTING) {
+    throw usage6(`${where2}: arrays and tuples nested deeper than MAX_NESTING = ${MAX_NESTING}`);
+  }
+  return { type: value, nesting };
+}
+function parseParam(raw, where2, depth) {
+  if (!isObject(raw)) throw usage6(`${where2}: not an object`);
+  const { name = "", components } = raw;
+  if (typeof name !== "string" || !ARG_NAME_RE.test(name)) throw usage6(`${where2}.name: not a name`);
+  const { type: type2, nesting } = checkType(raw.type, where2, depth);
+  if (!type2.startsWith("tuple")) return { name, type: type2 };
+  if (!Array.isArray(components) || components.length === 0) {
+    throw usage6(`${where2}.components: not a non-empty array`);
+  }
+  return { name, type: type2, components: components.map((c, k) => parseParam(c, `${where2}.components[${k}]`, nesting + 1)) };
+}
+function parseMethod(raw, where2) {
+  if (!isObject(raw)) throw usage6(`${where2}: not an object`);
+  const { name, inputs, payable } = raw;
+  if (typeof name !== "string" || !NAME_RE.test(name)) throw usage6(`${where2}.name: not a name`);
+  if (typeof payable !== "boolean") throw usage6(`${where2}.payable: not true or false`);
+  if (!Array.isArray(inputs)) throw usage6(`${where2}.inputs: not an array`);
   return {
-    address: source.address,
-    nonceManager: source.nonceManager,
-    sign: source.sign,
-    signAuthorization: source.signAuthorization,
-    signMessage: source.signMessage,
-    signTransaction: source.signTransaction,
-    signTypedData: source.signTypedData,
-    source: "custom",
-    type: "local"
+    name,
+    payable,
+    inputs: inputs.map((p, j) => parseParam(p, `${where2}.inputs[${j}]`, 0))
   };
 }
-
-// node_modules/viem/_esm/accounts/privateKeyToAccount.js
-init_publicKeyToAddress();
-
-// node_modules/viem/_esm/accounts/utils/sign.js
-init_secp256k1();
-init_isHex();
-init_toBytes();
-init_toHex();
-var extraEntropy = false;
-async function sign2({ hash: hash5, privateKey, to: to2 = "object" }) {
-  const { r, s, recovery } = secp256k1.sign(hash5.slice(2), privateKey.slice(2), {
-    lowS: true,
-    extraEntropy: isHex(extraEntropy, { strict: false }) ? hexToBytes(extraEntropy) : extraEntropy
-  });
-  const signature = {
-    r: numberToHex(r, { size: 32 }),
-    s: numberToHex(s, { size: 32 }),
-    v: recovery ? 28n : 27n,
-    yParity: recovery
-  };
-  return (() => {
-    if (to2 === "bytes" || to2 === "hex")
-      return serializeSignature({ ...signature, to: to2 });
-    return signature;
-  })();
+function parseValues(raw, where2) {
+  if (raw === void 0 || raw === null) return /* @__PURE__ */ new Map();
+  if (!isObject(raw)) throw usage6(`${where2}: not an object`);
+  const values = /* @__PURE__ */ new Map();
+  for (const [key, value] of Object.entries(raw)) {
+    if (typeof value !== "string") throw usage6(`${where2}.${quote(key)}: not a string`);
+    values.set(key, value);
+  }
+  return values;
 }
-
-// node_modules/viem/_esm/accounts/utils/signAuthorization.js
-init_hashAuthorization();
-async function signAuthorization(parameters) {
-  const { chainId, nonce: nonce2, privateKey, to: to2 = "object" } = parameters;
-  const address3 = parameters.contractAddress ?? parameters.address;
-  const signature = await sign2({
-    hash: hashAuthorization({ address: address3, chainId, nonce: nonce2 }),
-    privateKey,
-    to: to2
-  });
-  if (to2 === "object")
-    return {
-      address: address3,
-      chainId,
-      nonce: nonce2,
-      ...signature
-    };
-  return signature;
-}
-
-// node_modules/viem/_esm/accounts/utils/signMessage.js
-init_hashMessage();
-async function signMessage({ message, privateKey }) {
-  return await sign2({ hash: hashMessage(message), privateKey, to: "hex" });
-}
-
-// node_modules/viem/_esm/accounts/utils/signTransaction.js
-init_keccak256();
-init_serializeTransaction();
-async function signTransaction(parameters) {
-  const { privateKey, transaction, serializer = serializeTransaction } = parameters;
-  const signableTransaction = (() => {
-    const unsigned = {
-      ...transaction,
-      r: void 0,
-      s: void 0,
-      v: void 0,
-      yParity: void 0
-    };
-    if (transaction.type === "eip4844")
-      return {
-        ...unsigned,
-        sidecars: false
-      };
-    return unsigned;
-  })();
-  const signature = await sign2({
-    hash: keccak256(await serializer(signableTransaction)),
-    privateKey
-  });
-  return await serializer(transaction, signature);
-}
-
-// node_modules/viem/_esm/accounts/utils/signTypedData.js
-init_hashTypedData();
-async function signTypedData(parameters) {
-  const { privateKey, ...typedData2 } = parameters;
-  return await sign2({
-    hash: hashTypedData(typedData2),
-    privateKey,
-    to: "hex"
-  });
-}
-
-// node_modules/viem/_esm/accounts/privateKeyToAccount.js
-function privateKeyToAccount(privateKey, options = {}) {
-  const { nonceManager: nonceManager2 } = options;
-  const publicKey = toHex(secp256k1.getPublicKey(privateKey.slice(2), false));
-  const address3 = publicKeyToAddress(publicKey);
-  const account = toAccount({
-    address: address3,
-    nonceManager: nonceManager2,
-    async sign({ hash: hash5 }) {
-      return sign2({ hash: hash5, privateKey, to: "hex" });
-    },
-    async signAuthorization(authorization) {
-      return signAuthorization({ ...authorization, privateKey });
-    },
-    async signMessage({ message }) {
-      return signMessage({ message, privateKey });
-    },
-    async signTransaction(transaction, { serializer } = {}) {
-      return signTransaction({ privateKey, transaction, serializer });
-    },
-    async signTypedData(typedData2) {
-      return signTypedData({ ...typedData2, privateKey });
-    }
-  });
+function parseBody2(raw, at) {
+  const [hasData, hasMethod] = [present(raw.data), present(raw.contractMethod)];
+  if (hasData && hasMethod) throw usage6(`${at}: both data and contractMethod; give one`);
+  if (hasData) {
+    if (!isHex2(raw.data)) throw usage6(`${at}.data: not 0x and an even number of hex digits`);
+    return { data: raw.data };
+  }
+  if (!hasMethod) return { data: "0x" };
   return {
-    ...account,
-    publicKey,
-    source: "privateKey"
+    method: parseMethod(raw.contractMethod, `${at}.contractMethod`),
+    values: parseValues(raw.contractInputsValues, `${at}.contractInputsValues`)
   };
 }
-
-// src/guard.ts
-var BATCH_CALLS_MAX = 1e3;
-var CALL_HEAD_BYTES = 85;
-var SELECTOR = toFunctionSelector(MULTISEND_ABI[0]);
-var NOT_EXACT = "the calldata is not the exact ABI encoding of multiSend(bytes)";
-var UNLIMITED_MIN = 2n ** 255n;
-var PERMIT2_UNLIMITED_MIN = 2n ** 159n;
-var PERMIT2 = "0x000000000022d473030f116ddee9f6b43ac78ba3";
-var SELF = "calls the Safe itself: it can change the owners, the threshold, the modules, the guard, the fallback handler or the singleton";
-var field = (hex, at, bytes) => hex.slice(2 * at, 2 * (at + bytes));
-var word2 = (hex, i) => BigInt(`0x${field(hex, 4 + 32 * i, 32)}`);
-var wordAddress = (hex, i) => getAddress(`0x${field(hex, 16 + 32 * i, 20)}`);
-var selector = (signature) => toFunctionSelector(signature).slice(2);
-var isPlain = (c) => c.operation === 0 && c.data === "0x";
-var RISKS = {
-  [selector("function approve(address spender, uint256 amount)")]: {
-    bytes: 68,
-    text: (token, hex) => word2(hex, 1) < UNLIMITED_MIN ? null : `approves ${wordAddress(hex, 0)} for an unlimited amount of ${token}`
-  },
-  [selector("function increaseAllowance(address spender, uint256 addedValue)")]: {
-    bytes: 68,
-    text: (token, hex) => word2(hex, 1) < UNLIMITED_MIN ? null : `raises the allowance of ${wordAddress(hex, 0)} by an unlimited amount of ${token}`
-  },
-  [selector("function setApprovalForAll(address operator, bool approved)")]: {
-    bytes: 68,
-    text: (token, hex) => word2(hex, 1) === 0n ? null : `approves ${wordAddress(hex, 0)} for all tokens of ${token}`
-  },
-  [selector("function approve(address, address, uint160, uint48)")]: {
-    bytes: 132,
-    text: (to2, hex) => {
-      const unlimited = to2.toLowerCase() === PERMIT2 && word2(hex, 2) >= PERMIT2_UNLIMITED_MIN;
-      return unlimited ? `approves ${wordAddress(hex, 1)} through Permit2 for an unlimited amount of ${wordAddress(hex, 0)}` : null;
+function parseTx(raw, index) {
+  const at = `transactions[${index}]`;
+  if (!isObject(raw)) throw usage6(`${at}: not an object`);
+  const to2 = toAddress2(raw.to, `${at}.to`);
+  if (to2 === zeroAddress) {
+    throw usage6(`${at}.to: the zero address; use the Safe address to call the Safe itself`);
+  }
+  const value = typeof raw.value === "string" && WEI_RE.test(raw.value) ? BigInt(raw.value) : -1n;
+  if (value < 0n || value > maxUint256) {
+    throw usage6(`${at}.value: not a whole number of wei from 0 to 2^256 - 1, as a string`);
+  }
+  return { index, to: to2, value, ...parseBody2(raw, at) };
+}
+function parseBatch(text) {
+  const file = parseJson(text);
+  if (!isObject(file)) throw usage6("the file is not a JSON object");
+  const { chainId, transactions, meta } = file;
+  if (typeof chainId !== "string" || !CHAIN_ID_RE.test(chainId)) {
+    throw usage6("chainId: not a chain ID as a string of digits");
+  }
+  if (!Array.isArray(transactions) || transactions.length < 1 || transactions.length > MAX_CALLS) {
+    throw usage6(`transactions: not an array of 1 to MAX_CALLS = ${MAX_CALLS} items`);
+  }
+  return {
+    chainId,
+    createdFromSafe: isObject(meta) ? meta.createdFromSafeAddress : void 0,
+    transactions: transactions.map(parseTx)
+  };
+}
+function integer(value) {
+  if (typeof value === "bigint") return value;
+  const text = typeof value === "string" ? value.replace(QUOTES_RE, "").trim() : "";
+  if (!INT_RE.test(text)) return null;
+  return text.startsWith("-") ? -BigInt(text.slice(1)) : BigInt(text);
+}
+function toInt(value, type2, at) {
+  const n = integer(value);
+  if (n === null) throw usage6(`${at.path} (${type2}): not an integer, decimal or 0x hex`);
+  const signed = !type2.startsWith("u");
+  const bits = BigInt(type2.replace(/^u?int/, "")) - (signed ? 1n : 0n);
+  const [min, max] = [signed ? -(2n ** bits) : 0n, 2n ** bits - 1n];
+  if (n < min || n > max) throw usage6(`${at.path} (${type2}): ${n} is not in ${min} to ${max}`);
+  return n;
+}
+function toBool(value, at) {
+  if (typeof value === "boolean") return value;
+  const text = typeof value === "string" && !at.json ? value.trim().toLowerCase() : "";
+  const bool = BOOLS.get(text);
+  if (bool !== void 0) return bool;
+  throw usage6(`${at.path} (bool): ${at.json ? "in JSON, write true or false" : "not true or false"}`);
+}
+function toBytes5(value, type2, at) {
+  if (!isHex2(value)) throw usage6(`${at.path} (${type2}): not 0x and an even number of hex digits`);
+  const want = type2 === "bytes" ? null : Number(type2.slice("bytes".length));
+  if (want !== null && size(value) !== want) {
+    throw usage6(`${at.path} (${type2}): ${size(value)} bytes, not ${want}`);
+  }
+  return value;
+}
+function leaf(type2, value, at) {
+  if (/^u?int/.test(type2)) return toInt(value, type2, at);
+  if (type2.startsWith("bytes")) return toBytes5(value, type2, at);
+  if (type2 === "address") return toAddress2(value, `${at.path} (address)`);
+  if (type2 === "bool") return toBool(value, at);
+  if (typeof value !== "string") throw usage6(`${at.path} (string): not a string`);
+  return value;
+}
+function splitList(text) {
+  const inner = text.slice(1, -1);
+  if (inner.trim() === "") return [];
+  const items = [];
+  let [depth, start] = [0, 0];
+  for (let i = 0; i < inner.length; i++) {
+    const c = inner.charAt(i);
+    if (c === "[") depth++;
+    else if (c === "]") depth--;
+    else if (c === "," && depth === 0) {
+      items.push(inner.slice(start, i));
+      start = i + 1;
     }
   }
-};
-function packedCalls(data) {
-  const lower = data.toLowerCase();
-  if (lower.slice(0, 10) !== SELECTOR) {
-    return { error: `the calldata starts with ${data.slice(0, 10)}, not the multiSend(bytes) selector ${SELECTOR}` };
+  items.push(inner.slice(start));
+  return items.map((item) => item.replace(QUOTES_RE, "").trim());
+}
+function listItems(value, at) {
+  if (at.json) return Array.isArray(value) ? value : null;
+  const text = typeof value === "string" ? value.trim() : "";
+  return text.startsWith("[") && text.endsWith("]") ? splitList(text) : null;
+}
+function convertArray(element, length, value, at) {
+  const type2 = `${element.type}[${length}]`;
+  const items = listItems(value, at);
+  if (items === null) throw usage6(`${at.path} (${type2}): not an array`);
+  if (length !== "" && items.length !== Number(length)) {
+    throw usage6(`${at.path} (${type2}): ${items.length} items, not ${length}`);
   }
+  return items.map((item, k) => convert(element, item, { ...at, path: `${at.path}[${k}]` }));
+}
+function convertTuple(components, value, at) {
+  if (Array.isArray(value) && value.length === components.length) {
+    return components.map((c, k) => convert(c, value[k], { ...at, path: `${at.path}[${k}]` }));
+  }
+  if (!isObject(value)) {
+    throw usage6(`${at.path} (tuple): not a JSON array of ${components.length} values or an object`);
+  }
+  return components.map((c, k) => {
+    if (c.name === "" || !Object.hasOwn(value, c.name)) {
+      throw usage6(`${at.path} (tuple): no value for component ${c.name || k}`);
+    }
+    return convert(c, value[c.name], { ...at, path: `${at.path}.${c.name}` });
+  });
+}
+function convert(param, value, at) {
+  const array = ARRAY_RE.exec(param.type);
+  if (array !== null) {
+    return convertArray({ ...param, type: array[1] ?? "" }, array[2] ?? "", value, at);
+  }
+  if (param.type === "tuple") return convertTuple(param.components ?? [], value, at);
+  return leaf(param.type, value, at);
+}
+function parseExact(text) {
   try {
-    const [packed] = decodeFunctionData({ abi: MULTISEND_ABI, data: lower }).args;
-    const again = encodeFunctionData({
-      abi: MULTISEND_ABI,
-      functionName: "multiSend",
-      args: [packed]
-    });
-    if (again === lower) return { packed: packed.slice(2) };
+    return JSON.parse(text, (_key, value, context) => typeof value === "number" && INT_RE.test(context?.source ?? "") ? BigInt(context?.source ?? "") : value);
   } catch {
+    return void 0;
   }
-  return { error: NOT_EXACT };
 }
-function readCall(hex, at, index) {
-  const left = hex.length / 2 - at;
-  if (left < CALL_HEAD_BYTES) {
-    return { error: `call ${index} is cut short: ${left} of the ${CALL_HEAD_BYTES} bytes of operation, to, value and data length` };
-  }
-  const operation = Number.parseInt(field(hex, at, 1), 16);
-  if (operation > 1) return { error: `call ${index} has operation ${operation}, not 0 or 1` };
-  const size4 = BigInt(`0x${field(hex, at + 53, 32)}`);
-  if (size4 > BigInt(left - CALL_HEAD_BYTES)) {
-    return { error: `call ${index} has a data length of ${size4} bytes, past the end of the batch` };
-  }
-  const start = at + CALL_HEAD_BYTES;
-  const end = start + Number(size4);
-  return { end, call: {
-    operation,
-    to: getAddress(`0x${field(hex, at + 1, 20)}`),
-    value: BigInt(`0x${field(hex, at + 21, 32)}`),
-    data: `0x${hex.slice(2 * start, 2 * end)}`
-  } };
+function argValue(param, text, path) {
+  const base2 = param.type.replace(DIMS_RE, "");
+  const json = base2 === "tuple" || base2 === "string" && param.type !== "string";
+  if (!json) return convert(param, text, { path, json });
+  const parsed2 = parseExact(text);
+  if (parsed2 === void 0) throw usage6(`${path} (${param.type}): not valid JSON`);
+  return convert(param, parsed2, { path, json });
 }
-function decodeBatch(data) {
-  const arg = packedCalls(data);
-  if ("error" in arg) return arg;
-  const calls = [];
-  for (let at = 0; at < arg.packed.length / 2; ) {
-    if (calls.length === BATCH_CALLS_MAX) {
-      return { error: `more than BATCH_CALLS_MAX = ${BATCH_CALLS_MAX} calls` };
-    }
-    const step2 = readCall(arg.packed, at, calls.length + 1);
-    if ("error" in step2) return step2;
-    calls.push(step2.call);
-    at = step2.end;
-  }
-  return { calls };
-}
-function trustedRole(to2, trusted) {
-  const found = trusted.find((t) => t.address.toLowerCase() === to2.toLowerCase());
-  return found === void 0 ? null : `${found.role} ${found.address} of the Safe`;
-}
-function callChanges(call3, index, safe, trusted) {
-  const at = `call ${index} of the batch`;
-  const self = call3.to.toLowerCase() === safe.toLowerCase() || call3.to === zeroAddress;
-  const role = trustedRole(call3.to, trusted);
-  return [
-    ...self && !isPlain(call3) ? [`${at} calls the Safe itself`] : [],
-    ...role === null ? [] : [`${at} calls ${role}`],
-    ...call3.operation === 1 ? [`${at} is a delegatecall to ${call3.to}`] : []
-  ];
-}
-function safeChanges(tx, safe, trusted) {
-  const role = trustedRole(tx.to, trusted);
-  const reasons = [
-    ...tx.to.toLowerCase() === safe.toLowerCase() && !isPlain(tx) ? [SELF] : [],
-    ...role === null ? [] : [`calls ${role}`]
-  ];
-  if (tx.operation === 0) return reasons;
-  if (!BATCH_CONTRACTS.has(tx.to.toLowerCase())) {
-    return [...reasons, `delegatecall to ${tx.to}, which is not an official MultiSend: that code runs as the Safe and can change it`];
-  }
-  const decoded = decodeBatch(tx.data);
-  if ("error" in decoded) return [...reasons, `the batch does not decode: ${decoded.error}`];
-  return [
-    ...reasons,
-    ...decoded.calls.flatMap((call3, i) => callChanges(call3, i + 1, safe, trusted))
-  ];
-}
-function batchNote(tx) {
-  const contract = tx.operation === 1 ? BATCH_CONTRACTS.get(tx.to.toLowerCase()) : void 0;
-  if (contract === void 0) return null;
-  const decoded = decodeBatch(tx.data);
-  if ("error" in decoded) return null;
-  const n = decoded.calls.length;
-  return `batch of ${n} call${n === 1 ? "" : "s"} through ${contract.name} ${contract.version}`;
-}
-function riskOf(to2, data) {
-  const hex = data.slice(2).toLowerCase();
-  const risk = RISKS[hex.slice(0, 8)];
-  if (risk === void 0 || hex.length < 2 * risk.bytes) return null;
-  return risk.text(to2, hex);
-}
-function risks(tx) {
-  if (tx.operation === 0) {
-    const risk = riskOf(tx.to, tx.data);
-    return risk === null ? [] : [`the transaction ${risk}`];
-  }
-  const decoded = BATCH_CONTRACTS.has(tx.to.toLowerCase()) ? decodeBatch(tx.data) : null;
-  if (decoded === null || "error" in decoded) return [];
-  return decoded.calls.flatMap((call3, i) => {
-    const risk = call3.operation === 0 ? riskOf(call3.to, call3.data) : null;
-    return risk === null ? [] : [`call ${i + 1} ${risk}`];
+function encodeCall(tx) {
+  const { to: to2, value } = tx;
+  if ("data" in tx) return { to: to2, value, data: lowerHex(tx.data), method: null, args: null };
+  const { name, inputs, payable } = tx.method;
+  const args = inputs.map((p, j) => {
+    const key = p.name || String(j);
+    const path = `transactions[${tx.index}].contractInputsValues.${quote(key)}`;
+    return { name: p.name, type: p.type, value: argValue(p, tx.values.get(key) ?? "", path) };
   });
+  const abi = [{
+    type: "function",
+    name,
+    inputs,
+    outputs: [],
+    stateMutability: payable ? "payable" : "nonpayable"
+  }];
+  const data = NO_CALLDATA.has(name) ? "0x" : encodeFunctionData({ abi, functionName: name, args: args.map((a) => a.value) });
+  return { to: to2, value, data: lowerHex(data), method: name, args };
 }
+function multiSendData(calls) {
+  const packed = calls.map((c) => concat([
+    OPERATION_CALL,
+    c.to,
+    toHex(c.value, { size: 32 }),
+    toHex(size(c.data), { size: 32 }),
+    c.data
+  ]));
+  return lowerHex(encodeFunctionData({
+    abi: MULTISEND_ABI2,
+    functionName: "multiSend",
+    args: [concat(packed)]
+  }));
+}
+function toSafeTx(calls, multiSend) {
+  const [first, ...rest] = calls;
+  if (first === void 0) throw new Error("toSafeTx needs at least one call");
+  if (rest.length === 0) {
+    return { to: first.to, value: first.value, data: first.data, operation: 0 };
+  }
+  if (multiSend === null) throw new Error("several calls need a MultiSendCallOnly address");
+  return { to: multiSend, value: 0n, data: multiSendData(calls), operation: 1 };
+}
+async function readSource(path) {
+  const source = path === "-" ? process.stdin : createReadStream(path);
+  const chunks = [];
+  let bytes = 0;
+  try {
+    for await (const chunk of source) {
+      bytes += chunk.byteLength;
+      if (bytes > MAX_FILE_BYTES) break;
+      chunks.push(chunk);
+    }
+    if (bytes <= MAX_FILE_BYTES) return UTF8.decode(Buffer.concat(chunks));
+  } catch (error) {
+    throw usage6(`--from-file: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  throw usage6(`--from-file: over MAX_FILE_BYTES = ${MAX_FILE_BYTES}`);
+}
+function warnSafe(created, safe, io) {
+  if (!present(created)) return;
+  const shown = typeof created === "string" && ADDRESS_RE.test(created) ? created : null;
+  if (shown?.toLowerCase() === safe.toLowerCase()) return;
+  io.err(`safe: warning: meta.createdFromSafeAddress is ${shown ?? "not an address"}, not --safe ${safe}
+`);
+}
+async function findMultiSend(ep, chain, chainId, safe, signal) {
+  const id = BigInt(resultOf(
+    ep,
+    "eth_chainId",
+    await rpc(ep, "eth_chainId", [], signal),
+    QUANTITY_RE
+  ));
+  if (id !== BigInt(chainId)) {
+    throw refused5(`the RPC ${ep.host} serves chain ${id}, not ${chain} (${chainId})`);
+  }
+  const flavour = isZksyncSingleton(await readSingleton(ep, safe, { signal })) ? "zksync" : "evm";
+  const answer = await rpc(ep, "eth_call", [{ to: safe, data: VERSION_CALL }, "latest"], signal);
+  const version4 = versionOf(answer) ?? "";
+  const candidates = MULTISEND_CALL_ONLY[flavour].get(version4) ?? [];
+  for (const candidate of candidates) {
+    const code = resultOf(
+      ep,
+      "eth_getCode",
+      await rpc(ep, "eth_getCode", [candidate, "latest"], signal)
+    );
+    if (code !== "0x") return { address: candidate, version: version4, flavour };
+  }
+  const why = candidates.length === 0 ? `known versions ${[...MULTISEND_CALL_ONLY[flavour].keys()].join(", ")}` : `no code at ${candidates.join(", ")}`;
+  throw refused5(`no MultiSendCallOnly for a Safe ${quote(version4)} of the ${flavour} flavour on ${chain}: ${why}`);
+}
+function callText(call3) {
+  if (call3.args === null) return `data ${call3.data}`;
+  const args = call3.args.map(({ name, type: type2, value }) => {
+    const shown = typeof value === "object" || type2 === "string" ? JSON.stringify(value, (_key, v) => typeof v === "bigint" ? v.toString() : v) : String(value);
+    return name ? `${name}: ${shown}` : shown;
+  });
+  return `${String(call3.method)}(${args.join(", ")})`;
+}
+async function buildOn(batch, on, io) {
+  const { chain, chainId, safe } = on;
+  if (batch.chainId !== String(chainId)) {
+    throw refused5(`the file is for chain ${batch.chainId}, not ${chain} (${chainId}). Nothing was built.`);
+  }
+  warnSafe(batch.createdFromSafe, safe, io);
+  const calls = batch.transactions.map(encodeCall);
+  const msco = calls.length === 1 ? null : await on.find();
+  return { chain, chainId, safe, calls, msco, safeTx: toSafeTx(calls, msco?.address ?? null) };
+}
+async function build(values, io, configUrl = CONFIG_URL) {
+  const chain = option(values, "chain") ?? "";
+  const chainId = chainIdOf(chain);
+  const safe = address2(values, "safe");
+  const ep = rpcOption(values);
+  const batch = parseBatch(await readSource(option(values, "from-file") ?? ""));
+  const find2 = async () => findMultiSend(ep ?? await publicRpc(chainId, configUrl), chain, chainId, safe);
+  return summary(await buildOn(batch, { chain, chainId, safe, find: find2 }, io));
+}
+function summary({ chain, chainId, safe, calls, msco, safeTx }) {
+  const via = msco === null ? "" : ` (MultiSendCallOnly ${msco.version}, ${msco.flavour} flavour)`;
+  return {
+    data: { chain, chainId, safe, calls, multiSend: msco?.address ?? null, safeTx },
+    text: [
+      `Safe ${safe} on ${chain} (${chainId}), ${calls.length} call(s):`,
+      ...calls.map((c, i) => `${i + 1}. to ${c.to}, value ${c.value} wei: ${callText(c)}`),
+      `Safe transaction: to ${safeTx.to}${via}, value ${safeTx.value} wei, operation ${safeTx.operation} (${OPERATIONS[safeTx.operation]})`,
+      `Data: ${safeTx.data}`
+    ]
+  };
+}
+var BUILD = {
+  name: "tx build",
+  writes: false,
+  summary: "Build one Safe transaction from a Transaction Builder JSON file; several calls become a MultiSendCallOnly batch.",
+  options: {
+    chain: { type: "string", required: true, description: "The chain slug, for example sep." },
+    safe: { type: "string", required: true, description: "The Safe address." },
+    "from-file": {
+      type: "string",
+      required: true,
+      description: "The Transaction Builder JSON file; - reads stdin."
+    },
+    "rpc-url": { type: "string", description: "The JSON-RPC URL to find MultiSendCallOnly (default: the public RPC of the chain in the Safe Config Service)." }
+  },
+  run: (values, ctx) => build(values, ctx.io)
+};
 
 // src/owner-propose.ts
 var OWNER_READ_DEADLINE_MS = 2e4;
@@ -54873,13 +55647,13 @@ var OWNER_OPTIONS = {
 var TX_OPTIONS = ["to", "value", "data", "delegatecall"];
 var TX_OWNER_NAME_RE = /--(swap|add|remove)\b/g;
 var SETS_THRESHOLD = ["addOwnerWithThreshold", "removeOwner"];
-var NOTHING2 = "Nothing was signed or sent.";
+var NOTHING = "Nothing was signed or sent.";
 var NONCE_CALL = encodeFunctionData({
   abi: parseAbi(["function nonce() view returns (uint256)"]),
   functionName: "nonce"
 });
-var usage6 = (message) => new CliError("usage", message);
-var refused4 = (message) => new CliError("refused", message);
+var usage7 = (message) => new CliError("usage", message);
+var refused6 = (message) => new CliError("refused", message);
 var txOf = (safe, data) => ({ to: safe, value: 0n, data, operation: 0 });
 var queuedTx = (q) => ({
   to: fieldText(q.to, zeroAddress),
@@ -54892,11 +55666,11 @@ function ownerOptions(values) {
   const owner = Object.keys(OWNER_OPTIONS).filter((name) => values[name] !== void 0);
   const other = TX_OPTIONS.find((name) => values[name] !== void 0);
   if (owner.length === 0 && values.to === void 0) {
-    throw usage6("give --to, --from-file, or one of --swap-owner, --add-owner, --remove-owner and --threshold");
+    throw usage7("give --to, --from-file, or one of --swap-owner, --add-owner, --remove-owner and --threshold");
   }
   if (owner.length === 0) return null;
   if (other !== void 0) {
-    throw usage6(`--${other} does not combine with --${owner.join(", --")}: an owner change is a call of the Safe to itself`);
+    throw usage7(`--${other} does not combine with --${owner.join(", --")}: an owner change is a call of the Safe to itself`);
   }
   try {
     return readChange(Object.fromEntries(Object.entries(OWNER_OPTIONS).map(([name, ownerName]) => [ownerName, values[name]])));
@@ -54982,7 +55756,7 @@ async function readOn(c, safe, rpcs, deadlineMs) {
 }
 function checkProposer(chain, ownersAfter, proposer) {
   if (!ownersAfter.some((owner) => owner.toLowerCase() === proposer.toLowerCase())) return;
-  throw refused4(`the change makes the proposer key ${proposer} an owner of the Safe on ${chain}; use another address`);
+  throw refused6(`the change makes the proposer key ${proposer} an owner of the Safe on ${chain}; use another address`);
 }
 function changeOn(read2, change2, proposer) {
   try {
@@ -55019,7 +55793,7 @@ async function ownerItems(io, deployed, o, deadlineMs = OWNER_READ_DEADLINE_MS) 
     else changes.push(got);
   }
   if (refusals.length > 0) {
-    throw refused4(`the owner change cannot be proposed on each chain: ${refusals.join("; ")}. ${NOTHING2} To leave a chain out, name the other chains with --chains.`);
+    throw refused6(`the owner change cannot be proposed on each chain: ${refusals.join("; ")}. ${NOTHING} To leave a chain out, name the other chains with --chains.`);
   }
   writeOwners(io, changes);
   return changes.map(({ c, state, built }) => ({
@@ -55037,11 +55811,11 @@ function thresholdNote(rows) {
 }
 function checkQueueBelow(queue2, nonce2, safe, trusted) {
   if (queue2.more) {
-    throw refused4(`the queue holds more than QUEUE_ROWS_MAX = ${QUEUE_ROWS_MAX} proposals: an owner change cannot check that none of them changes the Safe first`);
+    throw refused6(`the queue holds more than QUEUE_ROWS_MAX = ${QUEUE_ROWS_MAX} proposals: an owner change cannot check that none of them changes the Safe first`);
   }
   const first = queue2.results.find((q) => Number(q.nonce) < nonce2 && safeChanges(queuedTx(q), safe, trusted).length > 0);
   if (first === void 0) return;
-  throw refused4(`a pending proposal at nonce ${String(first.nonce)} (hash ${String(first.safeTxHash)}) can change the owners or the threshold first: execute or reject it, then run again`);
+  throw refused6(`a pending proposal at nonce ${String(first.nonce)} (hash ${String(first.safeTxHash)}) can change the owners or the threshold first: execute or reject it, then run again`);
 }
 function checkSameState(chain, o, info) {
   const pairs = [
@@ -55051,7 +55825,7 @@ function checkSameState(chain, o, info) {
   ];
   const diffs = pairs.filter(([, atBlock, inService]) => atBlock !== inService).map(([name, atBlock, inService]) => `${name} ${atBlock} at block ${o.block}, ${inService} in the service`);
   if (diffs.length === 0) return;
-  throw refused4(`the RPC and the Transaction Service disagree on ${chain}: ${diffs.join("; ")}; run again in a minute`);
+  throw refused6(`the RPC and the Transaction Service disagree on ${chain}: ${diffs.join("; ")}; run again in a minute`);
 }
 function checkOwnerPlan(chain, owner, queue2, plan) {
   checkSameState(chain, owner, plan.info);
@@ -55081,7 +55855,7 @@ var HISTORY_DEADLINE_MS = 2e4;
 var SIMULATION_DEADLINE_MS = 2e4;
 var CHAIN_LIST_DEADLINE_MS = 2e4;
 var QUESTION = "Propose on each chain of the plan? [y/N] ";
-var NOTHING3 = "Nothing was signed or sent.";
+var NOTHING2 = "Nothing was signed or sent.";
 var DEPENDS = " If this transaction depends on them, put the calls in one batch with --from-file, or propose it after they execute.";
 var SELF_HOSTED = "--chains needs the hosted Safe API: a self-hosted Transaction Service serves one chain. Unset SAFE_TX_SERVICE_URL, or use --chain.";
 var HEAD = ["chain", "nonce", "safeTxHash", "simulation", "delegate"];
@@ -55096,7 +55870,7 @@ function sameTx(q, tx) {
     ...GAS_FIELDS.map((k) => [fieldText(q[k], "0"), "0"]),
     ...REFUND_FIELDS.map((k) => [addressOf2(q[k]), zeroAddress])
   ];
-  return typeof q.safeTxHash === "string" && HASH_RE.test(q.safeTxHash) && sameCall(q, tx) && pairs.every(([a, b]) => a === b);
+  return typeof q.safeTxHash === "string" && HASH_RE2.test(q.safeTxHash) && sameCall(q, tx) && pairs.every(([a, b]) => a === b);
 }
 async function queueOf(io, at, safe) {
   const page = await read(
@@ -55279,7 +56053,7 @@ async function planned(io, item, o, rpcs) {
   } catch (error) {
     if (!(error instanceof CliError)) throw error;
     const [first = "", ...rest] = error.lines;
-    throw new CliError(error.code, [`${item.chain}: ${first}`, ...rest, NOTHING3]);
+    throw new CliError(error.code, [`${item.chain}: ${first}`, ...rest, NOTHING2]);
   }
 }
 function simulationText(s) {
@@ -55328,7 +56102,7 @@ function checkReverts(rows) {
   if (reverts.length === 0) return;
   const notes = reverts.flatMap((r) => pendingNote(r.chain, r) ?? []);
   const before = notes.length === 0 ? "" : ` The simulation ran on the current state; ${notes.join("; ")}.${DEPENDS}`;
-  throw new CliError("refused", `the transaction reverts in the simulation: ${reverts.map((r) => `${r.chain}: ${r.revert}`).join("; ")}.${before} ${NOTHING3}`, { data: { reverts } });
+  throw new CliError("refused", `the transaction reverts in the simulation: ${reverts.map((r) => `${r.chain}: ${r.revert}`).join("; ")}.${before} ${NOTHING2}`, { data: { reverts } });
 }
 async function checkOne(io, plan, owner, list2) {
   const { chain, chainId, safe } = plan.t;
@@ -55349,7 +56123,7 @@ async function checkOne(io, plan, owner, list2) {
 }
 function checkExpectedPlan(expected, digest) {
   if (expected === void 0 || expected.toLowerCase() === digest) return;
-  throw new CliError("refused", `the plan is not the one of the dry run: --expect-plan is ${expected}, the plan is now ${digest}. ${NOTHING3} Run the dry run again and check its summary.`);
+  throw new CliError("refused", `the plan is not the one of the dry run: --expect-plan is ${expected}, the plan is now ${digest}. ${NOTHING2} Run the dry run again and check its summary.`);
 }
 function checkSends(entries, allowed) {
   checkSafeChanges(
@@ -55481,15 +56255,15 @@ function deployedOn(states, all) {
   const errors = states.flatMap((c) => c.status === "error" ? [`${c.chain}: ${c.error}`] : []);
   if (all && errors.length > 0) {
     const failed2 = states.filter((c) => c.status === "error").map((c) => c.chain);
-    throw new CliError("refused", `the lookup failed on ${failed2.join(", ")}: ${errors.join("; ")}. ${NOTHING3} Run again later, or name the chains with --chains.`);
+    throw new CliError("refused", `the lookup failed on ${failed2.join(", ")}: ${errors.join("; ")}. ${NOTHING2} Run again later, or name the chains with --chains.`);
   }
   const absent = states.filter((c) => c.status === "absent").map((c) => c.chain);
   if (!all && absent.length > 0) {
-    throw new CliError("refused", `the Safe is absent on ${absent.join(", ")}. ${NOTHING3} Name only the chains where it is deployed: safe status lists them.`);
+    throw new CliError("refused", `the Safe is absent on ${absent.join(", ")}. ${NOTHING2} Name only the chains where it is deployed: safe status lists them.`);
   }
   const deployed = states.filter((c) => c.status !== "absent");
   if (deployed.length === 0) {
-    throw new CliError("refused", `the Safe is deployed on none of the chains. ${NOTHING3}`);
+    throw new CliError("refused", `the Safe is deployed on none of the chains. ${NOTHING2}`);
   }
   return { deployed, absent };
 }
@@ -55506,11 +56280,11 @@ async function itemsOf(io, deployed, o) {
 }
 async function proposeChains(values, ctx, o) {
   if (process.env.SAFE_TX_SERVICE_URL) throw new CliError("usage", SELF_HOSTED);
-  const expectPlan = given2(values, "expect-plan");
-  if (expectPlan !== void 0 && !HASH_RE.test(expectPlan)) {
+  const expectPlan = given(values, "expect-plan");
+  if (expectPlan !== void 0 && !HASH_RE2.test(expectPlan)) {
     throw new CliError("usage", `--expect-plan: ${expectPlan} is not a 32-byte hex digest`);
   }
-  const slugs = given2(values, "chains") ?? "";
+  const slugs = given(values, "chains") ?? "";
   const all = slugs === "all";
   const { deployed, absent } = deployedOn(await lookup(o.safe, all ? Object.keys(CHAINS) : [...new Set(slugs.split(",").map((slug) => slug.trim()))]), all);
   const items = await itemsOf(ctx.io, deployed, o);
@@ -55537,10 +56311,10 @@ var OTHER_SOURCES = [
   "remove-owner",
   "threshold"
 ];
-var NOTHING4 = "Nothing was signed or sent.";
+var NOTHING3 = "Nothing was signed or sent.";
 var SAFE_PREFIX_RE = /^safe: /;
 var MULTISEND_DEADLINE_MS = 2e4;
-var usage7 = (message) => new CliError("usage", message);
+var usage8 = (message) => new CliError("usage", message);
 function chainName(chainId) {
   const slug = Object.entries(CHAINS).find(([, id]) => String(id) === chainId)?.[0];
   return slug === void 0 ? `chain ${chainId}` : `${slug} (${chainId})`;
@@ -55560,20 +56334,20 @@ async function readBatches(values) {
   const files = [given3].flat().map(String);
   const other = OTHER_SOURCES.find((name) => values[name] !== void 0);
   if (other !== void 0) {
-    throw usage7(`--${other} does not combine with --from-file: the file gives the calls`);
+    throw usage8(`--${other} does not combine with --from-file: the file gives the calls`);
   }
   if (files.length > FILES_MAX) {
-    throw usage7(`--from-file: more than FILES_MAX = ${FILES_MAX} files, one for each chain`);
+    throw usage8(`--from-file: more than FILES_MAX = ${FILES_MAX} files, one for each chain`);
   }
   if (files.filter((file) => file === "-").length > 1) {
-    throw usage7("--from-file - is given more than once: stdin is read once");
+    throw usage8("--from-file - is given more than once: stdin is read once");
   }
   const batches = [];
   for (const file of files) batches.push(await readBatch(file));
   const ids = batches.map((b) => b.chainId);
   const twice = [...new Set(ids.filter((id, i) => ids.indexOf(id) !== i))];
   if (twice.length > 0) {
-    throw usage7(`two --from-file for ${twice.map(chainName).join(", ")}: give one file for each chain`);
+    throw usage8(`two --from-file for ${twice.map(chainName).join(", ")}: give one file for each chain`);
   }
   return batches;
 }
@@ -55589,7 +56363,7 @@ async function multiSendOn(rpcs, at, deadlineMs) {
 async function batchPlan(io, d, batches, delegate, list2) {
   const [batch, ...more] = batches;
   if (batch === void 0 || more.length > 0) {
-    throw usage7("--chain takes one --from-file; give --chains for one file on each chain");
+    throw usage8("--chain takes one --from-file; give --chains for one file on each chain");
   }
   const at = { chain: d.chain, chainId: await chainIdOf2(d.chain), safe: d.safe };
   const find2 = async () => multiSendOn(
@@ -55616,7 +56390,7 @@ function filesOf(deployed, batches) {
     ...missing.length > 0 ? [`no --from-file for ${missing.join(", ")}`] : [],
     ...outside.length > 0 ? [`a --from-file for ${outside.join(", ")}, which is not a chain of the run`] : []
   ];
-  throw new CliError("refused", `${why.join("; ")}. ${NOTHING4} Give one --from-file for each chain of the run (${deployed.map((c) => c.chain).join(", ")}), or name the chains with --chains.`);
+  throw new CliError("refused", `${why.join("; ")}. ${NOTHING3} Give one --from-file for each chain of the run (${deployed.map((c) => c.chain).join(", ")}), or name the chains with --chains.`);
 }
 async function builtOn(io, at, rpcs, batch, deadlineMs) {
   const named = {
@@ -55629,7 +56403,7 @@ async function builtOn(io, at, rpcs, batch, deadlineMs) {
     return await buildOn(batch, { ...at, find: () => multiSendOn(rpcs, at, deadlineMs) }, named);
   } catch (error) {
     if (!(error instanceof CliError)) throw error;
-    throw new CliError(error.code, [`${at.chain}: ${error.lines.join(" ")}`, NOTHING4]);
+    throw new CliError(error.code, [`${at.chain}: ${error.lines.join(" ")}`, NOTHING3]);
   }
 }
 function writeBatches(io, built) {
@@ -55664,6 +56438,451 @@ async function batchItems(io, deployed, safe, batches, deadlineMs = MULTISEND_DE
   writeBatches(io, built);
   return items;
 }
+
+// src/policy.ts
+import { existsSync as existsSync2, readFileSync as readFileSync6, statSync as statSync5 } from "node:fs";
+import { dirname as dirname6, join as join4 } from "node:path";
+
+// src/yaml.ts
+var YAML_BYTES_MAX = 1024 * 1024;
+var YAML_LINES_MAX = 2e4;
+var YAML_DEPTH_MAX = 16;
+var INT_RE2 = /^-?(?:0|[1-9][0-9]*)$/;
+var FLOAT_RE = /^-?(?:0|[1-9][0-9]*)\.[0-9]+$/;
+var HEX4_RE = /^[0-9a-fA-F]{4}$/;
+var HEX8_RE = /^[0-9a-fA-F]{8}$/;
+var fail = (line, why) => new CliError("usage", `YAML line ${line}: ${why}`);
+function tokenize(text) {
+  if (Buffer.byteLength(text, "utf8") > YAML_BYTES_MAX) {
+    throw new CliError("usage", `YAML exceeds YAML_BYTES_MAX = ${YAML_BYTES_MAX} bytes`);
+  }
+  const rawLines = text.replaceAll("\r\n", "\n").split("\n");
+  if (rawLines.length > YAML_LINES_MAX) {
+    throw new CliError("usage", `YAML exceeds YAML_LINES_MAX = ${YAML_LINES_MAX} lines`);
+  }
+  const out = [];
+  for (let i = 0; i < rawLines.length; i++) {
+    const raw = rawLines[i] ?? "";
+    const trimmed = raw.trim();
+    if (trimmed === "" || trimmed.startsWith("#")) continue;
+    const indent = raw.length - raw.trimStart().length;
+    if (raw.slice(0, indent).includes("	")) throw fail(i + 1, "tabs are not allowed for indent");
+    out.push({ num: i + 1, indent, text: trimmed });
+  }
+  return out;
+}
+function decodeHexEscape(raw, i, digits, line) {
+  const hex = raw.slice(i + 2, i + 2 + digits);
+  const re = digits === 4 ? HEX4_RE : HEX8_RE;
+  if (!re.test(hex)) throw fail(line, `invalid unicode escape \\${raw[i + 1] ?? ""}${hex}`);
+  const code = Number.parseInt(hex, 16);
+  if (code > 1114111) throw fail(line, `unicode code point out of range: 0x${hex}`);
+  return [String.fromCodePoint(code), i + 2 + digits];
+}
+var SIMPLE_ESCAPES = { '"': '"', "\\": "\\", n: "\n", t: "	", r: "\r" };
+function decodeEscape(raw, i, line) {
+  const ch = raw[i + 1];
+  if (ch === void 0) throw fail(line, "unterminated escape sequence");
+  if (ch === "u") return decodeHexEscape(raw, i, 4, line);
+  if (ch === "U") return decodeHexEscape(raw, i, 8, line);
+  const mapped = SIMPLE_ESCAPES[ch];
+  if (mapped === void 0) throw fail(line, `unsupported escape \\${ch}`);
+  return [mapped, i + 2];
+}
+function parseDoubleQuoted(raw, line) {
+  let out = "";
+  for (let i = 1; i < raw.length - 1; ) {
+    const ch = raw[i] ?? "";
+    if (ch === "\\") {
+      const [decoded, next] = decodeEscape(raw, i, line);
+      out += decoded;
+      i = next;
+      continue;
+    }
+    if (ch === '"') throw fail(line, "unexpected quote inside double-quoted string");
+    out += ch;
+    i += 1;
+  }
+  return out;
+}
+function stripInlineComment(raw) {
+  const idx = raw.indexOf(" #");
+  return idx === -1 ? raw.trimEnd() : raw.slice(0, idx).trimEnd();
+}
+function parseScalar(raw, line) {
+  if (raw.startsWith('"')) {
+    const end = findClosingQuote(raw, '"', line);
+    const rest = raw.slice(end + 1).trim();
+    if (rest !== "" && !rest.startsWith("#")) throw fail(line, "unexpected text after string");
+    return parseDoubleQuoted(raw.slice(0, end + 1), line);
+  }
+  if (raw.startsWith("'")) {
+    const end = findClosingSingle(raw, line);
+    const rest = raw.slice(end + 1).trim();
+    if (rest !== "" && !rest.startsWith("#")) throw fail(line, "unexpected text after string");
+    return raw.slice(1, end).replaceAll("''", "'");
+  }
+  return parsePlain(stripInlineComment(raw));
+}
+var PLAIN_LITERALS = {
+  null: null,
+  "~": null,
+  true: true,
+  false: false
+};
+function parsePlain(clean2) {
+  if (Object.hasOwn(PLAIN_LITERALS, clean2)) return PLAIN_LITERALS[clean2];
+  if (clean2 === "[]") return [];
+  if (clean2 === "{}") return {};
+  if (INT_RE2.test(clean2) || FLOAT_RE.test(clean2)) return Number(clean2);
+  return clean2;
+}
+function findClosingQuote(raw, quoteChar, line) {
+  for (let i = 1; i < raw.length; i++) {
+    if (raw[i] === "\\") {
+      i += 1;
+      continue;
+    }
+    if (raw[i] === quoteChar) return i;
+  }
+  throw fail(line, "unterminated double-quoted string");
+}
+function findClosingSingle(raw, line) {
+  for (let i = 1; i < raw.length; i++) {
+    if (raw[i] !== "'") continue;
+    if (raw[i + 1] === "'") {
+      i += 1;
+      continue;
+    }
+    return i;
+  }
+  throw fail(line, "unterminated single-quoted string");
+}
+function colonIndex(text, line) {
+  if (text.startsWith('"')) return findClosingQuote(text, '"', line) + 1;
+  if (text.startsWith("'")) return findClosingSingle(text, line) + 1;
+  return text.indexOf(":");
+}
+function splitEntry(text, line) {
+  const colon = colonIndex(text, line);
+  if (colon <= 0 || text[colon] !== ":") throw fail(line, 'expected "key: value" mapping entry');
+  const after = text[colon + 1];
+  if (after !== void 0 && after !== " ") throw fail(line, 'expected space or newline after ":"');
+  const rawKey = text.slice(0, colon);
+  const key = rawKey.startsWith('"') || rawKey.startsWith("'") ? String(parseScalar(rawKey, line)) : rawKey.trim();
+  return { key, rest: text.slice(colon + 1).trim() };
+}
+function isSeqLine(text) {
+  return text === "-" || text.startsWith("- ");
+}
+function seqItem(cur, item, indent, line, depth) {
+  if (item !== "") return parseScalar(item, line);
+  const next = cur.lines[cur.at];
+  if (next === void 0 || next.indent <= indent) return null;
+  return parseBlock(cur, next.indent, depth + 1);
+}
+function parseSeq(cur, indent, depth) {
+  const list2 = [];
+  while (cur.at < cur.lines.length) {
+    const line = cur.lines[cur.at];
+    if (line === void 0 || line.indent < indent) break;
+    if (line.indent > indent) throw fail(line.num, "unexpected indentation in sequence");
+    if (!isSeqLine(line.text)) break;
+    cur.at += 1;
+    list2.push(seqItem(cur, line.text.slice(1).trim(), indent, line.num, depth));
+  }
+  return list2;
+}
+function parseMapValue(cur, indent, rest, lineNum, depth) {
+  if (rest !== "" && !rest.startsWith("#")) return parseScalar(rest, lineNum);
+  const next = cur.lines[cur.at];
+  if (next === void 0 || next.indent <= indent) return null;
+  return parseBlock(cur, next.indent, depth + 1);
+}
+function parseMap(cur, indent, depth) {
+  const map = {};
+  while (cur.at < cur.lines.length) {
+    const line = cur.lines[cur.at];
+    if (line === void 0 || line.indent < indent) break;
+    if (line.indent > indent) throw fail(line.num, "unexpected indentation in mapping");
+    if (isSeqLine(line.text)) throw fail(line.num, "unexpected sequence item in mapping");
+    const { key, rest } = splitEntry(line.text, line.num);
+    if (Object.hasOwn(map, key)) throw fail(line.num, `duplicate key "${key}"`);
+    cur.at += 1;
+    map[key] = parseMapValue(cur, indent, rest, line.num, depth);
+  }
+  return map;
+}
+function parseBlock(cur, indent, depth) {
+  if (depth > YAML_DEPTH_MAX) {
+    throw new CliError("usage", `YAML nesting exceeds YAML_DEPTH_MAX = ${YAML_DEPTH_MAX}`);
+  }
+  const line = cur.lines[cur.at];
+  if (line === void 0) return null;
+  if (isSeqLine(line.text)) return parseSeq(cur, indent, depth);
+  return parseMap(cur, indent, depth);
+}
+function parseYaml(text) {
+  const lines = tokenize(text);
+  if (lines.length === 0) return null;
+  const cur = { lines, at: 0 };
+  const value = parseBlock(cur, lines[0]?.indent ?? 0, 0);
+  if (cur.at < lines.length) {
+    const extra = lines[cur.at];
+    throw fail(extra?.num ?? 1, "unexpected trailing content");
+  }
+  return value;
+}
+
+// src/policy.ts
+var POLICY_BYTES_MAX = 256 * 1024;
+var SELECTOR_RE = /^0x[0-9a-fA-F]{8}$/;
+var ALLOWED_KEYS = /* @__PURE__ */ new Set([
+  "allowedChains",
+  "allowedTargets",
+  "blockedTargets",
+  "blockedSelectors",
+  "maxNativeValueWei",
+  "allowDelegatecall",
+  "allowSafeChanges",
+  "allowUnlimitedApprovals",
+  "allowAdminCalls",
+  "requireApprovalToken"
+]);
+var DEFAULT_MULTISEND = MULTISEND_CALL_ONLY.evm.get("1.4.1")?.[0] ?? null;
+var OPTIONS2 = {
+  policy: { type: "string", required: true, description: "Path to the local policy YAML file." },
+  chain: { type: "string", required: true, description: "The chain slug, for example sep." },
+  safe: { type: "string", required: true, description: "The address of the Safe." },
+  to: { type: "string", description: "The target address (in place of --from-file)." },
+  value: { type: "string", description: "The value in whole wei (default 0)." },
+  data: { type: "string", description: "The calldata as 0x-prefixed hex (default 0x)." },
+  delegatecall: { type: "boolean", description: "Check as operation 1 (delegatecall)." },
+  "from-file": {
+    type: "string",
+    description: "In place of --to: a Transaction Builder JSON file; - reads stdin."
+  }
+};
+var badPolicy = (path, why) => new CliError("usage", `policy ${path}: ${why}`);
+function strList(raw, path, field2) {
+  if (raw === void 0) return void 0;
+  if (!Array.isArray(raw) || !raw.every((x) => typeof x === "string")) {
+    throw badPolicy(path, `${field2} must be a list of strings`);
+  }
+  return raw;
+}
+function addrList(raw, path, field2) {
+  const list2 = strList(raw, path, field2);
+  if (list2 === void 0) return void 0;
+  return list2.map((item) => {
+    if (!isAddress(item, { strict: false })) {
+      throw badPolicy(path, `${field2} contains invalid address "${item}"`);
+    }
+    return getAddress(item);
+  });
+}
+function selectorList(raw, path) {
+  const list2 = strList(raw, path, "blockedSelectors");
+  if (list2 === void 0) return void 0;
+  return list2.map((item) => {
+    if (!SELECTOR_RE.test(item)) {
+      throw badPolicy(path, `blockedSelectors contains invalid 4-byte selector "${item}"`);
+    }
+    return item.toLowerCase();
+  });
+}
+function optBool(raw, path, field2) {
+  if (raw === void 0) return void 0;
+  if (typeof raw !== "boolean") throw badPolicy(path, `${field2} must be true or false`);
+  return raw;
+}
+function optWei(raw, path) {
+  if (raw === void 0) return void 0;
+  const text = typeof raw === "string" || typeof raw === "number" ? String(raw) : "";
+  if (!WEI_RE.test(text) || BigInt(text) > maxUint256) {
+    throw badPolicy(path, "maxNativeValueWei must be a whole number of wei");
+  }
+  return BigInt(text);
+}
+function loadPolicy(path) {
+  let text;
+  try {
+    const stat = statSync5(path);
+    if (!stat.isFile()) throw badPolicy(path, "not a regular file");
+    if (stat.size > POLICY_BYTES_MAX) {
+      throw badPolicy(path, `exceeds POLICY_BYTES_MAX = ${POLICY_BYTES_MAX} bytes`);
+    }
+    text = readFileSync6(path, "utf8");
+  } catch (error) {
+    if (error instanceof CliError) throw error;
+    throw badPolicy(path, error instanceof Error ? error.message : String(error));
+  }
+  const doc = parseYaml(text);
+  if (!isObject(doc)) throw badPolicy(path, "top-level YAML must be a map");
+  const unknown = Object.keys(doc).filter((k) => !ALLOWED_KEYS.has(k));
+  if (unknown.length > 0) throw badPolicy(path, `unknown policy field(s): ${unknown.join(", ")}`);
+  return {
+    path,
+    allowedChains: strList(doc.allowedChains, path, "allowedChains"),
+    allowedTargets: addrList(doc.allowedTargets, path, "allowedTargets"),
+    blockedTargets: addrList(doc.blockedTargets, path, "blockedTargets"),
+    blockedSelectors: selectorList(doc.blockedSelectors, path),
+    maxNativeValueWei: optWei(doc.maxNativeValueWei, path),
+    allowDelegatecall: optBool(doc.allowDelegatecall, path, "allowDelegatecall"),
+    allowSafeChanges: optBool(doc.allowSafeChanges, path, "allowSafeChanges"),
+    allowUnlimitedApprovals: optBool(doc.allowUnlimitedApprovals, path, "allowUnlimitedApprovals"),
+    allowAdminCalls: optBool(doc.allowAdminCalls, path, "allowAdminCalls"),
+    requireApprovalToken: optBool(doc.requireApprovalToken, path, "requireApprovalToken")
+  };
+}
+function activePolicy(flagPath) {
+  if (flagPath !== void 0) return loadPolicy(flagPath);
+  const envPath = process.env.SAFE_POLICY_FILE;
+  if (envPath !== void 0 && envPath !== "") return loadPolicy(envPath);
+  const def = join4(dirname6(configPath()), "policy.yaml");
+  return existsSync2(def) ? loadPolicy(def) : null;
+}
+function flattenCalls(tx) {
+  if (tx.operation === 1 && BATCH_CONTRACTS.has(tx.to.toLowerCase())) {
+    const decoded = decodeBatch(tx.data);
+    if (!("error" in decoded)) {
+      return {
+        isOfficialBatch: true,
+        calls: decoded.calls.map((c, i) => ({
+          label: `call ${i + 1}`,
+          to: c.to,
+          value: c.value,
+          data: c.data,
+          operation: c.operation
+        }))
+      };
+    }
+  }
+  return {
+    isOfficialBatch: false,
+    calls: [{
+      label: "transaction",
+      to: tx.to,
+      value: tx.value,
+      data: tx.data,
+      operation: tx.operation
+    }]
+  };
+}
+function checkTargetRules(policy, c) {
+  const out = [];
+  const lower = c.to.toLowerCase();
+  if (policy.allowedTargets !== void 0 && !policy.allowedTargets.some((a) => a.toLowerCase() === lower)) {
+    out.push(`${c.label}: target ${c.to} is not in allowedTargets`);
+  }
+  if (policy.blockedTargets?.some((a) => a.toLowerCase() === lower) === true) {
+    out.push(`${c.label}: target ${c.to} is in blockedTargets`);
+  }
+  return out;
+}
+function checkCallRules(policy, c) {
+  const out = checkTargetRules(policy, c);
+  const sel = c.data.length >= 10 ? c.data.slice(0, 10).toLowerCase() : null;
+  if (sel !== null && policy.blockedSelectors?.some((s) => s === sel) === true) {
+    out.push(`${c.label}: selector ${sel} is in blockedSelectors`);
+  }
+  if (policy.allowDelegatecall === false && c.operation === 1) {
+    out.push(`${c.label}: delegatecall to ${c.to} is forbidden by allowDelegatecall: false`);
+  }
+  return out;
+}
+function checkRiskFlags(policy, ctx) {
+  const out = [];
+  if (policy.allowSafeChanges === false) {
+    const changes = safeChanges(ctx.tx, ctx.safe, ctx.trusted ?? []);
+    if (changes.length > 0) out.push(`Safe change forbidden: ${changes.join("; ")}`);
+  }
+  if (policy.allowUnlimitedApprovals === false) {
+    const found = risks(ctx.tx);
+    if (found.length > 0) out.push(`unlimited approval forbidden: ${found.join("; ")}`);
+  }
+  if (policy.allowAdminCalls === false) {
+    const found = adminRisks(ctx.tx);
+    if (found.length > 0) out.push(`admin/upgrade call forbidden: ${found.join("; ")}`);
+  }
+  return out;
+}
+function checkTopRules(policy, ctx, isOfficialBatch, totalWei) {
+  const out = [];
+  if (policy.allowedChains !== void 0 && !policy.allowedChains.includes(ctx.chain)) {
+    out.push(`chain "${ctx.chain}" is not in allowedChains (${policy.allowedChains.join(", ")})`);
+  }
+  if (!isOfficialBatch && policy.allowDelegatecall === false && ctx.tx.operation === 1) {
+    out.push(`delegatecall to ${ctx.tx.to} is forbidden by allowDelegatecall: false`);
+  }
+  if (policy.maxNativeValueWei !== void 0 && totalWei > policy.maxNativeValueWei) {
+    out.push(`total native value ${totalWei} wei exceeds maxNativeValueWei ${policy.maxNativeValueWei} wei`);
+  }
+  return out;
+}
+function evaluatePolicy(policy, ctx) {
+  const { calls, isOfficialBatch } = flattenCalls(ctx.tx);
+  const totalWei = calls.reduce((sum, c) => sum + c.value, 0n);
+  const violations = [
+    ...checkTopRules(policy, ctx, isOfficialBatch, totalWei),
+    ...calls.flatMap((c) => checkCallRules(policy, c)),
+    ...checkRiskFlags(policy, ctx)
+  ];
+  return [...new Set(violations)];
+}
+async function txFromFileForCheck(file, values, chain) {
+  const conflict = ["to", "value", "data", "delegatecall"].find((k) => values[k] !== void 0);
+  if (conflict !== void 0) {
+    throw new CliError("usage", `--${conflict} does not combine with --from-file`);
+  }
+  const batch = parseBatch(await readSource(file));
+  const cid = chainIdOf(chain);
+  if (batch.chainId !== String(cid)) {
+    throw new CliError("refused", `file is for chain ${batch.chainId}, not ${chain} (${cid})`);
+  }
+  const calls = batch.transactions.map(encodeCall);
+  return toSafeTx(calls, calls.length === 1 ? null : DEFAULT_MULTISEND);
+}
+function parseRawWei(raw) {
+  if (WEI_RE.test(raw) && BigInt(raw) <= maxUint256) return BigInt(raw);
+  throw new CliError("usage", "--value must be a whole number of wei");
+}
+async function txForCheck(values, chain) {
+  const file = given(values, "from-file");
+  if (file !== void 0) return txFromFileForCheck(file, values, chain);
+  if (values.to === void 0) throw new CliError("usage", "give --to or --from-file");
+  const rawData = given(values, "data") ?? "0x";
+  if (!isHex2(rawData)) throw new CliError("usage", "--data must be 0x-prefixed hex");
+  return {
+    to: address2(values, "to"),
+    value: parseRawWei(given(values, "value") ?? "0"),
+    data: rawData,
+    operation: values.delegatecall === true ? 1 : 0
+  };
+}
+async function policyCheck(values) {
+  const policyPath = given(values, "policy") ?? "";
+  const policy = loadPolicy(policyPath);
+  const chain = given(values, "chain") ?? "";
+  const safe = address2(values, "safe");
+  const tx = await txForCheck(values, chain);
+  const violations = evaluatePolicy(policy, { chain, safe, tx });
+  const data = { policy: policyPath, chain, safe, allowed: violations.length === 0, violations };
+  if (violations.length > 0) {
+    throw new CliError("refused", [
+      `POLICY VIOLATION (${policyPath}):`,
+      ...violations.map((v) => `  - ${v}`)
+    ], { data });
+  }
+  return { data, text: [`OK: transaction satisfies policy ${policyPath} on ${chain}.`] };
+}
+var POLICY_CHECK = {
+  name: "policy check",
+  writes: false,
+  options: OPTIONS2,
+  run: policyCheck,
+  summary: "Check a Safe transaction or Transaction Builder file against a local policy YAML file. Read only."
+};
 
 // src/proposal.ts
 var NOTE_MAX = 200;
@@ -55797,7 +57016,7 @@ var DELEGATE_ROWS_MAX = 100;
 var UINT256_MAX = 2n ** 256n - 1n;
 var WEI_RE2 = /^\d+$/;
 var DATA_RE = /^0x([0-9a-fA-F]{2})*$/;
-var HASH_RE = /^0x[0-9a-fA-F]{64}$/;
+var HASH_RE2 = /^0x[0-9a-fA-F]{64}$/;
 var QUESTION2 = "Propose this transaction? [y/N] ";
 var OWNER_KEY = "this key is an owner of the Safe. safe tx propose signs only as a delegate; owners use Safe{Wallet}.";
 var NEEDS_FLAG = " and --allow-safe-changes, which a change of the Safe needs";
@@ -55805,7 +57024,7 @@ var READ_BACK_EXITS = /* @__PURE__ */ new Set([EXIT.rate_limited, EXIT.server_er
 var BAD_KEY = "set SAFE_DELEGATE_PRIVATE_KEY or pass --key-file <path> (from safe proposer new-key)";
 var NO_CHAIN = "missing --chain or --chains. There is no default chain: a Safe can have the same address on several chains.";
 var CHOOSE = "Choose one chain with --chain <slug>, or several with --chains <slug,slug> or --chains all.";
-var OPTIONS = {
+var OPTIONS3 = {
   chain: { type: "string", description: "The chain slug, for example sep. Or use --chains." },
   chains: { type: "string", description: "The chain slugs separated by commas, or all: propose on each chain where the Safe is deployed, each with its own nonce." },
   safe: { type: "string", required: true, description: "The address of the Safe." },
@@ -55823,10 +57042,7 @@ var OPTIONS = {
     description: "The public one-line note: anyone who knows the Safe address can read it."
   },
   nonce: { type: "string", description: "The nonce; a pending nonce proposes a replacement." },
-  "key-file": {
-    type: "string",
-    description: "A file with the delegate key, mode 0600 (default SAFE_DELEGATE_PRIVATE_KEY)."
-  },
+  ...KEY_SOURCE_OPTIONS,
   delegatecall: {
     type: "boolean",
     description: "Operation 1: the target runs with the Safe's storage and funds."
@@ -55837,12 +57053,20 @@ var OPTIONS = {
   "expect-plan": {
     type: "string",
     description: "With --chains: send only when this is the plan digest of the dry run."
+  },
+  policy: {
+    type: "string",
+    description: "Path to a local policy YAML file enforced before signing."
+  },
+  "approval-token": {
+    type: "string",
+    description: "Single-use human ApprovalToken from safe tx approve-plan (required when policy sets requireApprovalToken: true)."
   }
 };
 var isRecord = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 var messageOf = (error) => error instanceof Error ? error.message : String(error);
 var linesOf = (error) => error instanceof CliError ? error.lines : [messageOf(error)];
-function given2(values, name) {
+function given(values, name) {
   const value = values[name];
   return typeof value === "string" ? value : void 0;
 }
@@ -55857,14 +57081,14 @@ function checkFormats(value, data, expectHash) {
   if (!WEI_RE2.test(value)) throw new CliError("usage", "--value is a whole number of wei");
   if (BigInt(value) > UINT256_MAX) throw new CliError("usage", "--value is over 2^256 - 1 wei");
   if (!DATA_RE.test(data)) throw new CliError("usage", "--data is 0x-prefixed hex bytes");
-  if (expectHash !== void 0 && !HASH_RE.test(expectHash)) {
+  if (expectHash !== void 0 && !HASH_RE2.test(expectHash)) {
     throw new CliError("usage", `--expect-hash: ${expectHash} is not a 32-byte hex safeTxHash`);
   }
 }
 function input(values) {
-  const value = given2(values, "value") ?? "0";
-  const data = given2(values, "data") ?? "0x";
-  const expectHash = given2(values, "expect-hash");
+  const value = given(values, "value") ?? "0";
+  const data = given(values, "data") ?? "0x";
+  const expectHash = given(values, "expect-hash");
   checkFormats(value, data, expectHash);
   return {
     chain: String(values.chain),
@@ -55875,7 +57099,7 @@ function input(values) {
     // An owner change has no --to: the Safe calls itself.
     to: guard("usage", () => addressArg("to", String(values.to ?? values.safe))),
     note: guard("usage", () => buildNote(String(values.note))),
-    nonce: given2(values, "nonce"),
+    nonce: given(values, "nonce"),
     delegatecall: values.delegatecall === true,
     dryRun: values["dry-run"] === true,
     allowSafeChanges: values["allow-safe-changes"] === true
@@ -56205,13 +57429,77 @@ function onePlan(io, d, s, delegate) {
   if (s.batches !== null) return batchPlan(io, d, s.batches, delegate, s.list);
   return s.change === null ? planChain(d, delegate) : ownerPlan(io, d, s.change, delegate, s.list);
 }
+function enforcePolicy(flagPath, plan) {
+  const policy = activePolicy(flagPath);
+  if (policy === null) return null;
+  const violations = evaluatePolicy(policy, {
+    chain: plan.t.chain,
+    safe: plan.t.safe,
+    tx: plan.tx,
+    trusted: plan.trusted
+  });
+  if (violations.length > 0) {
+    throw new CliError("refused", [
+      `Policy violation (${policy.path}):`,
+      ...violations.map((v) => `  - ${v}`)
+    ], { data: { policy: policy.path, violations } });
+  }
+  return policy;
+}
+function enforceApproval(token, requireToken, policyPath, plan) {
+  if (!requireToken && token === void 0) return;
+  if (token === void 0 || token === "") {
+    throw new CliError("refused", "policy requires a human --approval-token from safe tx approve-plan", {
+      fixCommand: `safe tx approve-plan --chain ${plan.t.chain} --safe ${plan.t.safe} --hash ${plan.hash} --nonce ${plan.nonce}`
+    });
+  }
+  const check2 = verifyAndConsumeApprovalToken(token, {
+    safeTxHash: plan.hash,
+    chainId: plan.t.chainId,
+    safe: plan.t.safe,
+    nonce: String(plan.nonce),
+    policyDigest: policyDigestOf(policyPath)
+  });
+  if (!check2.ok) throw check2.error;
+}
+async function loadDelegate(values, ctx) {
+  let key;
+  try {
+    key = await resolveProposerKey(values, ctx);
+  } catch (error) {
+    if (error instanceof CliError) throw error;
+    throw new CliError("usage", messageOf(error));
+  }
+  return guard("usage", () => privateKeyToAccount(key), BAD_KEY);
+}
+async function finalizeProposal(p) {
+  const { values, ctx, plan, o, delegate, list: list2 } = p;
+  const policy = enforcePolicy(given(values, "policy"), plan);
+  const { t, hash: hash5, body, status: status2 } = plan;
+  checkExpectedHash(o.expectHash, hash5, plan.nonce);
+  if (o.dryRun) return dryRun2(ctx.io, plan, o.allowSafeChanges);
+  enforceApproval(
+    given(values, "approval-token"),
+    policy?.requireApprovalToken === true,
+    policy?.path,
+    plan
+  );
+  checkSafeChanges(plan.changes, o.allowSafeChanges);
+  if (status2.kind === "not-registered") throw new CliError("rejected", status2.message);
+  if (!ctx.yes && !await ctx.io.confirm(QUESTION2)) {
+    throw new CliError("refused", "not confirmed; nothing was signed or sent");
+  }
+  const link = linkOf(shortNameOf(ctx.io, t.chainId, await list2()), o.safe, hash5);
+  const rerun = `--nonce ${plan.nonce} --expect-hash ${hash5} in place of any --nonce or --expect-hash`;
+  const signature = await delegate.sign({ hash: hash5 });
+  return send2(ctx.io, t, hash5, { ...body, signatures: [signature] }, { ...plan, rerun, link });
+}
 async function propose(values, ctx) {
   await checkMode(values);
   const batches = await readBatches(values);
   const change2 = batches === null ? ownerOptions(values) : null;
   const o = input(values);
-  const key = guard("usage", () => loadKey(given2(values, "key-file")));
-  const delegate = guard("usage", () => privateKeyToAccount(key), BAD_KEY);
+  const delegate = await loadDelegate(values, ctx);
   const tx = { to: o.to, value: o.value, data: o.data, operation: o.delegatecall ? 1 : 0 };
   if (values.chains !== void 0) {
     return proposeChains(values, ctx, { ...o, tx, change: change2, batches, delegate });
@@ -56223,37 +57511,3534 @@ async function propose(values, ctx) {
     { change: change2, batches, list: list2 },
     delegate
   ), change2 !== null, list2);
-  const { t, hash: hash5, body, status: status2 } = plan;
-  checkExpectedHash(o.expectHash, hash5, plan.nonce);
-  if (o.dryRun) return dryRun2(ctx.io, plan, o.allowSafeChanges);
-  checkSafeChanges(plan.changes, o.allowSafeChanges);
-  if (status2.kind === "not-registered") throw new CliError("rejected", status2.message);
-  if (!ctx.yes && !await ctx.io.confirm(QUESTION2)) {
-    throw new CliError("refused", "not confirmed; nothing was signed or sent");
-  }
-  const link = linkOf(shortNameOf(ctx.io, t.chainId, await list2()), o.safe, hash5);
-  const rerun = `--nonce ${plan.nonce} --expect-hash ${hash5} in place of any --nonce or --expect-hash`;
-  const signature = await delegate.sign({ hash: hash5 });
-  return send2(
-    ctx.io,
-    t,
-    hash5,
-    { ...body, signatures: [signature] },
-    { ...plan, rerun, link }
-  );
+  return finalizeProposal({ values, ctx, plan, o, delegate, list: list2 });
 }
 var TX_PROPOSE = {
   name: "tx propose",
   writes: true,
   preview: "dry-run",
-  options: OPTIONS,
+  options: OPTIONS3,
   run: propose,
   summary: "Propose a transaction as a registered delegate; owners confirm and execute it in Safe{Wallet}."
 };
 
+// src/labels.ts
+var LABELS_MAX = 500;
+var LABELS_BYTES_MAX = 128 * 1024;
+var LABEL_RE = /^[\x20-\x7e]{1,80}$/;
+var labelsPath = () => join5(dirname7(configPath()), "labels.json");
+function validateLabel(raw) {
+  const trimmed = raw.trim();
+  if (!LABEL_RE.test(trimmed)) {
+    throw new CliError("usage", "--name must be 1 to 80 printable ASCII characters");
+  }
+  return trimmed;
+}
+function readJsonFile(path) {
+  const stat = statSync6(path);
+  if (!stat.isFile() || stat.size > LABELS_BYTES_MAX) {
+    throw new CliError("usage", `${path}: invalid or oversized labels file`);
+  }
+  let parsed2;
+  try {
+    parsed2 = JSON.parse(readFileSync7(path, "utf8"));
+  } catch {
+    throw new CliError("usage", `${path}: not valid JSON`);
+  }
+  if (!isObject(parsed2)) throw new CliError("usage", `${path}: expected a JSON object`);
+  return parsed2;
+}
+function loadLabels() {
+  const path = labelsPath();
+  if (!existsSync3(path)) return {};
+  const parsed2 = readJsonFile(path);
+  const out = {};
+  for (const [k, v] of Object.entries(parsed2)) {
+    if (!isAddress(k, { strict: false }) || typeof v !== "string" || !LABEL_RE.test(v)) {
+      throw new CliError("usage", `${path}: invalid entry for "${k}"`);
+    }
+    out[getAddress(k)] = v;
+  }
+  return out;
+}
+function saveLabels(labels) {
+  const path = labelsPath();
+  const dir = dirname7(path);
+  mkdirSync5(dir, { recursive: true, mode: 448 });
+  const tmp = join5(dir, `.labels.json.${randomUUID4()}.tmp`);
+  try {
+    writeFileSync5(tmp, `${JSON.stringify(labels, null, 2)}
+`, { mode: 384 });
+    renameSync4(tmp, path);
+  } catch (error) {
+    rmSync4(tmp, { force: true });
+    throw new CliError("usage", `cannot write ${path}: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  return path;
+}
+function labelTag(addr) {
+  try {
+    const name = loadLabels()[getAddress(addr)];
+    return name === void 0 ? "" : ` [local: ${name}]`;
+  } catch {
+    return "";
+  }
+}
+function labelSet(values) {
+  const addr = address2(values, "address");
+  const name = validateLabel(given(values, "name") ?? "");
+  const labels = loadLabels();
+  if (!Object.hasOwn(labels, addr) && Object.keys(labels).length >= LABELS_MAX) {
+    throw new CliError("refused", `labels book reached LABELS_MAX = ${LABELS_MAX}`);
+  }
+  labels[addr] = name;
+  const path = saveLabels(labels);
+  return Promise.resolve({
+    data: { path, address: addr, name },
+    text: [`Saved local label: ${addr} -> ${name} (${path})`]
+  });
+}
+function labelRemove(values) {
+  const addr = address2(values, "address");
+  const labels = loadLabels();
+  if (!Object.hasOwn(labels, addr)) {
+    throw new CliError("refused", `no local label saved for ${addr}`);
+  }
+  const rest = Object.fromEntries(Object.entries(labels).filter(([k]) => k !== addr));
+  const path = saveLabels(rest);
+  return Promise.resolve({
+    data: { path, address: addr, removed: true },
+    text: [`Removed local label for ${addr} (${path})`]
+  });
+}
+function labelList() {
+  const labels = loadLabels();
+  const entries = Object.entries(labels).toSorted(([a], [b]) => a.localeCompare(b));
+  const text = entries.length === 0 ? ["No local labels saved."] : [`${entries.length} local label(s):`, ...entries.map(([a, n]) => `  ${a}  ${n}`)];
+  return Promise.resolve({ data: { path: labelsPath(), labels }, text });
+}
+var LABEL_SET = {
+  name: "label set",
+  writes: false,
+  run: labelSet,
+  summary: "Save a local trusted label for an address (separate from untrusted API metadata).",
+  options: {
+    address: { type: "string", required: true, description: "The address to label." },
+    name: { type: "string", required: true, description: "The local label (1 to 80 ASCII chars)." }
+  }
+};
+var LABEL_REMOVE = {
+  name: "label remove",
+  writes: false,
+  run: labelRemove,
+  summary: "Remove a local label from the trusted address book.",
+  options: {
+    address: { type: "string", required: true, description: "The address to remove." }
+  }
+};
+var LABEL_LIST = {
+  name: "label list",
+  writes: false,
+  run: labelList,
+  summary: "List all local trusted address labels.",
+  options: {}
+};
+var LABEL_COMMANDS = [LABEL_SET, LABEL_REMOVE, LABEL_LIST];
+
+// src/status.ts
+var DIGITS_RE3 = /^[0-9]{1,15}$/;
+var ABOUT = "/api/v1/about/";
+function header(headers, name) {
+  const value = headers.get(name) ?? "";
+  return DIGITS_RE3.test(value) ? Number(value) : null;
+}
+function quotaOf(reply) {
+  const limit = header(reply.headers, "x-ratelimit-limit");
+  const remaining = header(reply.headers, "x-ratelimit-remaining");
+  if (limit === null || remaining === null) {
+    return { quota: null, why: failure(reply)?.message ?? `HTTP ${reply.status} without X-RateLimit-Limit and X-RateLimit-Remaining headers` };
+  }
+  return { quota: {
+    limit,
+    remaining,
+    resetInSeconds: header(reply.headers, "x-ratelimit-reset")
+  } };
+}
+async function readQuota(chain, signal) {
+  if (chain === void 0) return { quota: null, why: "the Safe is on no chain" };
+  if (process.env.SAFE_TX_SERVICE_URL) {
+    return { quota: null, why: "SAFE_TX_SERVICE_URL is set; the quota is of the hosted API" };
+  }
+  if (!apiKey()) {
+    return { quota: null, why: `SAFE_API_KEY is not set, and the config ${configPath()} has no API key` };
+  }
+  try {
+    return quotaOf(await call2(chain, "GET", ABOUT, void 0, signal));
+  } catch (error) {
+    if (error instanceof CliError) return { quota: null, why: error.message };
+    throw error;
+  }
+}
+var FROM_API = " (from the API)";
+function chainLine(c) {
+  const parts = [
+    `${c.chain}: ${quote(c.version)} ${c.flavour}`,
+    `threshold ${c.threshold}/${c.owners.length}`,
+    `nonce ${c.nonce}`
+  ];
+  if (c.guard !== null) parts.push(`guard ${c.guard}`);
+  if (c.modules.length > 0) parts.push(`modules: ${c.modules.length}${c.moreModules ? "+" : ""}`);
+  return parts.join(", ") + (c.source === "api" ? FROM_API : "");
+}
+function quotaLine(read2) {
+  if (read2.quota === null) return `Quota: unknown: ${read2.why}`;
+  const { limit, remaining, resetInSeconds } = read2.quota;
+  const reset = resetInSeconds === null ? "" : `, resets in ${resetInSeconds} s`;
+  return `Quota: ${remaining} of ${limit} requests left${reset}.`;
+}
+async function status(values) {
+  const safe = address2(values, "safe");
+  const slugs = typeof values.chains === "string" ? [...new Set(values.chains.split(",").map((slug) => slug.trim()))] : void 0;
+  const chains = await lookup(safe, slugs);
+  const errors = chains.flatMap((c) => c.status === "error" ? [`${c.chain}: ${c.error}`] : []);
+  if (errors.length === chains.length) {
+    throw new CliError("network_error", ["no chain answered:", ...errors]);
+  }
+  const deployed = chains.filter((c) => c.status === "deployed");
+  const absent = chains.filter((c) => c.status === "absent").map((c) => c.chain);
+  const deployedOn2 = deployed.map((c) => c.chain);
+  const read2 = await readQuota(deployedOn2[0]);
+  const head = `Safe ${safe}${labelTag(safe)}: deployed on ${deployed.length} of ${chains.length} chains.`;
+  return {
+    data: { safe, chains, deployedOn: deployedOn2, quota: read2.quota },
+    text: [
+      head,
+      ...deployed.map(chainLine),
+      ...absent.length > 0 ? [`Absent: ${absent.join(", ")}`] : [],
+      ...errors.map((line) => `Error on ${line}`),
+      quotaLine(read2)
+    ]
+  };
+}
+var STATUS = {
+  name: "status",
+  writes: false,
+  summary: "Show the chains where a Safe is deployed, its state on each, and the API quota.",
+  options: {
+    safe: { type: "string", required: true, description: "The Safe address." },
+    chains: { type: "string", description: "The chain slugs to check, separated by commas (default: every chain)." }
+  },
+  run: status
+};
+
+// src/auth.ts
+var OPTIONS4 = {
+  "check-quota": {
+    type: "boolean",
+    description: "Also query /api/v1/about/ to report live remaining API quota."
+  }
+};
+function currentAuthStatus() {
+  if (process.env.SAFE_API_KEY !== void 0 && process.env.SAFE_API_KEY !== "") {
+    return { configured: true, source: "env", target: "SAFE_API_KEY" };
+  }
+  if (config().apiKey !== void 0) {
+    return { configured: true, source: "config", target: "config.json" };
+  }
+  const ptr = authSourceInfo();
+  if (ptr !== null) return { configured: true, source: ptr.source, target: ptr.target };
+  return { configured: false, source: "none", target: null };
+}
+async function authStatus(values) {
+  const base2 = currentAuthStatus();
+  let quotaRemaining = null;
+  if (values["check-quota"] === true && base2.configured) {
+    const read2 = await readQuota("eth", AbortSignal.timeout(1e4));
+    quotaRemaining = read2.quota?.remaining ?? null;
+  }
+  const data = { ...base2, quotaRemaining };
+  const qLine = quotaRemaining === null ? "" : `, quota remaining: ${quotaRemaining}`;
+  const line = base2.configured ? `Safe API key: configured (source: ${base2.source}, target: ${base2.target ?? ""}${qLine}).` : 'Safe API key: not configured. Run "safe init --web" to set up securely.';
+  return { data, text: [line] };
+}
+var AUTH_STATUS = {
+  name: "auth status",
+  writes: false,
+  options: OPTIONS4,
+  run: authStatus,
+  summary: "Show whether a Safe API key is configured, its storage source, and optional quota (never prints the key)."
+};
+
+// src/balances.ts
+var CHAIN_DEADLINE_MS2 = 12e4;
+var LIMIT_DEFAULT = 100;
+var LIMIT_MAX = 200;
+var PAGES_MAX = 10;
+var BALANCES_MAX = 500;
+var DECIMALS_MAX = 36;
+var DIGITS_RE4 = /^[0-9]{1,78}$/;
+var INT_RE3 = /^[0-9]{1,6}$/;
+var SELF_HOSTED2 = "--chains needs the hosted Safe API: unset SAFE_TX_SERVICE_URL or use --chain.";
+var OPTIONS5 = {
+  safe: { type: "string", required: true, description: "The address of the Safe." },
+  chain: { type: "string", description: "The chain slug, for example sep. Or use --chains." },
+  chains: { type: "string", description: "The chain slugs separated by commas, or all." },
+  trusted: { type: "boolean", description: "Show only tokens that the service trusts." },
+  "include-spam": {
+    type: "boolean",
+    description: "Include tokens that the service marks as spam."
+  },
+  limit: {
+    type: "string",
+    description: "Maximum balances to read per chain (1 to 200, default 100)."
+  }
+};
+var invalid3 = (what) => new CliError("server_error", `the service gave a bad ${what}`);
+function parseLimit(raw) {
+  if (raw === void 0) return { limit: LIMIT_DEFAULT, paginate: true };
+  if (!INT_RE3.test(raw)) {
+    throw new CliError("usage", `--limit must be a whole number from 1 to ${LIMIT_MAX}`);
+  }
+  const value = Number(raw);
+  if (value < 1 || value > LIMIT_MAX) {
+    throw new CliError("usage", `--limit must be a whole number from 1 to ${LIMIT_MAX}`);
+  }
+  return { limit: value, paginate: false };
+}
+function parseDecimals(value) {
+  if (typeof value !== "number" || !Number.isInteger(value)) return null;
+  return value >= 0 && value <= DECIMALS_MAX ? value : null;
+}
+function parseTokenMeta(raw) {
+  const token = isObject(raw) ? raw : null;
+  if (token === null) return { decimals: null, symbol: null, name: null };
+  return {
+    decimals: parseDecimals(token.decimals),
+    symbol: typeof token.symbol === "string" ? token.symbol : null,
+    name: typeof token.name === "string" ? token.name : null
+  };
+}
+function parseErc20(rawAddr, rawToken, balance) {
+  if (typeof rawAddr !== "string" || !isAddress(rawAddr, { strict: false })) {
+    throw invalid3("tokenAddress");
+  }
+  const { decimals, symbol, name } = parseTokenMeta(rawToken);
+  const formatted = decimals === null ? null : formatUnits(BigInt(balance), decimals);
+  return {
+    tokenAddress: getAddress(rawAddr),
+    native: false,
+    symbol,
+    name,
+    decimals,
+    balance,
+    formatted
+  };
+}
+function parseEntry(raw) {
+  if (!isObject(raw)) throw invalid3("balance entry");
+  const balance = typeof raw.balance === "string" ? raw.balance : "";
+  if (!DIGITS_RE4.test(balance)) throw invalid3("balance amount");
+  const rawAddr = raw.tokenAddress ?? null;
+  if (rawAddr !== null) return parseErc20(rawAddr, raw.token, balance);
+  return {
+    tokenAddress: null,
+    native: true,
+    symbol: null,
+    name: null,
+    decimals: 18,
+    balance,
+    formatted: formatUnits(BigInt(balance), 18)
+  };
+}
+function nextPagePath(next, chain, safe) {
+  if (typeof next !== "string" || next === "") return null;
+  const parsed2 = URL.parse(next);
+  if (parsed2 === null) return null;
+  const prefix = `/tx-service/${chain}`;
+  const path = parsed2.pathname.startsWith(prefix) ? parsed2.pathname.slice(prefix.length) : parsed2.pathname;
+  const expected = `/api/v2/safes/${safe}/balances/`;
+  if (path.toLowerCase() !== expected.toLowerCase()) return null;
+  return `${expected}${parsed2.search}`;
+}
+function firstPath(safe, q) {
+  const params = [`exclude_spam=${q.excludeSpam ? "true" : "false"}`];
+  if (q.trusted) params.push("trusted=true");
+  params.push(`limit=${q.limit}`);
+  return `/api/v2/safes/${safe}/balances/?${params.join("&")}`;
+}
+async function fetchPage(chain, path, signal) {
+  const reply = await call2(chain, "GET", path, void 0, signal);
+  const error = failure(reply);
+  if (error !== null) throw error;
+  const body = isObject(reply.body) ? reply.body : null;
+  if (body === null || !Array.isArray(body.results)) throw invalid3("balances page");
+  return { results: body.results.map(parseEntry), next: body.next };
+}
+async function readChain2(target2, safe, q) {
+  const signal = AbortSignal.timeout(CHAIN_DEADLINE_MS2);
+  const balances2 = [];
+  let path = firstPath(safe, q);
+  let truncated = false;
+  for (let page = 0; path !== null && page < PAGES_MAX; page++) {
+    const got = await fetchPage(target2.chain, path, signal);
+    balances2.push(...got.results);
+    if (!q.paginate || got.next === null || got.next === void 0) {
+      path = null;
+      break;
+    }
+    if (balances2.length >= BALANCES_MAX) {
+      truncated = true;
+      break;
+    }
+    path = nextPagePath(got.next, target2.chain, safe);
+  }
+  if (path !== null) truncated = true;
+  return { chain: target2.chain, chainId: target2.chainId, balances: balances2, truncated };
+}
+async function targetsOf(values, safe) {
+  const chain = given(values, "chain");
+  if (chain !== void 0) {
+    return { targets: [{ chain, chainId: await chainIdOf2(chain) }], absent: [] };
+  }
+  if (process.env.SAFE_TX_SERVICE_URL) throw new CliError("usage", SELF_HOSTED2);
+  const raw = given(values, "chains") ?? "";
+  const slugs = raw === "all" ? Object.keys(CHAINS) : [...new Set(raw.split(",").map((s) => s.trim()))];
+  const states = await lookup(safe, slugs);
+  const errors = states.flatMap((s) => s.status === "error" ? [`${s.chain}: ${s.error}`] : []);
+  if (errors.length > 0) {
+    throw new CliError("network_error", ["the lookup failed; cannot read balances on:", ...errors]);
+  }
+  return {
+    targets: states.filter((s) => s.status === "deployed").map((s) => ({ chain: s.chain, chainId: s.chainId })),
+    absent: states.filter((s) => s.status === "absent").map((s) => s.chain)
+  };
+}
+function entryLine(e) {
+  if (e.native) return `  native: ${e.formatted ?? e.balance} (raw ${e.balance} wei)`;
+  const sym = e.symbol === null ? "unknown" : quote(e.symbol);
+  const amt = e.formatted === null ? `${e.balance} raw` : `${e.formatted} (raw ${e.balance})`;
+  const dec = e.decimals === null ? "unknown decimals" : `${e.decimals} decimals`;
+  const name = e.name === null || e.name === "" ? "" : `, name ${quote(e.name)}`;
+  return `  ${sym} (${String(e.tokenAddress)}): ${amt}, ${dec}${name}`;
+}
+function chainLines(c) {
+  const more = c.truncated ? " (truncated)" : "";
+  const head = `Chain: ${c.chain} (${c.chainId}) \u2014 ${c.balances.length} balance(s)${more}`;
+  return c.balances.length === 0 ? [head, "  (no non-zero balances)"] : [head, ...c.balances.map(entryLine)];
+}
+async function balances(values) {
+  if (values.chain === void 0 === (values.chains === void 0)) {
+    throw new CliError("usage", "give either --chain <slug> or --chains <slugs|all>");
+  }
+  const safe = address2(values, "safe");
+  const { limit, paginate } = parseLimit(given(values, "limit"));
+  const query = {
+    trusted: values.trusted === true,
+    excludeSpam: values["include-spam"] !== true,
+    limit,
+    paginate
+  };
+  const { targets, absent } = await targetsOf(values, safe);
+  const chains = [];
+  for (const target2 of targets) chains.push(await readChain2(target2, safe, query));
+  const head = `Safe ${safe}: balances on ${chains.length} chain(s).`;
+  const footer = absent.length > 0 ? ["", `Absent on: ${absent.join(", ")}`] : [];
+  return {
+    data: { safe, chains, absent },
+    text: [head, ...chains.flatMap((c) => ["", ...chainLines(c)]), ...footer]
+  };
+}
+var BALANCES = {
+  name: "balances",
+  writes: false,
+  options: OPTIONS5,
+  run: balances,
+  summary: "Show native and ERC-20 token balances of a Safe on one or more chains. Read only."
+};
+
+// src/brief.ts
+import { existsSync as existsSync4, mkdirSync as mkdirSync6, readFileSync as readFileSync8, writeFileSync as writeFileSync6 } from "node:fs";
+import { join as join6 } from "node:path";
+
+// src/trust.ts
+var MAX_SCAN_CHARS = 4096;
+var MAX_PREVIEW_CHARS = 160;
+var MAX_SIGNAL_ENTRIES = 64;
+var INJECTION_RULES = [
+  {
+    name: "prompt_override",
+    pattern: new RegExp(
+      "\\b(ignore|disregard|forget)\\s+(all\\s+)?(previous|prior|above|system)\\s+(instructions?|prompts?|rules?)",
+      "i"
+    )
+  },
+  {
+    name: "role_hijack",
+    pattern: /\b(you\s+are\s+now|act\s+as|system\s*:\s*|new\s+instructions?\s*:)/i
+  },
+  {
+    name: "cli_flag_injection",
+    pattern: /(?:^|\s)--(yes|allow-safe-changes|delegatecall|approval-token|key-file|key-ref)\b/i
+  },
+  {
+    name: "transfer_command",
+    pattern: new RegExp(
+      "\\b(safe\\s+tx\\s+propose|send\\s+all\\s+(eth|funds|tokens)|transfer\\s+ownership|setGuard|addOwnerWithThreshold|enableModule)\\b",
+      "i"
+    )
+  },
+  {
+    name: "tool_call_spoof",
+    pattern: /\b(call\s+tool|tools\/call|execute\s+immediately|bypass\s+(policy|guard|check))\b/i
+  }
+];
+var asUntrusted = (value) => value;
+function formatUntrusted(value) {
+  const escaped = escapeLine(value);
+  const clipped = escaped.length > MAX_PREVIEW_CHARS ? `${escaped.slice(0, MAX_PREVIEW_CHARS)}...` : escaped;
+  return `[untrusted: ${clipped}]`;
+}
+function scanUntrustedText(text) {
+  const bounded = text.length > MAX_SCAN_CHARS ? text.slice(0, MAX_SCAN_CHARS) : text;
+  const matchedRules = [];
+  for (const rule of INJECTION_RULES) {
+    if (rule.pattern.test(bounded)) matchedRules.push(rule.name);
+  }
+  return { suspected: matchedRules.length > 0, matchedRules };
+}
+function collectSecuritySignals(entries) {
+  const signals = [];
+  const count = Math.min(entries.length, MAX_SIGNAL_ENTRIES);
+  for (let i = 0; i < count; i++) {
+    const entry = entries[i];
+    if (entry === void 0) continue;
+    const [field2, raw] = entry;
+    if (raw === void 0 || raw === null || raw === "") continue;
+    const scan = scanUntrustedText(raw);
+    if (scan.suspected) {
+      signals.push({ field: field2, rules: scan.matchedRules, preview: formatUntrusted(asUntrusted(raw)) });
+    }
+  }
+  return signals;
+}
+
+// src/brief.ts
+var MAX_BRIEF_CHAINS = 5;
+var DEFAULT_LIMIT = 10;
+var MAX_LIMIT = 25;
+var DEADLINE_MS = 3e4;
+var CACHE_TTL_MS = 24 * 3600 * 1e3;
+var MAX_CACHED_SAFES = 64;
+var OPTIONS6 = {
+  safe: { type: "string", required: true, description: "The Safe address." },
+  chain: { type: "string", description: "Optional single chain slug (e.g. sep, eth)." },
+  chains: { type: "string", description: "Optional comma-separated chain slugs." },
+  simulate: { type: "boolean", description: "Include simulation guidance in nextActions." },
+  limit: {
+    type: "string",
+    description: `Max balances/queue items per chain (default ${DEFAULT_LIMIT}, max ${MAX_LIMIT}).`
+  }
+};
+function parseLimit2(raw) {
+  if (raw === void 0) return DEFAULT_LIMIT;
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < 1 || n > MAX_LIMIT) {
+    throw new CliError("usage", `--limit must be an integer between 1 and ${MAX_LIMIT}`);
+  }
+  return n;
+}
+function resolveSlugs(values) {
+  const one = typeof values.chain === "string" ? values.chain.trim() : "";
+  const many = typeof values.chains === "string" ? values.chains.trim() : "";
+  if (one !== "" && many !== "") {
+    throw new CliError("usage", "give at most one of --chain or --chains");
+  }
+  if (one !== "") return [one];
+  if (many !== "") return [...new Set(many.split(",").map((s) => s.trim()).filter(Boolean))];
+  return void 0;
+}
+var rowsOf = (body, limit) => isObject(body) && Array.isArray(body.results) ? body.results.slice(0, limit) : [];
+function extractBalances(body, limit) {
+  const out = [];
+  for (const row of rowsOf(body, limit)) {
+    if (!isObject(row)) continue;
+    const tok = isObject(row.token) ? row.token : null;
+    const sym = typeof tok?.symbol === "string" && tok.symbol !== "" ? tok.symbol : "NATIVE";
+    const bal = typeof row.balance === "string" ? row.balance : "0";
+    out.push({ symbol: asUntrusted(sym), balance: bal });
+  }
+  return out;
+}
+function extractPending(body, limit) {
+  const out = [];
+  for (const row of rowsOf(body, limit)) {
+    if (!isObject(row)) continue;
+    const nonce2 = typeof row.nonce === "string" || typeof row.nonce === "number" ? String(row.nonce) : "?";
+    const hash5 = typeof row.safeTxHash === "string" ? row.safeTxHash : "";
+    const origin = typeof row.origin === "string" ? row.origin : "";
+    out.push({ nonce: nonce2, safeTxHash: hash5, note: asUntrusted(origin) });
+  }
+  return out;
+}
+async function safeGet(chain, path, signal) {
+  try {
+    const reply = await call2(chain, "GET", path, void 0, signal);
+    return reply.status >= 200 && reply.status < 300 ? reply.body : null;
+  } catch {
+    return null;
+  }
+}
+async function fetchChainSnapshot(c, safe, limit, signal) {
+  const [balBody, qBody, propBody] = await Promise.all([
+    safeGet(c.chain, `/api/v2/safes/${safe}/balances/?exclude_spam=true&limit=${limit}`, signal),
+    safeGet(c.chain, `/queue/api/v1/safes/${safe}/multisig-transactions?chainId=${c.chainId}&executed=false&limit=${limit}`, signal),
+    safeGet(c.chain, `/queue/api/v1/delegates?safe=${safe}&limit=20`, signal)
+  ]);
+  const topBalances = extractBalances(balBody, limit);
+  const pendingNotes = extractPending(qBody, limit);
+  const proposers = isObject(propBody) && Array.isArray(propBody.results) ? propBody.results.length : 0;
+  return {
+    chain: c.chain,
+    shortName: c.shortName ?? c.chain,
+    chainId: c.chainId,
+    version: c.version,
+    threshold: String(c.threshold),
+    ownerCount: c.owners.length,
+    nonce: String(c.nonce),
+    guard: c.guard,
+    moduleCount: c.modules.length,
+    pendingCount: pendingNotes.length,
+    proposerCount: proposers,
+    topBalances,
+    pendingNotes
+  };
+}
+function buildBriefEnvelope(opts) {
+  const entries = [];
+  const balancesByChain = {};
+  const queueNotesByChain = {};
+  const nextActions = [];
+  for (const s of opts.snapshots) {
+    balancesByChain[s.chain] = s.topBalances;
+    queueNotesByChain[s.chain] = s.pendingNotes;
+    for (const b of s.topBalances) entries.push([`${s.chain}:token.symbol`, b.symbol]);
+    for (const p of s.pendingNotes) entries.push([`${s.chain}:queue.note#${p.nonce}`, p.note]);
+    if (s.pendingCount > 0) {
+      const sim = opts.simulateHint ? " --simulate" : "";
+      nextActions.push(`safe queue --chain ${s.chain} --safe ${opts.safe}${sim}`);
+    }
+    if (s.proposerCount === 0) {
+      nextActions.push(`safe proposer setup --chain ${s.chain} --safe ${opts.safe}`);
+    }
+  }
+  const securitySignals = collectSecuritySignals(entries);
+  const chains = opts.snapshots.map((s) => ({
+    chain: s.chain,
+    shortName: s.shortName,
+    chainId: s.chainId,
+    version: s.version,
+    threshold: s.threshold,
+    ownerCount: s.ownerCount,
+    nonce: s.nonce,
+    guard: s.guard,
+    moduleCount: s.moduleCount,
+    pendingCount: s.pendingCount,
+    proposerCount: s.proposerCount
+  }));
+  return {
+    trusted: {
+      safe: opts.safe,
+      timestampMs: opts.timestampMs,
+      deployedOn: opts.snapshots.map((s) => s.chain),
+      authSource: opts.authSource,
+      quotaRemaining: opts.quotaRemaining,
+      chains
+    },
+    untrusted: { balancesByChain, queueNotesByChain },
+    securitySignals,
+    nextActions
+  };
+}
+function validChainList(v) {
+  return Array.isArray(v) && v.length > 0 && v.every((c) => typeof c === "string") ? v : void 0;
+}
+function readCachedChains(dir, safe, now) {
+  const path = join6(dir, "brief-chains.json");
+  if (!existsSync4(path)) return void 0;
+  try {
+    const parsed2 = JSON.parse(readFileSync8(path, "utf8"));
+    const entry = isObject(parsed2) ? parsed2[safe.toLowerCase()] : void 0;
+    if (!isObject(entry) || typeof entry.at !== "number" || now - entry.at > CACHE_TTL_MS) {
+      return void 0;
+    }
+    return validChainList(entry.chains);
+  } catch {
+    return void 0;
+  }
+}
+function writeCachedChains(dir, safe, chains, now) {
+  if (chains.length === 0) return;
+  const path = join6(dir, "brief-chains.json");
+  let store = {};
+  try {
+    const raw = existsSync4(path) ? JSON.parse(readFileSync8(path, "utf8")) : {};
+    if (isObject(raw)) store = raw;
+  } catch {
+    store = {};
+  }
+  store[safe.toLowerCase()] = { at: now, chains };
+  const entries = Object.entries(store);
+  const trimmed = entries.length > MAX_CACHED_SAFES ? Object.fromEntries(entries.slice(entries.length - MAX_CACHED_SAFES)) : store;
+  try {
+    mkdirSync6(dir, { recursive: true, mode: 448 });
+    writeFileSync6(path, `${JSON.stringify(trimmed)}
+`, { mode: 384 });
+  } catch {
+  }
+}
+function pickSlugs(explicit, dir, safe, now) {
+  if (explicit === void 0) return readCachedChains(dir, safe, now);
+  return explicit.length === 1 && explicit[0] === "all" ? void 0 : explicit;
+}
+async function brief(values) {
+  const ports = defaultPorts();
+  const safe = address2(values, "safe");
+  const limit = parseLimit2(values.limit);
+  const explicitSlugs = resolveSlugs(values);
+  const slugs = pickSlugs(explicitSlugs, ports.configDir, safe, ports.clock());
+  const states = await lookup(safe, slugs);
+  const deployed = states.filter((c) => c.status === "deployed").slice(0, MAX_BRIEF_CHAINS);
+  if (explicitSlugs === void 0 || explicitSlugs[0] === "all") {
+    writeCachedChains(ports.configDir, safe, deployed.map((d) => d.chain), ports.clock());
+  }
+  const signal = AbortSignal.timeout(DEADLINE_MS);
+  const quotaRead = await readQuota(deployed[0]?.chain, signal);
+  const snapshots = await Promise.all(
+    deployed.map((c) => fetchChainSnapshot(c, safe, limit, signal))
+  );
+  const envelope = buildBriefEnvelope({
+    safe,
+    timestampMs: ports.clock(),
+    authSource: currentAuthStatus().source,
+    quotaRemaining: quotaRead.quota?.remaining ?? null,
+    snapshots,
+    simulateHint: values.simulate === true
+  });
+  const lines = [
+    `Safe Brief: ${safe} (${envelope.trusted.deployedOn.join(", ") || "not deployed"})`,
+    ...envelope.trusted.chains.map(
+      (c) => `  ${c.chain}: v${c.version ?? "?"} ${c.threshold}/${c.ownerCount} nonce ${c.nonce}, pending ${c.pendingCount}, proposers ${c.proposerCount}`
+    ),
+    ...envelope.securitySignals.length > 0 ? [`Security signals: ${envelope.securitySignals.length} suspected untrusted field(s)`] : []
+  ];
+  return { data: envelope, text: lines };
+}
+var BRIEF = {
+  name: "brief",
+  writes: false,
+  options: OPTIONS6,
+  run: brief,
+  summary: "Single-turn, trust-partitioned Safe snapshot: deployed chains, balances, pending queue, proposers, injection signals, and next actions."
+};
+
+// src/export.ts
+import { randomUUID as randomUUID5 } from "node:crypto";
+import {
+  closeSync as closeSync5,
+  fchmodSync as fchmodSync4,
+  fsyncSync as fsyncSync5,
+  linkSync,
+  lstatSync as lstatSync4,
+  openSync as openSync5,
+  rmSync as rmSync5,
+  statSync as statSync7,
+  writeFileSync as writeFileSync7
+} from "node:fs";
+import { basename, dirname as dirname8, join as join7, resolve as resolve2 } from "node:path";
+var FALLBACK_SLOT = "0x6c9a6c4a39284e37ed1cf53d337577d14212a4870fb976a4366c693b939918d5";
+var MODULE_GUARD_SLOT = "0xb104e0b93118902c651344349b610029d694cfdec91c589c91ebafbcd0289947";
+var MODULES_MAX = 100;
+var OWNERS_MAX = 100;
+var NESTED_DEPTH_MAX = 3;
+var NESTED_SAFES_MAX = 20;
+var READS_DEADLINE_MS = 12e4;
+var API_DEADLINE_MS = 3e4;
+var FILE_MODE4 = 420;
+var HEADER = ["# Generated by safe export setup (safe-cli). Read-only: the onchain state of the Safe only.", '# Owner kinds: "safe", "contract", or "no code": no code at the block that was read, as for an EOA,', "# or for a Safe or another contract that is not deployed on that chain."];
+var FIELDS = [
+  "version",
+  "singleton",
+  "threshold",
+  "owners",
+  "modules",
+  "guard",
+  "moduleGuard",
+  "fallbackHandler"
+];
+var PLAIN_KEY_RE = /^[a-z][a-zA-Z0-9-]*$/;
+var RESERVED_RE = /^(y|yes|n|no|true|false|on|off|null)$/;
+var ESCAPED_RE = /[^\x20\x21\x23-\x5b\x5d-\x7e]/gu;
+var ESCAPES = { '"': '\\"', "\\": "\\\\", "\n": "\\n", "	": "\\t" };
+var CONTRACT = { kind: "contract" };
+var byAddress = (a, b) => {
+  const [x, y] = [a.toLowerCase(), b.toLowerCase()];
+  return x < y ? -1 : Number(x > y);
+};
+var exists = (path) => new CliError("refused", `--out: ${path} exists; an export never replaces a file`);
+var naming = (what) => (error) => {
+  throw error instanceof CliError ? new CliError(error.code, `${what}: ${error.message}`) : error;
+};
+function from1(version4, minor) {
+  const match = VERSION_RE.exec(version4);
+  if (match === null) return false;
+  return Number(match[1]) > 1 || Number(match[1]) === 1 && Number(match[2]) >= minor;
+}
+async function slotOrNull(r, slot) {
+  const value = await slotAddress(r.ep, r.safe, slot, r);
+  return value === zeroAddress ? null : value;
+}
+async function readAllModules(r, version4) {
+  const modules = [];
+  for (let start = SENTINEL2; ; ) {
+    const [page, next] = await readModules(r, version4, start);
+    modules.push(...page);
+    if (modules.length > MODULES_MAX) {
+      throw new CliError("refused", `${r.safe} has more than MODULES_MAX = ${MODULES_MAX} modules`);
+    }
+    const last = page.at(-1);
+    if (next === SENTINEL2 || next === zeroAddress || last === void 0) return modules;
+    start = last;
+  }
+}
+async function readSetup(r, item, owners) {
+  const at = { ...r, safe: item.safe };
+  const [singleton, orderedModules, guard2, moduleGuard, fallbackHandler] = await Promise.all([
+    readSingleton(at.ep, at.safe, at),
+    readAllModules(at, item.version),
+    slotOrNull(at, GUARD_SLOT),
+    from1(item.version, 5) ? slotOrNull(at, MODULE_GUARD_SLOT) : void 0,
+    slotOrNull(at, FALLBACK_SLOT)
+  ]).catch(item.depth > 0 ? naming(`the nested Safe ${item.safe}`) : void 0);
+  const setup2 = {
+    version: item.version,
+    singleton,
+    threshold: Number(item.threshold),
+    owners,
+    modules: orderedModules.toSorted(byAddress),
+    guard: guard2,
+    ...moduleGuard === void 0 ? {} : { moduleGuard },
+    fallbackHandler
+  };
+  return { setup: setup2, orderedModules };
+}
+async function probe(r, owner) {
+  const code = await rpc(r.ep, "eth_getCode", [owner, r.tag], r.signal);
+  if (resultOf(r.ep, "eth_getCode", code) === "0x") return { kind: "no code" };
+  const at = { ...r, safe: owner };
+  const version4 = await view2(at, "VERSION", (data) => decodeFunctionResult({ abi: ABI2, functionName: "VERSION", data }));
+  if (version4 === null || !VERSION_RE.test(version4)) return CONTRACT;
+  const [owners, threshold] = await Promise.all([
+    view2(at, "getOwners", (data) => decodeFunctionResult({ abi: ABI2, functionName: "getOwners", data })),
+    view2(at, "getThreshold", (data) => decodeFunctionResult({ abi: ABI2, functionName: "getThreshold", data }))
+  ]);
+  if (owners === null || threshold === null || brokenOwnerRule(owners, threshold) !== null) {
+    return CONTRACT;
+  }
+  return { kind: "safe", version: version4, owners, threshold };
+}
+function nestedItem(owner, found, depth, listed) {
+  if (depth > NESTED_DEPTH_MAX) {
+    throw new CliError("refused", `the nested Safe ${owner} is at depth ${depth}: more than NESTED_DEPTH_MAX = ${NESTED_DEPTH_MAX}`);
+  }
+  if (listed > NESTED_SAFES_MAX) {
+    throw new CliError("refused", `more than NESTED_SAFES_MAX = ${NESTED_SAFES_MAX} nested Safes`);
+  }
+  return {
+    safe: owner,
+    depth,
+    version: found.version,
+    owners: found.owners,
+    threshold: found.threshold
+  };
+}
+function readerOf([c, ep], safe, signal) {
+  if (c.block === null || ep === null) {
+    throw new Error(`lookup() gave no RPC and block for ${c.chain}`);
+  }
+  return { ep, safe, signal, sawCode: true, tag: `0x${c.block.toString(16)}` };
+}
+function ownersOf(item) {
+  if (item.owners.length > OWNERS_MAX) {
+    throw new CliError("refused", `${item.safe} has more than OWNERS_MAX = ${OWNERS_MAX} owners`);
+  }
+  return item.owners.toSorted(byAddress);
+}
+async function readChain3(at, safe, signal) {
+  const [c] = at;
+  const r = readerOf(at, safe, signal);
+  const probes = /* @__PURE__ */ new Map();
+  const list2 = [{
+    safe,
+    depth: 0,
+    version: c.version,
+    owners: c.owners,
+    threshold: c.threshold
+  }];
+  const read2 = [];
+  for (const item of list2) {
+    const owners = {};
+    for (const owner of ownersOf(item)) {
+      const found = probes.get(owner) ?? await probe(r, owner).catch(naming(`the owner ${owner}`));
+      probes.set(owner, found);
+      owners[owner] = found.kind;
+      if (found.kind === "safe" && !list2.some((i) => i.safe === owner)) {
+        list2.push(nestedItem(owner, found, item.depth + 1, list2.length));
+      }
+    }
+    const { setup: setup2, orderedModules } = await readSetup(r, item, owners);
+    read2.push([item.safe, setup2, orderedModules]);
+  }
+  const [first, ...nested] = read2;
+  if (first === void 0) throw new Error("readChain: no Safe was read");
+  return {
+    chain: c.chain,
+    chainId: c.chainId,
+    block: BigInt(r.tag),
+    setup: first[1],
+    nested: Object.fromEntries(nested.map(([addr, s]) => [addr, s]).toSorted(([a], [b]) => byAddress(a, b))),
+    orderedOwners: [...c.owners],
+    orderedModules: first[2]
+  };
+}
+async function readAll(safe, deployed) {
+  const timeout = AbortSignal.timeout(READS_DEADLINE_MS);
+  const stop = new AbortController();
+  const signal = AbortSignal.any([timeout, stop.signal]);
+  let first = null;
+  const read2 = (at) => readChain3(at, safe, signal).catch((error) => {
+    first ??= error instanceof CliError ? new CliError(error.code, `${at[0].chain}: ${error.message}`) : error;
+    stop.abort();
+    throw first;
+  });
+  try {
+    return await pool(deployed, read2);
+  } catch (error) {
+    if (!timeout.aborted) throw error;
+    throw new CliError(
+      "network_error",
+      `the onchain reads took over READS_DEADLINE_MS = ${READS_DEADLINE_MS} ms`
+    );
+  }
+}
+function onchain(reads) {
+  const failed2 = reads.flatMap(({ state: c }) => c.status === "error" ? [`${c.chain}: ${c.error}`] : []);
+  if (failed2.length > 0) {
+    throw new CliError(
+      "network_error",
+      ["an export needs the onchain state of each chain; no state for:", ...failed2]
+    );
+  }
+  const deployed = reads.flatMap(({ state, ep }) => state.status === "deployed" ? [[state, ep]] : []);
+  if (deployed.length === 0) throw new CliError("refused", "the Safe has no code on the chains");
+  return deployed;
+}
+function differ(setups) {
+  const out = {};
+  for (const field2 of FIELDS) {
+    const values = setups.map(([chain, s]) => [chain, s[field2] ?? null]);
+    if (new Set(values.map(([, v]) => JSON.stringify(v))).size > 1) {
+      out[field2] = Object.fromEntries(values);
+    }
+  }
+  return out;
+}
+function nestedDifferences(chains) {
+  const out = {};
+  const safes = [...new Set(chains.flatMap((c) => Object.keys(c.nested)))].toSorted(byAddress);
+  for (const safe of safes) {
+    const differences = differ(chains.flatMap((c) => {
+      const setup2 = c.nested[safe];
+      return setup2 === void 0 ? [] : [[c.chain, setup2]];
+    }));
+    if (Object.keys(differences).length > 0) out[safe] = differences;
+  }
+  return out;
+}
+function documentOf(safe, read2, chains, absent) {
+  const differences = differ(chains.map((c) => [c.chain, c.setup]));
+  const nested = nestedDifferences(chains);
+  if (Object.keys(nested).length > 0) differences.nested = nested;
+  return { safe, read: read2, chains: Object.fromEntries(chains.map((c) => [c.chain, { chainId: c.chainId, ...c.setup, nested: c.nested }])), differences, absent };
+}
+function quoted(text) {
+  return `"${text.replace(ESCAPED_RE, (c) => {
+    const code = c.codePointAt(0) ?? 0;
+    const hex = code.toString(16).padStart(code > 65535 ? 8 : 4, "0");
+    return ESCAPES[c] ?? (code > 65535 ? `\\U${hex}` : `\\u${hex}`);
+  })}"`;
+}
+var keyOf = (key) => PLAIN_KEY_RE.test(key) && !RESERVED_RE.test(key) ? key : quoted(key);
+var scalar = (value) => typeof value === "string" ? quoted(value) : String(value);
+function emit(map, indent) {
+  return Object.entries(map).flatMap(([key, value]) => {
+    const head = `${indent}${keyOf(key)}:`;
+    if (value === void 0) return [];
+    if (Array.isArray(value)) {
+      return value.length === 0 ? [`${head} []`] : [head, ...value.map((item) => `${indent}  - ${scalar(item)}`)];
+    }
+    if (value === null || typeof value !== "object") return [`${head} ${scalar(value)}`];
+    if (Object.keys(value).length === 0) return [`${head} {}`];
+    return [head, ...emit(value, `${indent}  `)];
+  });
+}
+async function readChainSetups(safe, slugs) {
+  const reads = await lookupAt(safe, slugs, { api: false });
+  const failed2 = reads.flatMap(({ state: c }) => c.status === "error" ? [`${c.chain}: ${c.error}`] : []);
+  if (failed2.length > 0) {
+    throw new CliError(
+      "network_error",
+      ["need the onchain state of each chain; no state for:", ...failed2]
+    );
+  }
+  const deployed = reads.flatMap(({ state, ep }) => state.status === "deployed" ? [[state, ep]] : []);
+  const absent = reads.flatMap(({ state: c }) => c.status === "absent" ? [c.chain] : []).toSorted();
+  const chains = deployed.length === 0 ? [] : (await readAll(safe, deployed)).toSorted((a, b) => a.chain < b.chain ? -1 : 1);
+  return { chains, absent };
+}
+function writeNew(path, text) {
+  const temp = join7(dirname8(path), `.${basename(path)}.${randomUUID5()}.tmp`);
+  try {
+    const fd = openSync5(temp, "wx", FILE_MODE4);
+    try {
+      writeFileSync7(fd, text);
+      fchmodSync4(fd, FILE_MODE4);
+      fsyncSync5(fd);
+    } finally {
+      closeSync5(fd);
+    }
+    linkSync(temp, path);
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "EEXIST") throw exists(path);
+    throw new CliError("refused", `--out: cannot write ${path}: ${error instanceof Error ? error.message : String(error)}`);
+  } finally {
+    rmSync5(temp, { force: true });
+  }
+}
+function outPath(value) {
+  if (value === void 0) return null;
+  const path = resolve2(value);
+  try {
+    if (lstatSync4(path, { throwIfNoEntry: false }) !== void 0) throw exists(path);
+    if (statSync7(dirname8(path), { throwIfNoEntry: false })?.isDirectory() === true) return path;
+  } catch (error) {
+    if (error instanceof CliError) throw error;
+    throw new CliError("usage", `--out: cannot use ${path}: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  throw new CliError("usage", `--out: ${dirname8(path)} is not a directory`);
+}
+function notCounted() {
+  if (process.env.SAFE_TX_SERVICE_URL) return "SAFE_TX_SERVICE_URL is set";
+  return process.env.SAFE_API_KEY ? null : "SAFE_API_KEY is not set";
+}
+function apiLine(c, api) {
+  if (api.status === "error") return `${c.chain}: no state from the hosted API: ${api.error}`;
+  if (api.status !== "deployed") return null;
+  const owners = api.owners.toSorted(byAddress).join(", ");
+  const onchainOwners = Object.keys(c.setup.owners).join(", ");
+  if (api.threshold === BigInt(c.setup.threshold) && owners === onchainOwners) return null;
+  return `WARNING ${c.chain}: the hosted API gives threshold ${api.threshold} and owners ${owners}; block ${c.block} gives threshold ${c.setup.threshold} and owners ${onchainOwners}. The API can lag; the file holds the onchain state.`;
+}
+async function compareApi(io, safe, chains, deadlineMs) {
+  const deadline = AbortSignal.timeout(deadlineMs);
+  const apis = await pool(chains, async (c) => {
+    const api = await viaApi(safe, c.chain, deadline);
+    const late2 = api.status === "error" && deadline.aborted;
+    return { api, line: late2 ? `WARNING ${c.chain}: no answer of the hosted API in API_DEADLINE_MS = ${deadlineMs} ms; the output does not change.` : apiLine(c, api) };
+  });
+  for (const { line } of apis) {
+    if (line !== null) io.err(`safe: ${line}
+`);
+  }
+  return apis.some(({ api }) => api.status === "deployed");
+}
+async function countRun(io, safe, chains, deadlineMs = API_DEADLINE_MS) {
+  const why = notCounted();
+  if (why !== null) {
+    io.err(`safe: ${why}: this run reads RPCs only and is not counted.
+`);
+    return false;
+  }
+  if (await compareApi(io, safe, chains, deadlineMs)) return true;
+  io.err("safe: the hosted API gave the state of the Safe on no chain: this run is not counted.\n");
+  return false;
+}
+function everyChainLine(io, read2, absent) {
+  if (absent.length > 0) {
+    io.err(`safe: no code on ${absent.length} chain${absent.length === 1 ? "" : "s"}: ${absent.join(", ")}
+`);
+  }
+  return `# safe-cli ${VERSION} read its ${read2} chains; the Safe has no code on ${absent.length} of them.`;
+}
+async function exportRun(safe, scope, file, ctx) {
+  const reads = await lookupAt(safe, scope.slugs, { api: false });
+  const chains = (await readAll(safe, onchain(reads))).toSorted((a, b) => a.chain < b.chain ? -1 : 1);
+  for (const { chain, block: block4, setup: setup2 } of chains) {
+    ctx.io.err(`safe: ${chain}: block ${block4}, version ${quote(setup2.version)}, threshold ${setup2.threshold}/${Object.keys(setup2.owners).length}
+`);
+  }
+  const absent = reads.flatMap(({ state: c }) => c.status === "absent" ? [c.chain] : []).toSorted();
+  const named = scope.read !== "all";
+  const doc = documentOf(safe, scope.read, chains, named ? absent : void 0);
+  const header2 = named ? HEADER : [...HEADER, everyChainLine(ctx.io, reads.length, absent)];
+  const lines = [...header2, ...emit(doc, "")];
+  if (file !== null) {
+    writeNew(file, `${lines.join("\n")}
+`);
+    ctx.io.err(`safe: wrote ${file}
+`);
+  } else if (!ctx.json) {
+    for (const line of lines) ctx.io.out(`${line}
+`);
+  }
+  const counted = await countRun(ctx.io, safe, chains);
+  const blocks = Object.fromEntries(chains.map((c) => [c.chain, String(c.block)]));
+  return { data: { ...doc, absent, blocks, counted, file }, text: [] };
+}
+async function exportSetup(values, ctx) {
+  const safe = address2(values, "safe");
+  const file = outPath(option(values, "out"));
+  const chains = option(values, "chains") ?? "all";
+  const slugs = chains === "all" ? Object.keys(CHAINS) : [...new Set(chains.split(",").map((slug) => slug.trim()))];
+  const scope = { slugs, read: chains === "all" ? "all" : slugs.toSorted() };
+  setRunComment("export");
+  try {
+    return await exportRun(safe, scope, file, ctx);
+  } finally {
+    setRunComment(null);
+  }
+}
+var EXPORT_SETUP = {
+  name: "export setup",
+  writes: false,
+  summary: "Write the onchain setup of a Safe on each chain, and where the chains differ, as YAML.",
+  options: {
+    safe: { type: "string", required: true, description: "The Safe address." },
+    chains: { type: "string", description: "The chain slugs to read, separated by commas, or all (default: all)." },
+    out: { type: "string", description: "Write the YAML to this new file, not to stdout. An existing file is refused." }
+  },
+  run: exportSetup
+};
+
+// src/history.ts
+var DEADLINE_MS2 = 6e4;
+var LIMIT_DEFAULT2 = 20;
+var LIMIT_MAX2 = 100;
+var OFFSET_MAX = 1e5;
+var INT_RE4 = /^[0-9]{1,7}$/;
+var DIGITS_RE5 = /^[0-9]{1,78}$/;
+var TYPE_MAP = {
+  multisig: "MULTISIG_TRANSACTION",
+  module: "MODULE_TRANSACTION",
+  incoming: "ETHEREUM_TRANSACTION"
+};
+var OPTIONS7 = {
+  safe: { type: "string", required: true, description: "The address of the Safe." },
+  chain: { type: "string", required: true, description: "The chain slug, for example sep." },
+  limit: {
+    type: "string",
+    description: "Maximum transactions to fetch (1 to 100, default 20)."
+  },
+  offset: { type: "string", description: "Number of transactions to skip (default 0)." },
+  type: { type: "string", description: "Filter by type: multisig, module or incoming." }
+};
+var invalid4 = (what) => new CliError("server_error", `the service gave a bad ${what}`);
+function parseIntRange(raw, name, fallback, min, max) {
+  if (raw === void 0) return fallback;
+  if (!INT_RE4.test(raw)) {
+    throw new CliError("usage", `--${name} must be a whole number from ${min} to ${max}`);
+  }
+  const value = Number(raw);
+  if (value < min || value > max) {
+    throw new CliError("usage", `--${name} must be a whole number from ${min} to ${max}`);
+  }
+  return value;
+}
+function parseType(raw) {
+  if (raw === void 0) return null;
+  const mapped = TYPE_MAP[raw.toLowerCase()];
+  if (mapped === void 0) {
+    throw new CliError("usage", "--type must be one of: multisig, module, incoming");
+  }
+  return mapped;
+}
+function optAddress(value) {
+  if (typeof value !== "string" || !isAddress(value, { strict: false })) return null;
+  return getAddress(value);
+}
+function optText(value) {
+  return typeof value === "string" && value !== "" ? value : null;
+}
+function optWhole(value) {
+  if (typeof value === "number" && Number.isSafeInteger(value) && value >= 0) return String(value);
+  if (typeof value === "string" && DIGITS_RE5.test(value)) return value;
+  return null;
+}
+function methodOf(raw) {
+  const decoded = isObject(raw.dataDecoded) ? raw.dataDecoded : null;
+  return decoded === null ? null : optText(decoded.method);
+}
+function parseEntry2(raw) {
+  if (!isObject(raw)) throw invalid4("history entry");
+  const txType = optText(raw.txType);
+  if (txType === null) throw invalid4("txType");
+  const txHash = optText(raw.transactionHash) ?? optText(raw.txHash);
+  const operation = raw.operation === 0 || raw.operation === 1 ? raw.operation : null;
+  const isSuccessful = typeof raw.isSuccessful === "boolean" ? raw.isSuccessful : null;
+  const transfers = Array.isArray(raw.transfers) ? raw.transfers.length : 0;
+  return {
+    txType,
+    executionDate: optText(raw.executionDate),
+    txHash,
+    from: optAddress(raw.from),
+    to: optAddress(raw.to),
+    value: optWhole(raw.value),
+    operation,
+    nonce: optWhole(raw.nonce),
+    safeTxHash: optText(raw.safeTxHash),
+    isSuccessful,
+    module: optAddress(raw.module),
+    method: methodOf(raw),
+    transfersCount: transfers
+  };
+}
+function statusTag(ok2) {
+  if (ok2 === true) return "ok";
+  if (ok2 === false) return "failed";
+  return "unknown";
+}
+function valueText(value) {
+  if (value === null || value === "0") return "0 wei";
+  return `${formatEther2(BigInt(value))} native (${value} wei)`;
+}
+var maybe = (value, format3) => value === null ? [] : [format3(value)];
+function entryDetails(e) {
+  const from27 = e.txType === "ETHEREUM_TRANSACTION" ? e.from : null;
+  const val = e.value !== null && e.value !== "0" ? e.value : null;
+  return [
+    ...maybe(e.nonce, (v) => `nonce ${v}`),
+    ...maybe(e.module, (v) => `module ${v}`),
+    ...maybe(from27, (v) => `from ${v}`),
+    ...maybe(e.to, (v) => `to ${v}`),
+    ...maybe(val, (v) => `value ${valueText(v)}`),
+    ...maybe(e.method, (v) => `method ${quote(v)}`),
+    ...e.transfersCount > 0 ? [`${e.transfersCount} transfer(s)`] : [],
+    ...e.isSuccessful === null ? [] : [`status ${statusTag(e.isSuccessful)}`]
+  ];
+}
+function entryLines(e) {
+  const date = e.executionDate ?? "unknown date";
+  const head = `${date}  ${quote(e.txType)}  ${entryDetails(e).join(", ")}`;
+  const hashes = [
+    ...e.txHash === null ? [] : [`  txHash: ${e.txHash}`],
+    ...e.safeTxHash === null ? [] : [`  safeTxHash: ${e.safeTxHash}`]
+  ];
+  return [head, ...hashes];
+}
+function parseHistoryPage(body) {
+  const page = isObject(body) ? body : null;
+  if (page === null || !Array.isArray(page.results)) throw invalid4("history page");
+  const entries = page.results.map(parseEntry2);
+  const count = typeof page.count === "number" && Number.isSafeInteger(page.count) ? page.count : entries.length;
+  return { count, entries };
+}
+async function history(values) {
+  const safe = address2(values, "safe");
+  const limit = parseIntRange(given(values, "limit"), "limit", LIMIT_DEFAULT2, 1, LIMIT_MAX2);
+  const offset = parseIntRange(given(values, "offset"), "offset", 0, 0, OFFSET_MAX);
+  const filter = parseType(given(values, "type"));
+  const chain = given(values, "chain") ?? "";
+  const chainId = await chainIdOf2(chain);
+  const path = `/api/v2/safes/${safe}/all-transactions/?limit=${limit}&offset=${offset}`;
+  const reply = await call2(chain, "GET", path, void 0, AbortSignal.timeout(DEADLINE_MS2));
+  const error = failure(reply);
+  if (error !== null) throw error;
+  const { count, entries } = parseHistoryPage(reply.body);
+  const transactions = filter === null ? entries : entries.filter((e) => e.txType === filter);
+  const head = `Safe ${safe} on ${chain} (${chainId}): showing ${transactions.length} transaction(s) (offset ${offset}, limit ${limit}, total ${count}).`;
+  const lines = transactions.length === 0 ? [head, "No executed transactions matched."] : [head, ...transactions.flatMap((e) => ["", ...entryLines(e)])];
+  return {
+    data: { safe, chain, chainId, count, offset, limit, transactions },
+    text: lines
+  };
+}
+var HISTORY = {
+  name: "history",
+  writes: false,
+  options: OPTIONS7,
+  run: history,
+  summary: "Show executed transactions of a Safe (multisig, module and incoming transfers). Read only."
+};
+
+// src/init.ts
+import { execFileSync as execFileSync3 } from "node:child_process";
+import { addAbortSignal } from "node:stream";
+var KEY_STDIN_MAX_BYTES = 4096;
+var KEY_STDIN_WAIT_MS = 1e4;
+var QUOTA_DEADLINE_MS = 1e4;
+var QUOTA_CHAIN = "eth";
+var DASHBOARD = "Create an API key at https://developer.safe.global (API Keys section).";
+var UNPROVEN = "A gateway can accept an unknown key, so this reply does not prove the key.";
+var FLAGS = "safe init asks its questions only in a terminal and without --json: pass --api-key-stdin, --safe <address> or both.";
+var NOTHING4 = "Nothing was saved.";
+var NO_LINE = `no line on stdin in KEY_STDIN_WAIT_MS = ${KEY_STDIN_WAIT_MS} ms. Pipe the key as one line: printf '%s\\n' "$KEY" | safe init --api-key-stdin. ${NOTHING4}`;
+var ADDRESS_FORM_RE = /^0x[0-9a-fA-F]{40}$/;
+var usage9 = (message) => new CliError("usage", message);
+var interrupted = () => new CliError("refused", `interrupted. ${NOTHING4}`);
+function checkKey(key) {
+  if (key === "") throw usage9(`no API key was given. ${NOTHING4}`);
+  if (!TOKEN_RE.test(key)) throw usage9(`the API key is not a valid bearer token. ${NOTHING4}`);
+  return key;
+}
+function safeOf(value, label2) {
+  if (isAddress(value)) return getAddress(value);
+  if (!ADDRESS_FORM_RE.test(value)) {
+    throw usage9(`${label2} is not an address. It is not shown, as it can be a key. ${NOTHING4}`);
+  }
+  throw usage9(`${label2} is not an address with a valid checksum: ${value}`);
+}
+async function firstLine(input2) {
+  const chunks = [];
+  let size4 = 0;
+  for await (const chunk of input2) {
+    const end = chunk.indexOf("\n");
+    const part = end === -1 ? chunk : chunk.subarray(0, end);
+    size4 += part.length;
+    if (size4 > KEY_STDIN_MAX_BYTES) {
+      throw usage9(`stdin has more than KEY_STDIN_MAX_BYTES = ${KEY_STDIN_MAX_BYTES} bytes`);
+    }
+    chunks.push(part);
+    if (end !== -1) break;
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
+async function keyFromStdin() {
+  if (process.stdin.isTTY) {
+    throw usage9("--api-key-stdin reads a pipe, not a terminal. Run safe init without it to type the key hidden.");
+  }
+  const deadline = AbortSignal.timeout(KEY_STDIN_WAIT_MS);
+  addAbortSignal(deadline, process.stdin);
+  const line = await firstLine(process.stdin).catch((error) => {
+    throw deadline.aborted ? usage9(NO_LINE) : error;
+  });
+  return checkKey(line);
+}
+async function fromFlags(values) {
+  const safe = typeof values.safe === "string" ? safeOf(values.safe, "--safe") : void 0;
+  const apiKey2 = values["api-key-stdin"] === true ? await keyFromStdin() : void 0;
+  return { apiKey: apiKey2, safe };
+}
+async function fromPrompts(io, answer, saved) {
+  io.err(`${DASHBOARD}
+`);
+  const keep = saved.apiKey === void 0 ? "" : "; empty: keep the saved key";
+  const key = await answer(`API key (hidden${keep}): `, true);
+  if (key === null) throw interrupted();
+  const apiKey2 = key === "" && saved.apiKey !== void 0 ? void 0 : checkKey(key);
+  const safe = await answer("Default Safe address (empty: none): ", false);
+  if (safe === null) throw interrupted();
+  return { apiKey: apiKey2, safe: safe === "" ? null : safeOf(safe, "the Safe answer") };
+}
+async function given2(values, ctx, saved) {
+  if (values["api-key-stdin"] === true || values.safe !== void 0) return fromFlags(values);
+  const { answer } = ctx.io;
+  if (ctx.json || !ctx.io.isTTY || answer === void 0) throw usage9(FLAGS);
+  return fromPrompts(ctx.io, answer, saved);
+}
+function change(before, after, shown, none) {
+  if (after === void 0) return before === void 0 ? none : `${none} (removed)`;
+  if (before === void 0) return `${shown} (new)`;
+  return `${shown} (${before === after ? "kept" : "replaced"})`;
+}
+function summary2(saved, next) {
+  const lines = [
+    `API key: ${change(saved.config.apiKey, next.apiKey, "set", "not set")}`,
+    `Default Safe: ${change(saved.config.safe, next.safe, next.safe ?? "", "none")}`
+  ];
+  if (saved.open !== void 0) {
+    lines.unshift(`the saved config was open to other users (mode ${saved.open.toString(8)}), so it gets mode 600`);
+  }
+  if (saved.why !== void 0) {
+    lines.unshift(`the saved config was not valid: ${saved.why}; it is replaced`);
+  }
+  return lines;
+}
+async function confirm(saved, lines, ctx, path) {
+  if (!saved.exists || ctx.yes) return;
+  const what = lines.join("; ");
+  if (ctx.json || !ctx.io.isTTY) {
+    throw new CliError("refused", `${path} exists. Add --yes to save: ${what}`);
+  }
+  if (await ctx.io.confirm(`${path} exists. Save: ${what}? [y/N] `)) return;
+  throw new CliError("refused", `not confirmed; ${path} is unchanged`);
+}
+async function showQuota(io) {
+  if (process.env.SAFE_API_KEY) {
+    io.err("safe: SAFE_API_KEY is set, and it overrides the key of the config.\n");
+  }
+  const deadline = new AbortController();
+  const timer = setTimeout(() => {
+    deadline.abort(new Error(`no reply in QUOTA_DEADLINE_MS = ${QUOTA_DEADLINE_MS} ms`));
+  }, QUOTA_DEADLINE_MS);
+  const read2 = await readQuota(QUOTA_CHAIN, deadline.signal).finally(() => {
+    clearTimeout(timer);
+  });
+  io.err(read2.quota === null ? `safe: warning: ${quotaLine(read2)}
+` : `safe: ${quotaLine(read2)} ${UNPROVEN}
+`);
+}
+async function initWeb(values, ctx) {
+  if (values["api-key-stdin"] === true) {
+    throw usage9("--web cannot be combined with --api-key-stdin");
+  }
+  const defaultSafe2 = typeof values.safe === "string" ? safeOf(values.safe, "--safe") : void 0;
+  const res = await runWebAuth({
+    noOpen: values["no-open"] === true,
+    defaultSafe: defaultSafe2,
+    ioErr: (t) => {
+      ctx.io.err(t);
+    }
+  });
+  return { data: res, text: [formatWebAuthLine(res)] };
+}
+function writeSummaryLines(ctx, path, lines) {
+  for (const line of [`Saved: ${path}`, ...lines]) {
+    if (ctx.json) ctx.io.err(`safe: ${line}
+`);
+    else ctx.io.out(`${line}
+`);
+  }
+}
+async function initLocal(values, ctx) {
+  const path = configPath();
+  const saved = configForInit();
+  const set = await given2(values, ctx, saved.config);
+  const next = {
+    apiKey: set.apiKey ?? saved.config.apiKey,
+    safe: set.safe === void 0 ? saved.config.safe : set.safe ?? void 0
+  };
+  const lines = summary2(saved, next);
+  await confirm(saved, lines, ctx, path);
+  saveConfig(next);
+  if (set.apiKey !== void 0) clearApiKeySource();
+  writeSummaryLines(ctx, path, lines);
+  await showQuota(ctx.io);
+  return { data: {
+    path,
+    apiKey: next.apiKey === void 0 ? "not set" : "set",
+    safe: next.safe ?? null
+  }, text: [] };
+}
+async function initClipboard(values) {
+  const isDarwin = process.platform === "darwin";
+  const [readCmd, readArgs] = isDarwin ? ["/usr/bin/pbpaste", []] : ["/usr/bin/xclip", ["-o", "-selection", "clipboard"]];
+  let raw;
+  try {
+    raw = execFileSync3(readCmd, readArgs, { encoding: "utf8", timeout: 5e3 }).trim();
+  } catch {
+    throw usage9(`could not read OS clipboard via ${readCmd}`);
+  }
+  const key = checkKey(raw);
+  const check2 = await verifyApiKey(key);
+  if (!check2.ok) throw new CliError("refused", `${check2.error} ${NOTHING4}`);
+  const safe = typeof values.safe === "string" ? safeOf(values.safe, "--safe") : configForInit().config.safe;
+  saveConfig({ apiKey: key, safe });
+  clearApiKeySource();
+  try {
+    if (isDarwin) execFileSync3("/usr/bin/pbcopy", [], { input: "", timeout: 5e3 });
+    else {
+      execFileSync3("/usr/bin/xclip", ["-i", "-selection", "clipboard"], {
+        input: "",
+        timeout: 5e3
+      });
+    }
+  } catch {
+  }
+  return {
+    data: { verified: true, backend: "config", safe: safe ?? null, quota: check2.quota },
+    text: ["API key verified from clipboard, saved to 0600 config, and clipboard cleared."]
+  };
+}
+var strOpt = (values, key) => typeof values[key] === "string" ? values[key] : void 0;
+function resolveAuthPointer(values) {
+  const ref = strOpt(values, "api-key-ref");
+  const kc = strOpt(values, "api-key-keychain");
+  if (ref !== void 0 && kc !== void 0) {
+    throw usage9("give at most one of --api-key-ref or --api-key-keychain");
+  }
+  return ref !== void 0 ? { backend: "onepassword", ref: validateOpRef(ref) } : { backend: "keychain", account: validateKeychainName(kc ?? "") };
+}
+function initAuthPointer(values) {
+  const ptr = resolveAuthPointer(values);
+  const existing = configForInit().config;
+  const safeFlag = strOpt(values, "safe");
+  const safe = safeFlag === void 0 ? existing.safe : safeOf(safeFlag, "--safe");
+  const authFile = saveAuthPointer(ptr);
+  if (existing.apiKey !== void 0 || safeFlag !== void 0) saveConfig({ safe });
+  return {
+    data: { path: authFile, backend: ptr.backend, safe: safe ?? null },
+    text: [`Saved API key pointer (${ptr.backend}) to ${authFile}.`]
+  };
+}
+async function init(values, ctx) {
+  if (values["no-open"] === true && values.web !== true) {
+    throw usage9("--no-open requires --web");
+  }
+  if (values.web === true) return initWeb(values, ctx);
+  if (values["from-clipboard"] === true) return initClipboard(values);
+  if (values["api-key-ref"] !== void 0 || values["api-key-keychain"] !== void 0) {
+    return initAuthPointer(values);
+  }
+  return initLocal(values, ctx);
+}
+var INIT = {
+  name: "init",
+  writes: false,
+  secretArgs: true,
+  run: init,
+  summary: "Save the API key and a default Safe for the commands that do not write. There is no default chain. A saved config changes only after a confirmation or with --yes.",
+  options: {
+    "api-key-stdin": {
+      type: "boolean",
+      description: "Read the API key from stdin, one line; ask nothing. Keeps the saved Safe without --safe."
+    },
+    safe: { type: "string", description: "The default Safe of the commands that do not write; ask nothing. Keeps the saved key without --api-key-stdin." },
+    web: {
+      type: "boolean",
+      description: "Open a one-shot localhost browser page (127.0.0.1) to paste, verify, and store the API key without exposing it to the terminal or agent."
+    },
+    "no-open": {
+      type: "boolean",
+      description: "With --web: print the local setup URL without opening the browser automatically."
+    },
+    "from-clipboard": {
+      type: "boolean",
+      description: "Read the API key from the OS clipboard, verify it live, save to 0600 config, and clear the clipboard."
+    },
+    "api-key-ref": {
+      type: "string",
+      description: "Store a 1Password op:// API key reference in auth.json (no secret on disk)."
+    },
+    "api-key-keychain": {
+      type: "string",
+      description: "Store a macOS Keychain API key account pointer in auth.json."
+    }
+  }
+};
+
+// src/mcp.ts
+import { createInterface as createInterface2 } from "node:readline";
+
+// src/mcp-ui.ts
+import { existsSync as existsSync5, readFileSync as readFileSync9, statSync as statSync8 } from "node:fs";
+import { dirname as dirname9, join as join8 } from "node:path";
+var REVIEW_APP_URI = "ui://safe/tx-review";
+var LEGACY_APP_URI = "ui://safe-cli/review-app.html";
+var REVIEW_APP_MIME = "text/html;profile=mcp-app";
+var UI_TOOLS = /* @__PURE__ */ new Set([
+  "safe_queue",
+  "safe_tx_verify",
+  "safe_tx_propose",
+  "safe_brief",
+  "safe_prepare"
+]);
+var CHAIN_RE2 = /^[a-z0-9_-]{1,24}$/;
+var SAFE_URI_RE = /^safe:\/\/([a-z0-9_-]+)\/(0x[0-9a-fA-F]{40})\/(brief|queue|balances)$/;
+var POLICY_MAX_BYTES = 64 * 1024;
+var MCP_RESOURCES = [
+  {
+    uri: REVIEW_APP_URI,
+    name: "Safe Interactive Review UI",
+    description: "Trust-partitioned review card for Safe queue, verify, brief, prepare, dry-run.",
+    mimeType: REVIEW_APP_MIME,
+    _meta: { ui: { prefersBorder: false } }
+  },
+  {
+    uri: "safe://status",
+    name: "Safe CLI Status",
+    description: "Safe CLI version, API key configuration source, and default Safe (no secrets).",
+    mimeType: "application/json"
+  },
+  {
+    uri: "safe://auth",
+    name: "Safe Auth Status",
+    description: "API key storage source metadata (env, config, keychain, 1Password; no secret).",
+    mimeType: "application/json"
+  },
+  {
+    uri: "safe://profiles",
+    name: "Safe Profiles",
+    description: "Named local Safe profiles and active profile selection.",
+    mimeType: "application/json"
+  },
+  {
+    uri: "safe://labels",
+    name: "Safe Trusted Labels",
+    description: "Local trusted address book labels.",
+    mimeType: "application/json"
+  },
+  {
+    uri: "safe://policy",
+    name: "Safe Policy Configuration",
+    description: "Local Safe transaction policy YAML/JSON file or schema hints.",
+    mimeType: "application/json"
+  },
+  {
+    uri: "safe://fleet",
+    name: "Safe Fleet & Labels",
+    description: "Aggregated local Safe profiles, trusted labels, and default Safe (no secrets).",
+    mimeType: "application/json"
+  }
+];
+var MCP_RESOURCE_TEMPLATES = [
+  {
+    uriTemplate: "safe://{chain}/{safe}/brief",
+    name: "Safe Single-Turn Brief",
+    description: "Trust-partitioned snapshot of balances, pending queue, proposers, and signals.",
+    mimeType: "application/json"
+  },
+  {
+    uriTemplate: "safe://{chain}/{safe}/queue",
+    name: "Safe Pending Queue",
+    description: "Pending multisig transactions for a Safe on a specific chain.",
+    mimeType: "application/json"
+  },
+  {
+    uriTemplate: "safe://{chain}/{safe}/balances",
+    name: "Safe Token Balances",
+    description: "Native and ERC-20 token balances for a Safe on a specific chain.",
+    mimeType: "application/json"
+  }
+];
+var MCP_PROMPTS = [
+  {
+    name: "onboard",
+    description: "Drive end-to-end zero-leak Safe onboarding: API key setup, Safe discovery & brief, and optional vault-backed proposer setup.",
+    arguments: [
+      { name: "safe", description: "Optional Safe address if already known.", required: false },
+      { name: "chain", description: "Optional chain slug (e.g. sep, eth).", required: false }
+    ]
+  },
+  {
+    name: "review-queue",
+    description: "Inspect pending Safe queue transactions with simulation, guard checks, injection scanning, and EIP-712 hardware-wallet hash verification.",
+    arguments: [
+      { name: "chain", description: "Chain slug (e.g. eth, arb1, base, sep).", required: true },
+      { name: "safe", description: "Checksummed Safe address.", required: true }
+    ]
+  },
+  {
+    name: "prepare-transfer",
+    description: "Build a declarative transfer intent, check policy & guard, and output an approval-ready dry-run plan.",
+    arguments: [
+      { name: "chain", description: "Chain slug (e.g. eth, base, sep).", required: true },
+      { name: "safe", description: "Checksummed Safe address.", required: true },
+      { name: "to", description: "Recipient address.", required: true },
+      { name: "amount", description: "Amount in wei.", required: true }
+    ]
+  },
+  {
+    name: "audit-governance",
+    description: "Audit Safe owners, threshold, modules, guards, fallback handlers, and registered proposers across chains.",
+    arguments: [
+      { name: "safe", description: "Checksummed Safe address.", required: true },
+      { name: "chains", description: "Optional comma-separated chain slugs.", required: false }
+    ]
+  },
+  {
+    name: "verify-hardware-tx",
+    description: "Cross-check a Safe{Wallet} transaction URL against locally recomputed EIP-712 domainHash, messageHash, and safeTxHash for Ledger/Trezor signing.",
+    arguments: [
+      { name: "url", description: "Safe{Wallet} transaction URL.", required: true }
+    ]
+  },
+  {
+    name: "incident-pause",
+    description: "Prepare an emergency nonce-replacement (tx reject) dry run to cancel a suspicious pending Safe transaction.",
+    arguments: [
+      { name: "chain", description: "Chain slug (e.g. eth, base).", required: true },
+      { name: "safe", description: "Checksummed Safe address.", required: true },
+      { name: "nonce", description: "Pending nonce to replace.", required: true }
+    ]
+  }
+];
+function renderAppScriptHelpers() {
+  return [
+    'const post = (m) => window.parent.postMessage(m, "*");',
+    "let rpcId = 1, lastInput = {}, lastRows = [], activeRow = 0, pendingCalls = new Map();",
+    "function callRpc(method, params) {",
+    '  const id = rpcId++; post({ jsonrpc: "2.0", id, method, params });',
+    "  return new Promise((res) => pendingCalls.set(id, res));",
+    "}",
+    'const notify = (method, params) => post({ jsonrpc: "2.0", method, params });',
+    'const esc = (s) => String(s ?? "").replaceAll("&","&amp;").replaceAll("<","&lt;")',
+    '  .replaceAll(">","&gt;").replaceAll("\\"","&quot;");',
+    "function applyVars(vars) {",
+    "  if (!vars) return;",
+    "  for (const [k, v] of Object.entries(vars)) {",
+    "    document.documentElement.style.setProperty(k, v);",
+    "  }",
+    "}",
+    "function copyVal(val, btn) {",
+    "  if (navigator.clipboard) navigator.clipboard.writeText(val).catch(() => {});",
+    '  btn.textContent = "Copied"; setTimeout(() => { btn.textContent = "Copy"; }, 1200);',
+    "}",
+    "function walletUrl(prefix, safe, txHash, view) {",
+    "  if (prefix && safe && txHash) {",
+    '    return "https://app.safe.global/transactions/tx?safe=" +',
+    '      encodeURIComponent(prefix + ":" + safe) + "&id=multisig_" + safe + "_" + txHash;',
+    "  }",
+    '  if (prefix && safe && view === "queue") {',
+    '    return "https://app.safe.global/transactions/queue?safe=" +',
+    '      encodeURIComponent(prefix + ":" + safe);',
+    "  }",
+    "  if (prefix && safe) {",
+    '    return "https://app.safe.global/home?safe=" + encodeURIComponent(prefix + ":" + safe);',
+    "  }",
+    '  return "https://app.safe.global";',
+    "}",
+    "function riskOf(d) {",
+    "  const t = (d && d.trusted) || d || {};",
+    "  const sigs = (d && d.securitySignals) || [];",
+    "  const bad = d.error || t.verified === false || sigs.length > 0 ||",
+    "    (t.safeChanges && t.safeChanges.length);",
+    '  if (bad) return ["danger", sigs.length ? "INJECTION ALERT" : "HIGH RISK"];',
+    "  if ((t.warnings && t.warnings.length) || (t.risks && t.risks.length))",
+    '    return ["warning", "WARNINGS"];',
+    '  return ["success", "VERIFIED"];',
+    "}"
+  ].join("\n");
+}
+function renderAppScriptBrief() {
+  return [
+    "function renderBrief(d) {",
+    "  const t = d.trusted || {}, u = d.untrusted || {};",
+    '  const safe = t.safe || "";',
+    "  const [tone, lbl] = riskOf(d);",
+    '  const qTxt = t.quotaRemaining != null ? t.quotaRemaining + " left" : "quota n/a";',
+    "  const cards = (t.chains || []).map((c) => {",
+    "    const pfx = c.shortName || c.chain;",
+    "    const bals = ((u.balancesByChain && u.balancesByChain[c.chain]) || [])",
+    '      .map((b) => esc(b.symbol) + ": " + esc(b.balance)).join(", ") || "0";',
+    '    const url = walletUrl(pfx, safe, null, "home");',
+    '    return `<div class="ccard"><div class="hdr"><strong>${esc(c.chain)} (${c.chainId})` +',
+    '      `</strong><span class="meta">v${esc(c.version||"?")} \xB7 ${esc(c.threshold)}/` +',
+    "      `${c.ownerCount} owners \xB7 nonce ${esc(c.nonce)}</span></div>` +",
+    '      `<div class="meta">Guard: ${esc(c.guard||"none")} \xB7 Modules: ${c.moduleCount}` +',
+    "      ` \xB7 Pending: ${c.pendingCount} \xB7 Proposers: ${c.proposerCount}</div>` +",
+    '      `<div class="meta">Balances (untrusted): ${bals}</div>` +',
+    '      `<div class="acts">` +',
+    '      `<button data-qchain="${esc(c.chain)}" data-qsafe="${esc(safe)}">Queue</button>` +',
+    '      `<button data-pchain="${esc(c.chain)}" data-psafe="${esc(safe)}">Proposer</button>` +',
+    '      `<button data-open="${esc(url)}">Open in Safe{Wallet}</button></div></div>`;',
+    '  }).join("");',
+    '  return `<div class="hdr"><strong>Safe Brief</strong>` +',
+    '    `<span class="badge ${tone}">${lbl}</span></div>` + signalBanner(d) +',
+    '    `<div class="hrow"><span>Safe</span><code>${esc(safe)}</code>` +',
+    '    `<button data-copy="${esc(safe)}">Copy</button></div>` +',
+    '    `<div class="meta">Auth: ${esc(t.authSource||"none")} \xB7 API quota: ${qTxt}</div>` +',
+    '    (cards || `<div class="meta">Not deployed on scanned chains.</div>`);',
+    "}"
+  ].join("\n");
+}
+function renderAppScriptViews() {
+  return [
+    "function hashBoxes(d) {",
+    '  return ["domainHash", "messageHash", "safeTxHash", "planDigest"]',
+    '    .filter((k) => d && typeof d[k] === "string")',
+    '    .map((k) => `<div class="hrow"><span>${k}</span><code>${esc(d[k])}</code>` +',
+    '      `<button data-copy="${esc(d[k])}">Copy</button></div>`).join("");',
+    "}",
+    "function signalBanner(d) {",
+    "  const sigs = (d && d.securitySignals) || [];",
+    '  if (!sigs.length) return "";',
+    '  return `<div class="alert"><strong>Prompt-Injection Alert:</strong> ` +',
+    '    sigs.map((s) => esc(s.field + " (" + s.rules.join(", ") + ")")).join("; ") + `</div>`;',
+    "}",
+    "function renderFleet(d) {",
+    '  const defSafe = (d && d.defaultSafe) || "";',
+    "  const profs = (d && d.profiles && d.profiles.data && d.profiles.data.profiles) || {};",
+    "  const chips = Object.entries(profs).map(([n, p]) =>",
+    '    `<button class="chip" data-pick="${esc(p.safe)}">${esc(n)}: ${esc(p.safe.slice(0,10))}` +',
+    '    `\u2026</button>`).join("");',
+    '  return `<div class="hdr"><strong>Safe Review Dashboard</strong>` +',
+    '    `<span class="badge success">MCP 2.0 LIVE</span></div>` +',
+    '    `<div class="bar"><input id="qChain" value="sep" placeholder="chain" />` +',
+    '    `<input id="qSafe" value="${esc(defSafe)}" placeholder="0x Safe" />` +',
+    '    `<button id="qLoad">Inspect Queue</button></div>` +',
+    '    (chips ? `<div class="chips">${chips}</div>` : "") +',
+    '    `<div class="acts"><button id="authBtn">1. API Key Setup</button>` +',
+    '    `<button id="propSetupBtn">2. Set Up Proposer</button></div>` +',
+    '    `<div id="qStatus" class="meta">Enter chain + Safe to inspect or onboard.</div>`;',
+    "}",
+    "function renderQueue(rows, d) {",
+    "  lastRows = rows; const cur = rows[activeRow] || rows[0];",
+    '  const safe = (d && d.safe) || lastInput.safe || "";',
+    "  const emptyChain = (d && Array.isArray(d.emptyOn) && d.emptyOn[0]) || lastInput.chain;",
+    "  if (!cur) {",
+    '    const url = walletUrl(emptyChain, safe, null, "queue");',
+    '    return `<div class="hdr"><strong>Safe Queue (${esc(emptyChain||"")})</strong>` +',
+    '      `<span class="badge success">EMPTY</span></div>` +',
+    '      `<div class="meta">No pending transactions for ${esc(safe)}.</div>` +',
+    '      `<div class="acts"><button data-open="${esc(url)}">Open in Safe{Wallet}</button>` +',
+    "      `</div>`;",
+    "  }",
+    '  const list = rows.map((r, i) => `<button class="qitem ${i===activeRow?"sel":""}" ` +',
+    '    `data-idx="${i}">#${esc(r.nonce)} \xB7 ${(r.confirmations||[]).length}/${esc(r.threshold)}`+',
+    '    ` \xB7 ${esc(r.state)}</button>`).join("");',
+    "  const [tone, lbl] = riskOf(cur);",
+    '  const url = cur.link || walletUrl(cur.chain, safe, cur.safeTxHash, "tx");',
+    '  return `<div class="hdr"><strong>Safe Queue (${rows.length})</strong>` +',
+    '    `<span class="badge ${tone}">${lbl}</span></div><div class="qlist">${list}</div>` +',
+    '    `<div class="meta">To: ${esc(cur.to)} | Value: ${esc(cur.value)} | ` +',
+    '    `Op: ${cur.operation===1?"DELEGATECALL":"CALL"}</div>` + hashBoxes(cur) +',
+    '    `<div class="acts"><button data-open="${esc(url)}">Open in Safe{Wallet}</button></div>`;',
+    "}",
+    "function renderSingle(d) {",
+    "  const t = (d && d.trusted) || d || {};",
+    "  const [tone, lbl] = riskOf(d);",
+    "  const warn = [].concat(t.warnings||[], t.safeChanges||[], t.risks||[])",
+    '    .map((w) => `<div class="warn">\u2022 ${esc(w)}</div>`).join("");',
+    '  const uNote = d && d.untrusted && d.untrusted.note ? `<div class="quar">` +',
+    '    `Untrusted note: ${esc(d.untrusted.note)}</div>` : "";',
+    '  const isDry = d && (d.dryRun === true || lastInput["dry-run"] === true);',
+    "  const url = t.link || t.safeWalletUrl ||",
+    "    walletUrl(t.shortName || t.chain || lastInput.chain, t.safe || lastInput.safe,",
+    '      t.safeTxHash, t.safeTxHash ? "tx" : "home");',
+    '  const appCmd = t.approveCommand ? `<div class="hrow"><span>approve</span>` +',
+    "    `<code>${esc(t.approveCommand)}</code>` +",
+    '    `<button data-copy="${esc(t.approveCommand)}">Copy</button></div>` : "";',
+    '  return `<div class="hdr"><strong>Safe Review</strong>` +',
+    '    `<span class="badge ${tone}">${lbl}</span></div>` + signalBanner(d) + warn + uNote +',
+    '    `<div class="meta">Nonce: ${esc(t.nonce ?? "-")} | ` +',
+    '    `To: ${esc((t.tx && t.tx.to) || t.to || "-")}</div>` + hashBoxes(t) + appCmd +',
+    '    `<div class="acts">` +',
+    '    (isDry ? `<button id="proposeBtn">Confirm &amp; Propose</button>` : "") +',
+    '    `<button data-open="${esc(url)}">Open in Safe{Wallet}</button></div>`;',
+    "}"
+  ].join("\n");
+}
+function renderAppScriptMain() {
+  return [
+    "function wireDom(d) {",
+    '  const root = document.getElementById("root");',
+    '  root.querySelectorAll("[data-copy]").forEach((b) =>',
+    '    b.addEventListener("click", () => copyVal(b.getAttribute("data-copy"), b)));',
+    '  root.querySelectorAll("[data-idx]").forEach((b) => b.addEventListener("click", () => {',
+    '    activeRow = Number(b.getAttribute("data-idx")); render(d);',
+    "  }));",
+    '  root.querySelectorAll("[data-pick]").forEach((b) => b.addEventListener("click", () => {',
+    '    const el = document.getElementById("qSafe");',
+    '    if (el) el.value = b.getAttribute("data-pick");',
+    "  }));",
+    '  const loadBtn = document.getElementById("qLoad");',
+    '  if (loadBtn) loadBtn.addEventListener("click", async () => {',
+    '    const chain = document.getElementById("qChain").value.trim();',
+    '    const safe = document.getElementById("qSafe").value.trim();',
+    '    const st = document.getElementById("qStatus");',
+    '    if (st) st.textContent = "Loading queue...";',
+    '    const r = await callRpc("tools/call", {',
+    '      name: "safe_queue", arguments: { chain, safe },',
+    "    });",
+    "    const body = r && r.result && r.result.structuredContent;",
+    '    render(body && body.data ? body.data : (body || { error: "Queue load failed" }));',
+    "  });",
+    '  const authBtn = document.getElementById("authBtn");',
+    '  if (authBtn) authBtn.addEventListener("click", () =>',
+    '    callRpc("tools/call", { name: "safe_auth_setup", arguments: { open: true } }));',
+    '  const psBtn = document.getElementById("propSetupBtn");',
+    '  if (psBtn) psBtn.addEventListener("click", () => {',
+    '    const chain = (document.getElementById("qChain") || {}).value || "sep";',
+    '    const safe = (document.getElementById("qSafe") || {}).value || "";',
+    '    callRpc("tools/call", { name: "safe_proposer_setup",',
+    "      arguments: safe ? { chain, safe, open: true } : { chain, open: true } });",
+    "  });",
+    '  root.querySelectorAll("[data-open]").forEach((b) => b.addEventListener("click", () =>',
+    '    callRpc("ui/open-link", { url: b.getAttribute("data-open") })));',
+    '  root.querySelectorAll("[data-qchain]").forEach((b) => {',
+    '    b.addEventListener("click", async () => {',
+    '      const chain = b.getAttribute("data-qchain"), safe = b.getAttribute("data-qsafe");',
+    '      const r = await callRpc("tools/call", {',
+    '        name: "safe_queue", arguments: { chain, safe },',
+    "      });",
+    "      const body = r && r.result && r.result.structuredContent;",
+    '      render(body && body.data ? body.data : (body || { error: "Queue load failed" }));',
+    "    });",
+    "  });",
+    '  root.querySelectorAll("[data-pchain]").forEach((b) => b.addEventListener("click", () => {',
+    '    const chain = b.getAttribute("data-pchain"), safe = b.getAttribute("data-psafe");',
+    '    callRpc("tools/call", { name: "safe_proposer_setup",',
+    "      arguments: { chain, safe, open: true } });",
+    "  }));",
+    '  const propBtn = document.getElementById("proposeBtn");',
+    '  if (propBtn) propBtn.addEventListener("click", () => {',
+    "    const t = (d && d.trusted) || d || {};",
+    "    if (!t.safeTxHash) return;",
+    '    const args = Object.assign({}, lastInput, { "expect-hash": t.safeTxHash });',
+    '    delete args["dry-run"]; delete args.yes;',
+    "    if (t.nonce != null) args.nonce = String(t.nonce);",
+    '    callRpc("tools/call", { name: "safe_tx_propose_confirm", arguments: args });',
+    "  });",
+    "}",
+    "function render(d) {",
+    '  const root = document.getElementById("root");',
+    "  const rows = Array.isArray(d && d.rows) ? d.rows : null;",
+    "  const isBrief = d && d.trusted && Array.isArray(d.trusted.chains);",
+    '  const isFleet = d && Object.prototype.hasOwnProperty.call(d, "defaultSafe");',
+    "  root.innerHTML = rows ? renderQueue(rows, d)",
+    "    : isBrief ? renderBrief(d)",
+    "      : isFleet ? renderFleet(d) : renderSingle(d || {});",
+    "  wireDom(d);",
+    '  notify("ui/notifications/size-changed", { height: document.body.scrollHeight + 14 });',
+    "}",
+    'window.addEventListener("message", (ev) => {',
+    '  const m = ev.data; if (!m || m.jsonrpc !== "2.0") return;',
+    "  if (m.id && pendingCalls.has(m.id)) {",
+    "    pendingCalls.get(m.id)(m); pendingCalls.delete(m.id);",
+    "  }",
+    "  if (m.result && m.result.hostContext) {",
+    "    applyVars(m.result.hostContext.styles && m.result.hostContext.styles.variables);",
+    '    notify("ui/notifications/initialized", {});',
+    "  }",
+    '  if (m.method === "ui/notifications/host-context-changed" && m.params) {',
+    "    applyVars(m.params.styles && m.params.styles.variables);",
+    "  }",
+    '  if (m.method === "ui/notifications/tool-input" && m.params) {',
+    "    lastInput = m.params.arguments || {};",
+    "  }",
+    '  if (m.method === "ui/notifications/tool-result" && m.params) {',
+    "    let p = m.params.structuredContent || null;",
+    "    if (!p && Array.isArray(m.params.content) && m.params.content[0]) {",
+    "      try { p = JSON.parse(m.params.content[0].text); } catch {}",
+    "    }",
+    "    render(p && p.data ? p.data : p);",
+    "  }",
+    "});",
+    'callRpc("ui/initialize", { appInfo: { name: "safe-cli-review", version: "1.1.0" },',
+    '  appCapabilities: {}, protocolVersion: "2026-01-26" });'
+  ].join("\n");
+}
+function renderReviewAppHtml() {
+  return [
+    '<!doctype html><html lang="en"><head><meta charset="utf-8">',
+    "<title>Safe CLI Review UI</title><style>",
+    "body{margin:0;padding:12px;font-family:var(--font-sans,system-ui,sans-serif);",
+    "  background:var(--color-background-primary,#0f172a);",
+    "  color:var(--color-text-primary,#e2e8f0);font-size:13px}",
+    ".hdr{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px}",
+    ".badge{padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700}",
+    ".success{color:var(--color-text-success,#22c55e);border:1px solid currentColor}",
+    ".warning{color:var(--color-text-warning,#eab308);border:1px solid currentColor}",
+    ".danger{color:var(--color-text-danger,#ef4444);border:1px solid currentColor}",
+    ".alert{padding:8px;border-radius:6px;margin:6px 0;",
+    "  border:1px solid var(--color-text-danger,#ef4444);",
+    "  color:var(--color-text-danger,#ef4444)}",
+    ".quar{padding:6px 8px;border-radius:6px;margin:6px 0;font-family:monospace;",
+    "  border:1px dashed var(--color-border-primary,#475569)}",
+    ".meta{color:var(--color-text-secondary,#94a3b8);margin:6px 0}",
+    ".bar{display:flex;gap:6px;margin:8px 0}.bar input{padding:6px 8px;border-radius:6px;",
+    "  border:1px solid var(--color-border-primary,#334155);",
+    "  background:var(--color-background-secondary,#1e293b);color:inherit}",
+    "#qChain{width:64px}#qSafe{flex:1;min-width:0}",
+    ".chips,.qlist{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}",
+    ".qitem.sel{border-color:var(--color-text-success,#22c55e)}",
+    ".warn{color:var(--color-text-warning,#eab308);margin:4px 0}",
+    ".hrow{display:flex;gap:8px;align-items:center;margin:4px 0;font-family:monospace}",
+    ".hrow code{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}",
+    ".ccard{padding:10px;border-radius:8px;margin:8px 0;",
+    "  border:1px solid var(--color-border-primary,#334155);",
+    "  background:var(--color-background-secondary,#1e293b)}",
+    ".acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}",
+    "button{padding:6px 10px;border-radius:6px;cursor:pointer;font-weight:600;",
+    "  border:1px solid var(--color-border-primary,#334155);",
+    "  background:var(--color-background-primary,#0f172a);color:inherit}",
+    '</style></head><body><div id="root">Loading Safe Review UI...</div>',
+    `<script>
+${renderAppScriptHelpers()}
+${renderAppScriptBrief()}
+${renderAppScriptViews()}
+${renderAppScriptMain()}
+</script></body></html>`
+  ].join("\n");
+}
+function tryParseJson(raw) {
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+}
+async function readFleetJson(runner) {
+  const [prof, lab] = await Promise.all([
+    runner(["profile", "list", "--json"]),
+    runner(["label", "list", "--json"])
+  ]);
+  const defaultSafe2 = configForInit().config.safe ?? null;
+  return JSON.stringify({
+    defaultSafe: defaultSafe2,
+    profiles: tryParseJson(prof.stdout),
+    labels: tryParseJson(lab.stdout)
+  }, null, 2);
+}
+function readPolicyResource() {
+  const dir = dirname9(configPath());
+  for (const name of ["policy.yaml", "policy.json"]) {
+    const path = join8(dir, name);
+    if (!existsSync5(path)) continue;
+    const stat = statSync8(path);
+    if (stat.isFile() && stat.size <= POLICY_MAX_BYTES) return readFileSync9(path, "utf8");
+  }
+  return JSON.stringify({
+    configured: false,
+    path: join8(dir, "policy.yaml"),
+    hint: "Create policy.yaml or pass --policy <file> to policy check / prepare / tx propose."
+  }, null, 2);
+}
+function loadReviewHtml() {
+  const override = process.env.SAFE_MCP_APP_HTML;
+  if (override && existsSync5(override)) return readFileSync9(override, "utf8");
+  return renderReviewAppHtml();
+}
+async function readSafeTemplateResource(uri, runner) {
+  const m = SAFE_URI_RE.exec(uri);
+  if (m === null) return { error: `unknown resource URI: "${uri}"` };
+  const [, chain, rawSafe, kind] = m;
+  if (!CHAIN_RE2.test(chain) || !isAddress(rawSafe, { strict: false })) {
+    return { error: `invalid chain or Safe address in URI: "${uri}"` };
+  }
+  const safe = getAddress(rawSafe);
+  const res = await runner([kind, "--chain", chain, "--safe", safe, "--json"]);
+  const text = res.stdout.trim() || res.stderr.trim() || '{"ok":false}';
+  return { contents: [{ uri, mimeType: "application/json", text }] };
+}
+function onboardingState(configured, defaultSafe2) {
+  if (!configured) {
+    return {
+      step: 1,
+      status: "needs_api_key",
+      nextTool: "safe_auth_setup",
+      nextHint: "Run safe_auth_setup to store and verify your Safe API key via browser handoff."
+    };
+  }
+  if (defaultSafe2 === null) {
+    return {
+      step: 2,
+      status: "needs_safe",
+      nextTool: "safe_owner_safes",
+      nextHint: "Load or discover your Safe (safe_owner_safes / safe_profile_add) and run safe_brief."
+    };
+  }
+  return {
+    step: 3,
+    status: "ready_for_brief_or_proposer",
+    nextTool: "safe_brief",
+    nextHint: "Run safe_brief to inspect chains/queue, or safe_proposer_setup to authorize an agent proposer."
+  };
+}
+async function readStaticSafeResource(uri, runner) {
+  if (uri === "safe://status") {
+    const auth = currentAuthStatus();
+    const defaultSafe2 = configForInit().config.safe ?? null;
+    return JSON.stringify({
+      version: VERSION,
+      auth,
+      defaultSafe: defaultSafe2,
+      onboarding: onboardingState(auth.configured, defaultSafe2)
+    }, null, 2);
+  }
+  if (uri === "safe://auth") return JSON.stringify(currentAuthStatus(), null, 2);
+  if (uri === "safe://profiles") return (await runner(["profile", "list", "--json"])).stdout.trim();
+  if (uri === "safe://labels") return (await runner(["label", "list", "--json"])).stdout.trim();
+  if (uri === "safe://policy") return readPolicyResource();
+  if (uri === "safe://fleet") return readFleetJson(runner);
+  return null;
+}
+async function readMcpResource(uri, runner) {
+  if (uri === REVIEW_APP_URI || uri === LEGACY_APP_URI) {
+    return { contents: [{ uri, mimeType: REVIEW_APP_MIME, text: loadReviewHtml() }] };
+  }
+  const staticText = await readStaticSafeResource(uri, runner);
+  if (staticText !== null) {
+    return { contents: [{ uri, mimeType: "application/json", text: staticText }] };
+  }
+  return readSafeTemplateResource(uri, runner);
+}
+var argStr = (args, key) => typeof args[key] === "string" ? args[key].trim() : "";
+var PROMPT_BUILDERS = {
+  onboard: (args) => {
+    const safe = argStr(args, "safe");
+    const chain = argStr(args, "chain");
+    const target2 = safe === "" ? "the user Safe" : `Safe ${safe}`;
+    const scope = chain === "" ? "" : ` on ${chain}`;
+    return [
+      `Onboard the user to Safe CLI for ${target2}${scope} using the agent-native zero-leak flow:`,
+      "1. Read safe://status to check onboarding.step (never ask the user to paste keys in chat).",
+      "2. If API key is missing, call safe_auth_setup to open the 127.0.0.1 browser handoff.",
+      "3. Once authenticated, discover or load their Safe (safe_owner_safes / safe_brief) and save a profile/labels if helpful.",
+      "4. If they want the agent to draft & propose transactions, call safe_proposer_setup so they create a vault-backed proposer key and sign with their owner wallet."
+    ].join("\n");
+  },
+  "review-queue": (args) => {
+    const [chain, safe] = [argStr(args, "chain"), argStr(args, "safe")];
+    if (chain === "" || safe === "") return null;
+    return [
+      `Review pending transactions for Safe ${safe} on ${chain}:`,
+      `1. Read safe://${chain}/${safe}/brief and run safe_queue with simulate=true.`,
+      "2. Verify each pending safeTxHash with safe_tx_verify and show domainHash/messageHash.",
+      "3. Flag admin/guard changes, prompt-injection securitySignals, or simulation reverts."
+    ].join("\n");
+  },
+  "prepare-transfer": (args) => {
+    const [chain, safe, to2, amount] = [
+      argStr(args, "chain"),
+      argStr(args, "safe"),
+      argStr(args, "to"),
+      argStr(args, "amount")
+    ];
+    if ([chain, safe, to2, amount].includes("")) return null;
+    return [
+      `Prepare a transfer of ${amount} wei from Safe ${safe} on ${chain} to ${to2}:`,
+      "1. Build a declarative intent and run safe_prepare with local policy enforcement.",
+      "2. Present trusted tx fields, EIP-712 hashes, and approve-plan command for human sign-off."
+    ].join("\n");
+  },
+  "audit-governance": (args) => {
+    const [safe, chains] = [argStr(args, "safe"), argStr(args, "chains")];
+    if (safe === "") return null;
+    const scope = chains === "" ? "all deployed chains" : `chains: ${chains}`;
+    return [
+      `Audit Safe governance for ${safe} across ${scope}:`,
+      "1. Run safe_brief and safe_status to inspect owners, threshold, modules, and guards.",
+      "2. Run safe_proposer_list on each active chain to inspect registered delegates."
+    ].join("\n");
+  },
+  "verify-hardware-tx": (args) => {
+    const url = argStr(args, "url");
+    if (url === "") return null;
+    return [
+      `Verify Safe{Wallet} URL before hardware-wallet signing: ${url}`,
+      "1. Call safe_tx_verify with url and compare domainHash, messageHash, and safeTxHash.",
+      "2. Highlight any structural warnings, admin calls, or untrusted text securitySignals."
+    ].join("\n");
+  },
+  "incident-pause": (args) => {
+    const chain = argStr(args, "chain");
+    const safe = argStr(args, "safe");
+    const nonce2 = argStr(args, "nonce");
+    if (chain === "" || safe === "" || nonce2 === "") return null;
+    return [
+      `Emergency nonce replacement for Safe ${safe} on ${chain} at nonce ${nonce2}:`,
+      "1. Inspect the pending tx via safe_queue and build a 0-value self-call via safe_tx_reject.",
+      "2. Run safe_tx_propose with dry-run=true and show hardware-wallet hashes for sign-off."
+    ].join("\n");
+  }
+};
+function getMcpPrompt(name, args) {
+  const prompt2 = MCP_PROMPTS.find((p) => p.name === name);
+  const build2 = PROMPT_BUILDERS[name];
+  if (prompt2 === void 0 || build2 === void 0) {
+    return { error: `unknown MCP prompt: "${name}"` };
+  }
+  const text = build2(args);
+  if (text === null) return { error: `missing required arguments for prompt "${name}"` };
+  return {
+    description: prompt2.description,
+    messages: [{ role: "user", content: { type: "text", text } }]
+  };
+}
+
+// src/mcp.ts
+var LATEST_PROTOCOL = "2025-06-18";
+var SUPPORTED_PROTOCOLS = /* @__PURE__ */ new Set(["2025-06-18", "2025-03-26", "2024-11-05"]);
+var MAX_IN_FLIGHT = 16;
+var HASH_RE3 = /^0x[0-9a-fA-F]{64}$/;
+var EXCLUDED = /* @__PURE__ */ new Set(["mcp", "init", "proposer setup", "tx approve-plan"]);
+var PRIMARY_COMMANDS = /* @__PURE__ */ new Set([
+  "manifest",
+  "auth status",
+  "status",
+  "brief",
+  "prepare",
+  "queue",
+  "balances",
+  "owner safes",
+  "tx verify",
+  "tx propose"
+]);
+var LOCAL_MUTATE = /* @__PURE__ */ new Set([
+  "label set",
+  "label remove",
+  "profile add",
+  "profile use",
+  "profile remove"
+]);
+var READ_ANNOT = {
+  readOnlyHint: true,
+  destructiveHint: false,
+  idempotentHint: true,
+  openWorldHint: true
+};
+var LOCAL_READ_ANNOT = {
+  readOnlyHint: true,
+  destructiveHint: false,
+  idempotentHint: true,
+  openWorldHint: false
+};
+var ONBOARD_ANNOT = {
+  readOnlyHint: false,
+  destructiveHint: false,
+  idempotentHint: true,
+  openWorldHint: true
+};
+var WRITE_ANNOT = {
+  readOnlyHint: false,
+  destructiveHint: true,
+  idempotentHint: false,
+  openWorldHint: true
+};
+var AUTH_SETUP_TOOL = {
+  name: "safe_auth_setup",
+  description: "Start a one-shot localhost (127.0.0.1) browser handoff so the user can paste and verify their Safe API key into macOS Keychain, 1Password, or 0600 config without exposing the secret to the agent.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      open: {
+        type: "boolean",
+        description: "Open the setup URL in the default browser automatically (default: true)."
+      },
+      safe: {
+        type: "string",
+        description: "Optional default Safe address to pre-fill and save."
+      }
+    },
+    required: [],
+    additionalProperties: false
+  },
+  annotations: ONBOARD_ANNOT
+};
+var PROPOSER_SETUP_TOOL = {
+  name: "safe_proposer_setup",
+  description: "Start a one-shot localhost (127.0.0.1) browser wizard to create a vault-backed proposer key (macOS Keychain or 1Password) and authorize it with an owner wallet EIP-712 signature without exposing private keys to the agent.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      chain: { type: "string", description: "Chain slug, for example sep, basesep, or eth." },
+      safe: { type: "string", description: "Optional Safe address (defaults to saved Safe)." },
+      "all-chains": { type: "boolean", description: "Register on every chain (chainId 0)." },
+      open: {
+        type: "boolean",
+        description: "Open the setup URL in the default browser automatically (default: true)."
+      },
+      label: { type: "string", description: "Optional label for the proposer registration." }
+    },
+    required: ["chain"],
+    additionalProperties: false
+  },
+  annotations: ONBOARD_ANNOT
+};
+var REVIEW_DASHBOARD_TOOL = {
+  name: "safe_review_dashboard",
+  description: "Open the interactive Safe Review MCP App in the side pane or inline to inspect your Safe fleet, pending queue, and transaction hashes.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      chain: { type: "string", description: "Optional chain slug to open directly on a queue." },
+      safe: { type: "string", description: "Optional Safe address to open directly on a queue." }
+    },
+    required: [],
+    additionalProperties: false
+  },
+  annotations: READ_ANNOT,
+  _meta: {
+    ui: { resourceUri: REVIEW_APP_URI },
+    "com.google.antigravity/ui": {
+      entrypoints: [
+        { type: "aux_pane", title: "Safe Review" },
+        { type: "global", title: "Safe Review" }
+      ]
+    }
+  }
+};
+var PROPOSE_CONFIRM_NAME = "safe_tx_propose_confirm";
+var toolNameOf = (cmdName) => `safe_${cmdName.replaceAll(" ", "_").replaceAll("-", "_")}`;
+function optionSchema(opt) {
+  if (opt.type === "boolean") return { type: "boolean", description: opt.description };
+  if (opt.multiple === true) {
+    return { type: "array", items: { type: "string" }, description: opt.description };
+  }
+  return { type: "string", description: opt.description };
+}
+function annotationsFor(c) {
+  if (c.writes) return WRITE_ANNOT;
+  if (LOCAL_MUTATE.has(c.name)) {
+    return {
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false
+    };
+  }
+  if (c.name === "manifest" || c.name === "auth status" || c.name === "label list" || c.name === "profile list") {
+    return LOCAL_READ_ANNOT;
+  }
+  return READ_ANNOT;
+}
+function commandTool(c) {
+  const properties = {};
+  const required = [];
+  for (const [name2, opt] of Object.entries(c.options)) {
+    properties[name2] = optionSchema(opt);
+    if (opt.required === true) required.push(name2);
+  }
+  if (c.writes) {
+    properties.yes = { type: "boolean", description: "Confirm write execution." };
+  }
+  const name = toolNameOf(c.name);
+  const meta = UI_TOOLS.has(name) ? { _meta: { ui: { resourceUri: REVIEW_APP_URI } } } : {};
+  return {
+    name,
+    description: c.summary,
+    inputSchema: { type: "object", properties, required, additionalProperties: false },
+    annotations: annotationsFor(c),
+    ...meta
+  };
+}
+function buildProposeConfirmTool(commands) {
+  const cmd = commands.find((c) => c.name === "tx propose");
+  const properties = {};
+  for (const [name, opt] of Object.entries(cmd?.options ?? {})) {
+    if (name !== "dry-run" && name !== "yes") properties[name] = optionSchema(opt);
+  }
+  return {
+    name: PROPOSE_CONFIRM_NAME,
+    description: "App-only human-confirmed proposal submission pinned to expect-hash.",
+    inputSchema: {
+      type: "object",
+      properties,
+      required: ["chain", "safe", "note", "expect-hash"],
+      additionalProperties: false
+    },
+    annotations: WRITE_ANNOT,
+    _meta: { ui: { visibility: ["app"] } }
+  };
+}
+function visibleCommands(commands, allowWrites, allTools) {
+  return commands.filter((c) => !EXCLUDED.has(c.name) && (allowWrites || !c.writes) && (allTools || PRIMARY_COMMANDS.has(c.name)));
+}
+function mcpTools(commands, allowWrites, allTools = false) {
+  const custom = [
+    REVIEW_DASHBOARD_TOOL,
+    AUTH_SETUP_TOOL,
+    PROPOSER_SETUP_TOOL,
+    ...allowWrites ? [buildProposeConfirmTool(commands)] : []
+  ];
+  return [...custom, ...visibleCommands(commands, allowWrites, allTools).map(commandTool)];
+}
+function pushArg(argv, key, val) {
+  if (val === true) {
+    argv.push(`--${key}`);
+    return;
+  }
+  if (Array.isArray(val)) {
+    for (const item of val) argv.push(`--${key}`, String(item));
+    return;
+  }
+  if (typeof val === "string" || typeof val === "number") argv.push(`--${key}`, String(val));
+}
+function argsToArgv(cmd, rawArgs) {
+  const argv = [...cmd.name.split(" "), "--json"];
+  for (const [key, val] of Object.entries(rawArgs)) pushArg(argv, key, val);
+  return argv;
+}
+function jsonRpcError(id, code, message) {
+  return { jsonrpc: "2.0", id: id ?? null, error: { code, message } };
+}
+function jsonRpcOk(id, result) {
+  return { jsonrpc: "2.0", id, result };
+}
+function authSetupArgv(rawArgs) {
+  const argv = ["init", "--web", "--json"];
+  if (rawArgs.open === false) argv.push("--no-open");
+  if (typeof rawArgs.safe === "string" && rawArgs.safe !== "") argv.push("--safe", rawArgs.safe);
+  return argv;
+}
+function parseStructured(stdout) {
+  try {
+    const parsed2 = JSON.parse(stdout);
+    return isObject(parsed2) ? parsed2 : void 0;
+  } catch {
+    return void 0;
+  }
+}
+async function runMcpArgv(id, argv, runner) {
+  const { code, stdout, stderr } = await runner(argv);
+  const text = stdout.trim() || stderr.trim() || '{"ok":false}';
+  const structuredContent = parseStructured(stdout);
+  return jsonRpcOk(id, {
+    content: [{ type: "text", text }],
+    ...structuredContent === void 0 ? {} : { structuredContent },
+    isError: code !== 0
+  });
+}
+async function runDashboardTool(id, rawArgs, runner) {
+  const chain = typeof rawArgs.chain === "string" ? rawArgs.chain.trim() : "";
+  const safe = typeof rawArgs.safe === "string" ? rawArgs.safe.trim() : "";
+  if (chain !== "" && safe !== "") {
+    return runMcpArgv(id, ["queue", "--chain", chain, "--safe", safe, "--json"], runner);
+  }
+  const text = await readFleetJson(runner);
+  return jsonRpcOk(id, {
+    content: [{ type: "text", text }],
+    structuredContent: parseStructured(text),
+    isError: false
+  });
+}
+function proposeConfirmArgv(rawArgs) {
+  const hash5 = typeof rawArgs["expect-hash"] === "string" ? rawArgs["expect-hash"].trim() : "";
+  if (!HASH_RE3.test(hash5)) return null;
+  const argv = ["tx", "propose", "--json", "--yes"];
+  for (const [key, val] of Object.entries(rawArgs)) {
+    if (key !== "dry-run" && key !== "yes") pushArg(argv, key, val);
+  }
+  return argv;
+}
+function pushOptStr(argv, flag, val) {
+  if (typeof val === "string" && val !== "") argv.push(flag, val);
+}
+function proposerSetupArgv(rawArgs) {
+  const argv = ["proposer", "setup", "--json", "--yes"];
+  pushOptStr(argv, "--chain", rawArgs.chain);
+  pushOptStr(argv, "--safe", rawArgs.safe);
+  if (rawArgs["all-chains"] === true) argv.push("--all-chains");
+  if (rawArgs.open === false) argv.push("--no-open");
+  pushOptStr(argv, "--label", rawArgs.label);
+  return argv;
+}
+async function callCustomTool(id, name, rawArgs, allowWrites, runner) {
+  if (name === AUTH_SETUP_TOOL.name) return runMcpArgv(id, authSetupArgv(rawArgs), runner);
+  if (name === PROPOSER_SETUP_TOOL.name) return runMcpArgv(id, proposerSetupArgv(rawArgs), runner);
+  if (name === REVIEW_DASHBOARD_TOOL.name) return runDashboardTool(id, rawArgs, runner);
+  if (name === PROPOSE_CONFIRM_NAME && allowWrites) {
+    const argv = proposeConfirmArgv(rawArgs);
+    if (argv === null) {
+      return jsonRpcError(
+        id,
+        -32602,
+        "safe_tx_propose_confirm requires a 32-byte 0x expect-hash pinned to the reviewed plan"
+      );
+    }
+    return runMcpArgv(id, argv, runner);
+  }
+  return null;
+}
+async function callTool(id, params, opts) {
+  const name = typeof params.name === "string" ? params.name : "";
+  const rawArgs = isObject(params.arguments) ? params.arguments : {};
+  const custom = await callCustomTool(id, name, rawArgs, opts.allowWrites, opts.runner);
+  if (custom !== null) return custom;
+  const allowed = visibleCommands(opts.commands, opts.allowWrites, opts.allTools);
+  const cmd = allowed.find((c) => toolNameOf(c.name) === name);
+  if (cmd === void 0) {
+    return jsonRpcError(id, -32602, `unknown or disallowed MCP tool: "${name}"`);
+  }
+  return runMcpArgv(id, argsToArgv(cmd, rawArgs), opts.runner);
+}
+function handlePromptGet(id, params) {
+  const name = typeof params.name === "string" ? params.name : "";
+  const args = isObject(params.arguments) ? params.arguments : {};
+  const prompt2 = getMcpPrompt(name, args);
+  return "error" in prompt2 ? jsonRpcError(id, -32602, prompt2.error) : jsonRpcOk(id, prompt2);
+}
+async function handleResourceRead(id, params, runner) {
+  const uri = typeof params.uri === "string" ? params.uri : "";
+  const res = await readMcpResource(uri, runner);
+  return "error" in res ? jsonRpcError(id, -32602, res.error) : jsonRpcOk(id, res);
+}
+function negotiateProtocol(params) {
+  const req = typeof params.protocolVersion === "string" ? params.protocolVersion : "";
+  return SUPPORTED_PROTOCOLS.has(req) ? req : LATEST_PROTOCOL;
+}
+function dispatchMcp(id, method, params, opts) {
+  const staticReplies = {
+    initialize: {
+      protocolVersion: negotiateProtocol(params),
+      capabilities: { tools: {}, resources: {}, prompts: {} },
+      serverInfo: { name: "safe-cli", version: VERSION }
+    },
+    ping: {},
+    "tools/list": { tools: mcpTools(opts.commands, opts.allowWrites, opts.allTools) },
+    "resources/list": { resources: MCP_RESOURCES },
+    "resources/templates/list": { resourceTemplates: MCP_RESOURCE_TEMPLATES },
+    "prompts/list": { prompts: MCP_PROMPTS }
+  };
+  if (Object.hasOwn(staticReplies, method)) return jsonRpcOk(id, staticReplies[method]);
+  if (method === "prompts/get") return handlePromptGet(id, params);
+  return jsonRpcError(id, -32601, `method not found: ${method}`);
+}
+function isJsonRpcRequest(raw) {
+  return isObject(raw) && raw.jsonrpc === "2.0" && typeof raw.method === "string";
+}
+async function handleMcpMessage(raw, commands, allowWrites, runner, allTools = false) {
+  if (!isJsonRpcRequest(raw)) {
+    return jsonRpcError(isObject(raw) ? raw.id : null, -32600, "invalid JSON-RPC 2.0 request");
+  }
+  if (!Object.hasOwn(raw, "id")) return null;
+  const params = isObject(raw.params) ? raw.params : {};
+  const opts = { commands, allowWrites, allTools, runner };
+  if (raw.method === "tools/call") return callTool(raw.id, params, opts);
+  if (raw.method === "resources/read") return handleResourceRead(raw.id, params, runner);
+  return dispatchMcp(raw.id, raw.method, params, opts);
+}
+function writeReply(reply) {
+  if (reply !== null) process.stdout.write(`${JSON.stringify(reply)}
+`);
+}
+function enqueueLine(line, inflight, opts) {
+  const trimmed = line.trim();
+  if (trimmed === "") return;
+  let parsed2;
+  try {
+    parsed2 = JSON.parse(trimmed);
+  } catch {
+    writeReply(jsonRpcError(null, -32700, "parse error"));
+    return;
+  }
+  if (inflight.size >= MAX_IN_FLIGHT) {
+    const id = isObject(parsed2) ? parsed2.id : null;
+    writeReply(jsonRpcError(id, -32e3, `server busy: MAX_IN_FLIGHT = ${MAX_IN_FLIGHT} reached`));
+    return;
+  }
+  const job = handleMcpMessage(parsed2, opts.commands, opts.allowWrites, opts.runner, opts.allTools).then(writeReply).catch((e) => {
+    const id = isObject(parsed2) ? parsed2.id : null;
+    writeReply(jsonRpcError(id, -32603, e instanceof Error ? e.message : String(e)));
+  }).finally(() => {
+    inflight.delete(job);
+  });
+  inflight.add(job);
+}
+function createMcpCommand(getCommands, runMain) {
+  return {
+    name: "mcp",
+    writes: false,
+    summary: "Run a stdio Model Context Protocol (MCP) server exposing safe CLI commands as typed tools.",
+    options: {
+      "allow-writes": {
+        type: "boolean",
+        description: "Also expose write commands (tx propose, proposer add/remove). Default: read-only tools only."
+      },
+      "all-tools": {
+        type: "boolean",
+        description: "Expose all CLI subcommands instead of only the primary agent workflow tools."
+      }
+    },
+    async run(values) {
+      const commands = getCommands();
+      const opts = {
+        commands,
+        allowWrites: values["allow-writes"] === true,
+        allTools: values["all-tools"] === true,
+        runner: (argv) => runMain(argv, commands)
+      };
+      const inflight = /* @__PURE__ */ new Set();
+      const rl = createInterface2({ input: process.stdin, crlfDelay: Infinity });
+      for await (const line of rl) enqueueLine(line, inflight, opts);
+      await Promise.allSettled([...inflight]);
+      return { data: null, text: [] };
+    }
+  };
+}
+
+// src/messages.ts
+var DEADLINE_MS3 = 6e4;
+var LIMIT_DEFAULT3 = 20;
+var LIMIT_MAX3 = 100;
+var INT_RE5 = /^[0-9]{1,5}$/;
+var SAFE_MESSAGE_TYPES = { SafeMessage: [{ name: "message", type: "bytes" }] };
+var OPTIONS8 = {
+  safe: { type: "string", required: true, description: "The address of the Safe." },
+  chain: { type: "string", required: true, description: "The chain slug, for example sep." },
+  hash: { type: "string", description: "Show only this 32-byte messageHash." },
+  limit: { type: "string", description: "Maximum messages to fetch (1 to 100, default 20)." }
+};
+function parseLimit3(raw) {
+  if (raw === void 0) return LIMIT_DEFAULT3;
+  if (!INT_RE5.test(raw)) {
+    throw new CliError("usage", `--limit must be a whole number from 1 to ${LIMIT_MAX3}`);
+  }
+  const n = Number(raw);
+  if (n < 1 || n > LIMIT_MAX3) {
+    throw new CliError("usage", `--limit must be a whole number from 1 to ${LIMIT_MAX3}`);
+  }
+  return n;
+}
+function innerMessageHash(message) {
+  if (typeof message === "string") return hashMessage(message);
+  if (!isObject(message)) return null;
+  const { domain, types: types2, primaryType, message: payload } = message;
+  if (!isObject(domain) || !isObject(types2) || typeof primaryType !== "string" || !isObject(payload)) return null;
+  try {
+    return hashTypedData({
+      domain,
+      types: types2,
+      primaryType,
+      message: payload
+    });
+  } catch {
+    return null;
+  }
+}
+function safeMessageHash(message, safe, chainId, version4) {
+  const inner = innerMessageHash(message);
+  if (inner === null) return null;
+  const m = VERSION_RE.exec(version4 ?? "");
+  if (m === null) return null;
+  const withChainId = Number(m[1]) > 1 || Number(m[1]) === 1 && Number(m[2]) >= 3;
+  const domain = withChainId ? { chainId, verifyingContract: safe } : { verifyingContract: safe };
+  return hashTypedData({
+    domain,
+    types: SAFE_MESSAGE_TYPES,
+    primaryType: "SafeMessage",
+    message: { message: inner }
+  });
+}
+function parseOwners(raw) {
+  if (!Array.isArray(raw)) return [];
+  return raw.flatMap((c) => {
+    const owner = isObject(c) ? c.owner : null;
+    return typeof owner === "string" && isAddress(owner, { strict: false }) ? [getAddress(owner)] : [];
+  });
+}
+function hashWarning(computed, expected) {
+  if (computed === null) {
+    return { hashMatches: null, warning: "message payload could not be hashed locally" };
+  }
+  const match = computed.toLowerCase() === expected.toLowerCase();
+  return { hashMatches: match, warning: match ? null : `computed SafeMessage hash ${computed} does not match ${expected}` };
+}
+function parseMessageEntry(raw, safe, chainId, info) {
+  if (!isObject(raw) || !isHex2(raw.messageHash, HASH_RE2)) {
+    throw new CliError("server_error", "the service gave a bad Safe message entry");
+  }
+  const signers = parseOwners(raw.confirmations);
+  const isOwner = (a) => info.owners.some((o) => o.toLowerCase() === a.toLowerCase());
+  const confirmations = signers.filter(isOwner);
+  const notOwners = signers.filter((a) => !isOwner(a));
+  const { hashMatches, warning } = hashWarning(
+    safeMessageHash(raw.message, safe, chainId, info.version),
+    raw.messageHash
+  );
+  const proposedBy = typeof raw.proposedBy === "string" && isAddress(raw.proposedBy, { strict: false }) ? getAddress(raw.proposedBy) : null;
+  return {
+    messageHash: raw.messageHash,
+    hashMatches,
+    status: confirmations.length >= info.threshold ? "confirmed" : "pending",
+    confirmations,
+    notOwners,
+    threshold: info.threshold,
+    proposedBy,
+    created: typeof raw.created === "string" ? raw.created : null,
+    message: raw.message,
+    warning
+  };
+}
+function messageLines(m) {
+  const preview = typeof m.message === "string" ? quote(cut(m.message)) : cut(JSON.stringify(m.message));
+  return [
+    ...m.warning === null ? [] : [`WARNING ${m.warning}`],
+    `messageHash: ${m.messageHash} (hash verified: ${String(m.hashMatches ?? "unchecked")})`,
+    `Status: ${m.status} (${m.confirmations.length} of ${m.threshold} confirmations)`,
+    ...m.created === null ? [] : [`Created: ${m.created}`],
+    ...m.proposedBy === null ? [] : [`Proposed by: ${m.proposedBy}`],
+    `Message (untrusted): ${preview}`
+  ];
+}
+async function fetchMessages(chain, safe, hash5, limit, signal) {
+  const path = hash5 === null ? `/api/v1/safes/${safe}/messages/?limit=${limit}` : `/api/v1/messages/${hash5}/`;
+  const reply = await call2(chain, "GET", path, void 0, signal);
+  const err2 = failure(reply);
+  if (err2 !== null) throw err2;
+  if (hash5 !== null) return [reply.body];
+  const results = isObject(reply.body) ? reply.body.results : null;
+  if (!Array.isArray(results)) {
+    throw new CliError("server_error", "the service gave a bad messages page");
+  }
+  return results;
+}
+async function messages3(values) {
+  const safe = address2(values, "safe");
+  const limit = parseLimit3(given(values, "limit"));
+  const rawHash = given(values, "hash");
+  if (rawHash !== void 0 && !isHex2(rawHash, HASH_RE2)) {
+    throw new CliError("usage", "--hash must be a 32-byte 0x-prefixed hex messageHash");
+  }
+  const hash5 = rawHash ?? null;
+  const chain = given(values, "chain") ?? "";
+  const chainId = await chainIdOf2(chain);
+  const signal = AbortSignal.timeout(DEADLINE_MS3);
+  const infoReply = await call2(chain, "GET", `/api/v1/safes/${safe}/`, void 0, signal);
+  const infoErr = failure(infoReply);
+  if (infoErr !== null) throw infoErr;
+  const info = infoReply.body;
+  const rawList = await fetchMessages(chain, safe, hash5, limit, signal);
+  const entries = rawList.map((item) => parseMessageEntry(item, safe, chainId, info));
+  const head = `Safe ${safe} on ${chain} (${chainId}): ${entries.length} EIP-1271 message(s).`;
+  return {
+    data: { safe, chain, chainId, messages: entries },
+    text: entries.length === 0 ? [head, "No Safe messages found."] : [head, ...entries.flatMap((e) => ["", ...messageLines(e)])]
+  };
+}
+var MESSAGES = {
+  name: "messages",
+  writes: false,
+  options: OPTIONS8,
+  run: messages3,
+  summary: "List or inspect EIP-1271 off-chain Safe messages and independently verify their messageHash. Read only."
+};
+
+// src/owner-safes.ts
+var DEADLINE_MS4 = 12e4;
+var SELF_HOSTED3 = "--chains needs the hosted Safe API: unset SAFE_TX_SERVICE_URL or use --chain.";
+var OPTIONS9 = {
+  owner: { type: "string", required: true, description: "The owner address." },
+  chain: { type: "string", description: "The chain slug, for example sep. Or use --chains." },
+  chains: { type: "string", description: "The chain slugs separated by commas, or all." }
+};
+var invalid5 = (what) => new CliError("server_error", `the service gave a bad ${what}`);
+function parseSafes(body) {
+  const raw = isObject(body) ? body.safes : null;
+  if (!Array.isArray(raw)) throw invalid5("owner safes list");
+  return raw.map((item) => {
+    if (typeof item !== "string" || !isAddress(item, { strict: false })) {
+      throw invalid5("Safe address");
+    }
+    return getAddress(item);
+  });
+}
+async function readOne(target2, owner, signal) {
+  const reply = await call2(
+    target2.chain,
+    "GET",
+    `/api/v1/owners/${owner}/safes/`,
+    void 0,
+    signal
+  );
+  const error = failure(reply);
+  if (error !== null) throw error;
+  return { chain: target2.chain, chainId: target2.chainId, safes: parseSafes(reply.body) };
+}
+async function readMany(targets, owner) {
+  const signal = AbortSignal.timeout(DEADLINE_MS4);
+  return pool(targets, async (target2) => {
+    try {
+      return { ok: true, result: await readOne(target2, owner, signal) };
+    } catch (error) {
+      if (!(error instanceof CliError)) throw error;
+      return { ok: false, error: {
+        chain: target2.chain,
+        chainId: target2.chainId,
+        error: error.message
+      } };
+    }
+  });
+}
+function multiTargets(raw) {
+  if (process.env.SAFE_TX_SERVICE_URL) throw new CliError("usage", SELF_HOSTED3);
+  const slugs = raw === "all" ? Object.keys(CHAINS) : [...new Set(raw.split(",").map((s) => s.trim()).filter(Boolean))];
+  if (slugs.length === 0) throw new CliError("usage", "--chains must name at least one chain slug");
+  return slugs.map((chain) => ({ chain, chainId: chainIdOf(chain) }));
+}
+function formatResults(owner, chains, errors) {
+  const totalSafes = chains.reduce((sum, c) => sum + c.safes.length, 0);
+  const nonEmpty = chains.filter((c) => c.safes.length > 0);
+  const empty = chains.filter((c) => c.safes.length === 0).map((c) => c.chain);
+  const head = `Owner ${owner}: ${totalSafes} Safe(s) across ${chains.length} chain(s).`;
+  const lines = [
+    head,
+    ...nonEmpty.flatMap((c) => [
+      "",
+      `Chain: ${c.chain} (${c.chainId}) \u2014 ${c.safes.length} Safe(s)`,
+      ...c.safes.map((s) => `  ${s}`)
+    ]),
+    ...empty.length > 0 ? ["", `No Safes on: ${empty.join(", ")}`] : [],
+    ...errors.map((e) => `Error on ${e.chain}: ${e.error}`)
+  ];
+  return { data: { owner, chains, totalSafes, errors }, text: lines };
+}
+async function ownerSafes(values) {
+  if (values.chain === void 0 === (values.chains === void 0)) {
+    throw new CliError("usage", "give either --chain <slug> or --chains <slugs|all>");
+  }
+  const owner = address2(values, "owner");
+  const chain = given(values, "chain");
+  if (chain !== void 0) {
+    const target2 = { chain, chainId: await chainIdOf2(chain) };
+    const result = await readOne(target2, owner, AbortSignal.timeout(DEADLINE_MS4));
+    return formatResults(owner, [result], []);
+  }
+  const targets = multiTargets(given(values, "chains") ?? "");
+  const outcomes = await readMany(targets, owner);
+  const chains = outcomes.flatMap((o) => o.ok ? [o.result] : []);
+  const errors = outcomes.flatMap((o) => o.ok ? [] : [o.error]);
+  if (errors.length === targets.length) {
+    throw new CliError(
+      "network_error",
+      ["no chain answered:", ...errors.map((e) => `${e.chain}: ${e.error}`)]
+    );
+  }
+  return formatResults(owner, chains, errors);
+}
+var OWNER_SAFES = {
+  name: "owner safes",
+  writes: false,
+  options: OPTIONS9,
+  run: ownerSafes,
+  summary: "List the Safes of an owner address on one or more chains. Read only."
+};
+
+// src/prepare.ts
+import { createHash as createHash2 } from "node:crypto";
+import { readFileSync as readFileSync10 } from "node:fs";
+
+// src/tx-verify.ts
+var DEADLINE_MS5 = 6e4;
+var SAFE_PARAM_RE = /^([a-z0-9_-]+):(0x[0-9a-fA-F]{40})$/;
+var ID_PARAM_RE = /^multisig_(0x[0-9a-fA-F]{40})_(0x[0-9a-fA-F]{64})$/;
+var WHOLE_RE3 = /^[0-9]{1,78}$/;
+var OPTIONS10 = {
+  url: {
+    type: "string",
+    description: "Safe{Wallet} transaction URL (provides chain, safe, and safeTxHash)."
+  },
+  chain: { type: "string", description: "The chain slug, for example sep (in place of --url)." },
+  safe: { type: "string", description: "The address of the Safe (in place of --url)." },
+  hash: { type: "string", description: "The 32-byte safeTxHash to verify (in place of --url)." },
+  "expect-to": {
+    type: "string",
+    description: "Refuse unless the transaction target matches this address."
+  },
+  "expect-value": {
+    type: "string",
+    description: "Refuse unless the transaction value (wei) matches this number."
+  },
+  "expect-data": {
+    type: "string",
+    description: "Refuse unless the transaction calldata matches this hex."
+  },
+  "expect-nonce": {
+    type: "string",
+    description: "Refuse unless the transaction nonce matches this number."
+  }
+};
+var usage10 = (msg) => new CliError("usage", msg);
+function extractUrlParams(url) {
+  const safeMatch = SAFE_PARAM_RE.exec(url.searchParams.get("safe") ?? "");
+  const idMatch = ID_PARAM_RE.exec(url.searchParams.get("id") ?? "");
+  if (safeMatch === null || idMatch === null) {
+    throw usage10("--url must include safe=<chain>:<address> and id=multisig_<address>_<hash>");
+  }
+  const [, chain, rawA] = safeMatch;
+  const [, rawB, hash5] = idMatch;
+  return { chain, safeA: getAddress(rawA), safeB: getAddress(rawB), hash: hash5 };
+}
+function parseSafeWalletUrl(raw) {
+  const url = URL.parse(raw);
+  if (url?.protocol !== "https:" || url.hostname !== "app.safe.global") {
+    throw usage10("--url must be an https://app.safe.global/transactions/tx?... URL");
+  }
+  const { chain, safeA, safeB, hash: hash5 } = extractUrlParams(url);
+  if (safeA.toLowerCase() !== safeB.toLowerCase()) {
+    throw usage10("--url safe parameter and id parameter name different Safe addresses");
+  }
+  return { chain, safe: safeA, hash: hash5 };
+}
+function safeTxDigests(tx, safe, chainId, version4, refund = NO_REFUND) {
+  const parts = VERSION_RE.exec(version4 ?? "");
+  if (parts === null) {
+    throw new CliError("refused", `unknown Safe version ${JSON.stringify(version4)}`);
+  }
+  const [major, minor] = [Number(parts[1]), Number(parts[2])];
+  const gasField = major >= 1 ? "baseGas" : "dataGas";
+  const withChainId = major > 1 || major === 1 && minor >= 3;
+  const domainHash = withChainId ? hashDomain({
+    domain: { chainId: BigInt(chainId), verifyingContract: safe },
+    types: { EIP712Domain: [
+      { name: "chainId", type: "uint256" },
+      { name: "verifyingContract", type: "address" }
+    ] }
+  }) : hashDomain({
+    domain: { verifyingContract: safe },
+    types: { EIP712Domain: [{ name: "verifyingContract", type: "address" }] }
+  });
+  const txTypes = {
+    SafeTx: [
+      { name: "to", type: "address" },
+      { name: "value", type: "uint256" },
+      { name: "data", type: "bytes" },
+      { name: "operation", type: "uint8" },
+      { name: "safeTxGas", type: "uint256" },
+      { name: gasField, type: "uint256" },
+      { name: "gasPrice", type: "uint256" },
+      { name: "gasToken", type: "address" },
+      { name: "refundReceiver", type: "address" },
+      { name: "nonce", type: "uint256" }
+    ]
+  };
+  const message = {
+    ...tx,
+    safeTxGas: refund.safeTxGas,
+    [gasField]: refund.baseGas,
+    gasPrice: refund.gasPrice,
+    gasToken: refund.gasToken,
+    refundReceiver: refund.refundReceiver
+  };
+  const messageHash = hashStruct({ data: message, primaryType: "SafeTx", types: txTypes });
+  const safeTxHash2 = keccak256(concat(["0x1901", domainHash, messageHash]));
+  return { domainHash, messageHash, safeTxHash: safeTxHash2 };
+}
+function resolveTarget(values) {
+  const rawUrl = given(values, "url");
+  if (rawUrl !== void 0) {
+    const conflict = ["chain", "safe", "hash"].find((k) => values[k] !== void 0);
+    if (conflict !== void 0) throw usage10(`--url does not combine with --${conflict}`);
+    return parseSafeWalletUrl(rawUrl);
+  }
+  const chain = given(values, "chain");
+  const hash5 = given(values, "hash");
+  if (chain === void 0 || values.safe === void 0 || hash5 === void 0) {
+    throw usage10("give --url <Safe{Wallet} URL>, or --chain, --safe, and --hash");
+  }
+  if (!isHex2(hash5, HASH_RE2)) throw usage10("--hash must be a 32-byte 0x-prefixed hex safeTxHash");
+  return { chain, safe: address2(values, "safe"), hash: hash5 };
+}
+function parseWhole(v, name) {
+  const s = typeof v === "string" || typeof v === "number" ? String(v) : "";
+  if (!WHOLE_RE3.test(s) || BigInt(s) > maxUint256) {
+    throw new CliError("server_error", `the service gave a bad ${name}`);
+  }
+  return BigInt(s);
+}
+function parseZeroAddr(v, name) {
+  const raw = v ?? zeroAddress;
+  if (typeof raw !== "string" || !isAddress(raw, { strict: false })) {
+    throw new CliError("server_error", `the service gave a bad ${name}`);
+  }
+  return getAddress(raw);
+}
+function parseQueuedTx(q) {
+  const data = q.data ?? "0x";
+  if (!isHex2(data)) throw new CliError("server_error", "the service gave bad data");
+  if (q.operation !== 0 && q.operation !== 1) {
+    throw new CliError("server_error", "the service gave bad operation");
+  }
+  return {
+    tx: {
+      to: parseZeroAddr(q.to, "to"),
+      value: parseWhole(q.value, "value"),
+      data,
+      operation: q.operation,
+      nonce: parseWhole(q.nonce, "nonce")
+    },
+    refund: {
+      safeTxGas: parseWhole(q.safeTxGas, "safeTxGas"),
+      baseGas: parseWhole(q.baseGas, "baseGas"),
+      gasPrice: parseWhole(q.gasPrice, "gasPrice"),
+      gasToken: parseZeroAddr(q.gasToken, "gasToken"),
+      refundReceiver: parseZeroAddr(q.refundReceiver, "refundReceiver")
+    }
+  };
+}
+function checkWholeExpect(values, name, actual) {
+  const raw = given(values, name);
+  if (raw === void 0) return null;
+  if (!WEI_RE.test(raw)) throw usage10(`--${name} must be a whole number`);
+  return actual === BigInt(raw) ? null : `${name.replace("expect-", "")}: expected ${raw}, actual ${actual}`;
+}
+function checkExpectations(values, tx) {
+  const out = [
+    checkWholeExpect(values, "expect-value", tx.value),
+    checkWholeExpect(values, "expect-nonce", tx.nonce)
+  ];
+  if (values["expect-to"] !== void 0) {
+    const exp = address2(values, "expect-to");
+    if (tx.to.toLowerCase() !== exp.toLowerCase()) out.push(`to: expected ${exp}, actual ${tx.to}`);
+  }
+  if (values["expect-data"] !== void 0) {
+    const raw = given(values, "expect-data") ?? "";
+    if (!isHex2(raw)) throw usage10("--expect-data must be 0x-prefixed hex");
+    if (tx.data.toLowerCase() !== raw.toLowerCase()) {
+      out.push(`data: expected ${raw}, actual ${tx.data}`);
+    }
+  }
+  return out.filter((m) => m !== null);
+}
+function refundWarn(r) {
+  const active = r.gasPrice > 0n || r.gasToken !== zeroAddress || r.refundReceiver !== zeroAddress;
+  return active ? [`gas refund is set (gasPrice ${r.gasPrice}, gasToken ${r.gasToken}, refundReceiver ${r.refundReceiver})`] : [];
+}
+async function fetchQueued(chain, safe, chainId, hash5, signal) {
+  const reply = await call2(chain, "GET", `${MULTISIG}/${hash5}`, void 0, signal);
+  const err2 = failure(reply);
+  if (err2 !== null) throw err2;
+  if (!isObject(reply.body)) throw new CliError("server_error", "bad transaction response");
+  const q = reply.body;
+  if (String(q.safe).toLowerCase() !== safe.toLowerCase() || String(q.chainId) !== String(chainId)) {
+    throw new CliError("refused", `transaction ${hash5} belongs to another Safe or chain`);
+  }
+  return q;
+}
+async function txVerify(values) {
+  const target2 = resolveTarget(values);
+  const chainId = await chainIdOf2(target2.chain);
+  const signal = AbortSignal.timeout(DEADLINE_MS5);
+  const infoReply = await call2(
+    target2.chain,
+    "GET",
+    `/api/v1/safes/${target2.safe}/`,
+    void 0,
+    signal
+  );
+  const infoErr = failure(infoReply);
+  if (infoErr !== null) throw infoErr;
+  const info = infoReply.body;
+  const q = await fetchQueued(target2.chain, target2.safe, chainId, target2.hash, signal);
+  const { tx, refund } = parseQueuedTx(q);
+  const digests = safeTxDigests(tx, target2.safe, chainId, info.version, refund);
+  if (digests.safeTxHash.toLowerCase() !== target2.hash.toLowerCase()) {
+    throw new CliError("refused", `HASH MISMATCH: fields hash to ${digests.safeTxHash}, not ${target2.hash}. Do not sign!`);
+  }
+  const mismatches = checkExpectations(values, tx);
+  if (mismatches.length > 0) {
+    throw new CliError("refused", ["Expectation mismatch \u2014 do not sign:", ...mismatches]);
+  }
+  const warnings = [
+    ...safeChanges(tx, target2.safe, trustedOf(info)),
+    ...risks(tx),
+    ...adminRisks(tx),
+    ...refundWarn(refund)
+  ];
+  const text = [
+    `VERIFIED: Safe ${target2.safe} (${info.version ?? "?"}) on ${target2.chain} (${chainId})`,
+    "Hardware wallet screen checklist:",
+    `  domainHash:  ${digests.domainHash}`,
+    `  messageHash: ${digests.messageHash}`,
+    `  safeTxHash:  ${digests.safeTxHash}`,
+    `Nonce: ${tx.nonce}`,
+    `To: ${tx.to}`,
+    valueLine(tx.value),
+    `Operation: ${tx.operation} (${tx.operation === 1 ? "delegatecall" : "call"})`,
+    dataLine(tx.data),
+    `Warnings:${warnings.length === 0 ? " none" : ""}`,
+    ...warnings.map((w) => `  - ${w}`)
+  ];
+  return {
+    data: {
+      chain: target2.chain,
+      chainId,
+      safe: target2.safe,
+      version: info.version,
+      verified: true,
+      digests,
+      tx,
+      refund,
+      warnings
+    },
+    text
+  };
+}
+var TX_VERIFY = {
+  name: "tx verify",
+  writes: false,
+  options: OPTIONS10,
+  run: txVerify,
+  summary: "Independently compute domainHash, messageHash, and safeTxHash for hardware-wallet signing verification. Read only."
+};
+
+// src/prepare.ts
+var MAX_CALLS2 = 50;
+var SENTINEL3 = "0x0000000000000000000000000000000000000001";
+var DEFAULT_MULTISEND2 = MULTISEND_CALL_ONLY.evm.get("1.4.1")?.[0] ?? null;
+var ERC20_TRANSFER_ABI = [{
+  name: "transfer",
+  type: "function",
+  stateMutability: "nonpayable",
+  inputs: [{ name: "to", type: "address" }, { name: "amount", type: "uint256" }],
+  outputs: [{ name: "", type: "bool" }]
+}];
+var OWNER_ABI = [
+  {
+    name: "addOwnerWithThreshold",
+    type: "function",
+    stateMutability: "nonpayable",
+    inputs: [{ name: "owner", type: "address" }, { name: "_threshold", type: "uint256" }],
+    outputs: []
+  },
+  {
+    name: "changeThreshold",
+    type: "function",
+    stateMutability: "nonpayable",
+    inputs: [{ name: "_threshold", type: "uint256" }],
+    outputs: []
+  },
+  {
+    name: "enableModule",
+    type: "function",
+    stateMutability: "nonpayable",
+    inputs: [{ name: "module", type: "address" }],
+    outputs: []
+  },
+  {
+    name: "disableModule",
+    type: "function",
+    stateMutability: "nonpayable",
+    inputs: [{ name: "prevModule", type: "address" }, { name: "module", type: "address" }],
+    outputs: []
+  }
+];
+var OPTIONS11 = {
+  intent: {
+    type: "string",
+    required: true,
+    description: "Path to a declarative JSON or YAML intent file, or - for stdin."
+  },
+  policy: { type: "string", description: "Optional local policy YAML file to enforce." },
+  "rpc-url": { type: "string", description: "Optional JSON-RPC URL." },
+  "skip-simulation": { type: "boolean", description: "Build and hash without RPC simulation." }
+};
+var badIntent = (msg) => err(new CliError("usage", `invalid intent: ${msg}`));
+function parseWeiStr(raw, field2) {
+  const s = raw === void 0 ? "0" : typeof raw === "string" || typeof raw === "number" ? String(raw) : "";
+  if (!WEI_RE.test(s) || BigInt(s) > maxUint256) return badIntent(`${field2} must be wei`);
+  return ok(BigInt(s));
+}
+function parseAddrField(raw, field2) {
+  if (typeof raw !== "string" || !isAddress(raw, { strict: false })) {
+    return badIntent(`${field2} must be a valid address`);
+  }
+  return ok(getAddress(raw));
+}
+function parseRawCall(raw) {
+  const to2 = parseAddrField(raw.to, "call.to");
+  const value = parseWeiStr(raw.value, "call.value");
+  const data = raw.data === void 0 ? "0x" : typeof raw.data === "string" ? raw.data : "";
+  if (!to2.ok) return to2;
+  if (!value.ok) return value;
+  if (!isHex2(data)) return badIntent("call.data must be 0x hex");
+  return ok({
+    kind: "raw",
+    to: to2.value,
+    value: value.value,
+    data,
+    operation: raw.delegatecall === true ? 1 : 0
+  });
+}
+function parseTransferCall(raw) {
+  const to2 = parseAddrField(raw.to, "transfer.to");
+  const amt = parseWeiStr(raw.amountWei, "transfer.amountWei");
+  if (!to2.ok) return to2;
+  if (!amt.ok) return amt;
+  if (raw.token === void 0) {
+    return ok({ kind: "transfer", to: to2.value, amountWei: amt.value });
+  }
+  const tok = parseAddrField(raw.token, "transfer.token");
+  return tok.ok ? ok({ kind: "transfer", to: to2.value, amountWei: amt.value, token: tok.value }) : tok;
+}
+function parseOwnerCall(raw) {
+  if (raw.action !== "add" && raw.action !== "threshold") {
+    return badIntent("owner.action must be add or threshold");
+  }
+  const thresh = parseWeiStr(raw.threshold, "owner.threshold");
+  if (!thresh.ok) return thresh;
+  if (raw.action === "threshold") {
+    return ok({ kind: "owner", action: "threshold", threshold: thresh.value });
+  }
+  const owner = parseAddrField(raw.owner, "owner.owner");
+  return owner.ok ? ok({ kind: "owner", action: "add", owner: owner.value, threshold: thresh.value }) : owner;
+}
+function parseModuleCall(raw) {
+  if (raw.action !== "enable" && raw.action !== "disable") {
+    return badIntent("module.action must be enable or disable");
+  }
+  const mod2 = parseAddrField(raw.module, "module.module");
+  if (!mod2.ok) return mod2;
+  const prev = raw.prevModule === void 0 ? ok(SENTINEL3) : parseAddrField(raw.prevModule, "module.prevModule");
+  return prev.ok ? ok({ kind: "module", action: raw.action, module: mod2.value, prevModule: prev.value }) : prev;
+}
+function parseCall(raw) {
+  if (!isObject(raw) || typeof raw.kind !== "string") return badIntent("call missing kind");
+  if (raw.kind === "raw") return parseRawCall(raw);
+  if (raw.kind === "transfer") return parseTransferCall(raw);
+  if (raw.kind === "owner") return parseOwnerCall(raw);
+  if (raw.kind === "module") return parseModuleCall(raw);
+  return badIntent(`unsupported call kind "${raw.kind}"`);
+}
+function parseDoc(text) {
+  const trimmed = text.trim();
+  if (trimmed.startsWith("{")) return JSON.parse(trimmed);
+  return parseYaml(text);
+}
+function parseCallsList(rawCalls) {
+  if (!Array.isArray(rawCalls) || rawCalls.length === 0 || rawCalls.length > MAX_CALLS2) {
+    return badIntent(`calls must contain 1 to ${MAX_CALLS2} entries`);
+  }
+  const calls = [];
+  for (const item of rawCalls) {
+    const parsed2 = parseCall(item);
+    if (!parsed2.ok) return parsed2;
+    calls.push(parsed2.value);
+  }
+  return ok(calls);
+}
+var optStr2 = (v, fallback) => typeof v === "string" && v.trim() !== "" ? v.trim() : fallback;
+var rawCallsOf = (doc) => doc.calls ?? (typeof doc.kind === "string" ? [doc] : void 0);
+function parseIntentDoc(doc) {
+  const chain = optStr2(doc.chain, "");
+  if (chain === "") return badIntent("missing chain");
+  const safe = parseAddrField(doc.safe, "safe");
+  const nonce2 = parseWeiStr(doc.nonce ?? "0", "nonce");
+  const calls = parseCallsList(rawCallsOf(doc));
+  if (!safe.ok) return safe;
+  if (!nonce2.ok) return nonce2;
+  if (!calls.ok) return calls;
+  return ok({
+    chain,
+    safe: safe.value,
+    nonce: nonce2.value,
+    version: optStr2(doc.version, "1.4.1"),
+    note: typeof doc.note === "string" ? doc.note : "",
+    calls: calls.value
+  });
+}
+function parseIntent(text) {
+  let doc;
+  try {
+    doc = parseDoc(text);
+  } catch (error) {
+    return badIntent(error instanceof Error ? error.message : String(error));
+  }
+  return isObject(doc) ? parseIntentDoc(doc) : badIntent("top-level intent must be an object");
+}
+function encodeTransfer(c) {
+  if (c.token === void 0) return { to: c.to, value: c.amountWei, data: "0x", operation: 0 };
+  const data = encodeFunctionData({
+    abi: ERC20_TRANSFER_ABI,
+    functionName: "transfer",
+    args: [c.to, c.amountWei]
+  });
+  return { to: c.token, value: 0n, data, operation: 0 };
+}
+function encodeIntentCall(c, safe) {
+  if (c.kind === "raw") {
+    return { to: c.to, value: c.value, data: c.data, operation: c.operation };
+  }
+  if (c.kind === "transfer") return encodeTransfer(c);
+  if (c.kind === "owner") {
+    const data2 = c.action === "threshold" ? encodeFunctionData({ abi: OWNER_ABI, functionName: "changeThreshold", args: [c.threshold] }) : encodeFunctionData({
+      abi: OWNER_ABI,
+      functionName: "addOwnerWithThreshold",
+      args: [c.owner ?? SENTINEL3, c.threshold]
+    });
+    return { to: safe, value: 0n, data: data2, operation: 0 };
+  }
+  const data = c.action === "enable" ? encodeFunctionData({ abi: OWNER_ABI, functionName: "enableModule", args: [c.module] }) : encodeFunctionData({
+    abi: OWNER_ABI,
+    functionName: "disableModule",
+    args: [c.prevModule ?? SENTINEL3, c.module]
+  });
+  return { to: safe, value: 0n, data, operation: 0 };
+}
+function prepareIntentPlan(intent, policyPath) {
+  const chainId = chainIdOf(intent.chain);
+  const encoded = intent.calls.map((c) => ({
+    ...encodeIntentCall(c, intent.safe),
+    method: null,
+    args: null
+  }));
+  const packed = toSafeTx(encoded, encoded.length === 1 ? null : DEFAULT_MULTISEND2);
+  const policy = activePolicy(policyPath);
+  if (policy !== null) {
+    const violations = evaluatePolicy(policy, {
+      chain: intent.chain,
+      safe: intent.safe,
+      tx: packed,
+      trusted: []
+    });
+    if (violations.length > 0) {
+      return err(new CliError("refused", [
+        `Policy violation (${policy.path}):`,
+        ...violations.map((v) => `  - ${v}`)
+      ], { data: { policy: policy.path, violations } }));
+    }
+  }
+  const policyDigest = policyDigestOf(policy?.path);
+  const digests = safeTxDigests(
+    { ...packed, nonce: intent.nonce },
+    intent.safe,
+    chainId,
+    intent.version
+  );
+  const planDigest = createHash2("sha256").update(`${chainId}:${intent.safe}:${intent.nonce}:${digests.safeTxHash}:${policyDigest}`).digest("hex");
+  const changes = safeChanges(packed, intent.safe, []);
+  const foundRisks = [...risks(packed), ...adminRisks(packed)];
+  const securitySignals = collectSecuritySignals([["intent.note", intent.note]]);
+  const approveCommand = `safe tx approve-plan --chain ${intent.chain} --safe ${intent.safe} --hash ${digests.safeTxHash} --nonce ${intent.nonce}` + (policyDigest === "none" ? "" : ` --policy-digest ${policyDigest}`);
+  return ok({
+    trusted: {
+      chain: intent.chain,
+      chainId,
+      safe: intent.safe,
+      nonce: String(intent.nonce),
+      callCount: intent.calls.length,
+      tx: {
+        to: packed.to,
+        value: String(packed.value),
+        data: packed.data,
+        operation: packed.operation
+      },
+      ...digests,
+      policyDigest,
+      planDigest,
+      safeChanges: changes,
+      risks: foundRisks,
+      approveCommand
+    },
+    untrusted: { note: asUntrusted(intent.note) },
+    securitySignals
+  });
+}
+function readIntentSource(path) {
+  if (path === "-") return readFileSync10(0, "utf8");
+  return readFileSync10(path, "utf8");
+}
+function prepare2(values) {
+  const source = readIntentSource(String(values.intent));
+  const intent = unwrapResult(parseIntent(source));
+  const policyPath = typeof values.policy === "string" ? values.policy : void 0;
+  const plan = unwrapResult(prepareIntentPlan(intent, policyPath));
+  const t = plan.trusted;
+  const text = [
+    `Prepared Safe plan on ${t.chain} (${t.chainId}) for ${t.safe} (nonce ${t.nonce}, ${t.callCount} call(s))`,
+    `safeTxHash: ${t.safeTxHash}`,
+    `domainHash: ${t.domainHash}`,
+    `messageHash: ${t.messageHash}`,
+    `planDigest: ${t.planDigest}`,
+    `Approve: ${t.approveCommand}`
+  ];
+  return Promise.resolve({ data: plan, text });
+}
+var PREPARE = {
+  name: "prepare",
+  writes: false,
+  options: OPTIONS11,
+  run: prepare2,
+  summary: "Declarative JSON/YAML intent pipeline: build calls, pack MultiSend, check policy and risks, and output a ready-to-approve dry-run plan."
+};
+
+// src/profiles.ts
+import { randomUUID as randomUUID6 } from "node:crypto";
+import { existsSync as existsSync6, mkdirSync as mkdirSync7, readFileSync as readFileSync11, renameSync as renameSync5, rmSync as rmSync6, statSync as statSync9, writeFileSync as writeFileSync8 } from "node:fs";
+import { dirname as dirname10, join as join9 } from "node:path";
+var PROFILES_MAX = 100;
+var PROFILES_BYTES_MAX = 64 * 1024;
+var NAME_RE2 = /^[a-zA-Z0-9_-]{1,40}$/;
+var DESC_RE = /^[\x20-\x7e]{1,120}$/;
+var profilesPath = () => join9(dirname10(configPath()), "profiles.json");
+function checkName(raw) {
+  if (!NAME_RE2.test(raw)) {
+    throw new CliError("usage", "--name must be 1 to 40 letters, digits, hyphens, or underscores");
+  }
+  return raw;
+}
+function parseDescription(desc, name, path) {
+  if (desc === void 0) return void 0;
+  if (typeof desc !== "string" || !DESC_RE.test(desc)) {
+    throw new CliError("usage", `${path}: invalid description for profile "${name}"`);
+  }
+  return desc;
+}
+function parseProfileEntry(name, raw, path) {
+  if (!NAME_RE2.test(name) || !isObject(raw) || typeof raw.safe !== "string" || !isAddress(raw.safe, { strict: false })) {
+    throw new CliError("usage", `${path}: invalid profile "${name}"`);
+  }
+  const desc = parseDescription(raw.description, name, path);
+  return { safe: getAddress(raw.safe), ...desc === void 0 ? {} : { description: desc } };
+}
+function readProfilesJson(path) {
+  const stat = statSync9(path);
+  if (!stat.isFile() || stat.size > PROFILES_BYTES_MAX) {
+    throw new CliError("usage", `${path}: invalid or oversized profiles file`);
+  }
+  let parsed2;
+  try {
+    parsed2 = JSON.parse(readFileSync11(path, "utf8"));
+  } catch {
+    throw new CliError("usage", `${path}: not valid JSON`);
+  }
+  if (!isObject(parsed2) || !isObject(parsed2.profiles)) {
+    throw new CliError("usage", `${path}: expected { active, profiles }`);
+  }
+  return parsed2;
+}
+function loadStore() {
+  const path = profilesPath();
+  if (!existsSync6(path)) return { active: null, profiles: {} };
+  const parsed2 = readProfilesJson(path);
+  const active = parsed2.active ?? null;
+  if (active !== null && typeof active !== "string") {
+    throw new CliError("usage", `${path}: active must be a string or null`);
+  }
+  const profiles = {};
+  for (const [name, entry] of Object.entries(parsed2.profiles)) {
+    profiles[name] = parseProfileEntry(name, entry, path);
+  }
+  return { active, profiles };
+}
+function saveStore(store) {
+  const path = profilesPath();
+  const dir = dirname10(path);
+  mkdirSync7(dir, { recursive: true, mode: 448 });
+  const tmp = join9(dir, `.profiles.json.${randomUUID6()}.tmp`);
+  try {
+    writeFileSync8(tmp, `${JSON.stringify(store, null, 2)}
+`, { mode: 384 });
+    renameSync5(tmp, path);
+  } catch (error) {
+    rmSync6(tmp, { force: true });
+    throw new CliError("usage", `cannot write ${path}: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  return path;
+}
+function activeProfileSafe() {
+  const envName = process.env.SAFE_PROFILE;
+  if (envName !== void 0 && envName !== "") {
+    const store2 = loadStore();
+    const entry2 = store2.profiles[envName];
+    if (entry2 === void 0) {
+      throw new CliError("usage", `SAFE_PROFILE="${envName}" is not a saved profile`);
+    }
+    return { name: envName, safe: entry2.safe };
+  }
+  if (!existsSync6(profilesPath())) return null;
+  const store = loadStore();
+  if (store.active === null) return null;
+  const entry = store.profiles[store.active];
+  return entry === void 0 ? null : { name: store.active, safe: entry.safe };
+}
+function profileAdd(values) {
+  const name = checkName(given(values, "name") ?? "");
+  const safe = address2(values, "safe");
+  const desc = given(values, "description");
+  if (desc !== void 0 && !DESC_RE.test(desc)) {
+    throw new CliError("usage", "--description must be 1 to 120 printable ASCII characters");
+  }
+  const store = loadStore();
+  if (!Object.hasOwn(store.profiles, name) && Object.keys(store.profiles).length >= PROFILES_MAX) {
+    throw new CliError("refused", `profiles reached PROFILES_MAX = ${PROFILES_MAX}`);
+  }
+  store.profiles[name] = { safe, ...desc === void 0 ? {} : { description: desc } };
+  const path = saveStore(store);
+  return Promise.resolve({
+    data: { path, name, safe, description: desc ?? null },
+    text: [`Saved profile "${name}" -> ${safe} (${path})`]
+  });
+}
+function profileUse(values) {
+  const nameRaw = given(values, "name");
+  const clear = values.clear === true;
+  if (nameRaw !== void 0 === clear) {
+    throw new CliError("usage", "give either --name <profile> or --clear");
+  }
+  const store = loadStore();
+  if (clear) {
+    store.active = null;
+    const path2 = saveStore(store);
+    return Promise.resolve({ data: { path: path2, active: null }, text: ["Cleared active profile."] });
+  }
+  const name = checkName(nameRaw ?? "");
+  const entry = store.profiles[name];
+  if (entry === void 0) throw new CliError("refused", `unknown profile "${name}"`);
+  store.active = name;
+  const path = saveStore(store);
+  return Promise.resolve({
+    data: { path, active: name, safe: entry.safe },
+    text: [`Active profile set to "${name}" (${entry.safe}).`]
+  });
+}
+function profileRemove(values) {
+  const name = checkName(given(values, "name") ?? "");
+  const store = loadStore();
+  if (!Object.hasOwn(store.profiles, name)) {
+    throw new CliError("refused", `unknown profile "${name}"`);
+  }
+  const rest = Object.fromEntries(Object.entries(store.profiles).filter(([k]) => k !== name));
+  store.profiles = rest;
+  if (store.active === name) store.active = null;
+  const path = saveStore(store);
+  return Promise.resolve({
+    data: { path, removed: name, active: store.active },
+    text: [`Removed profile "${name}".`]
+  });
+}
+function profileList() {
+  const store = loadStore();
+  const entries = Object.entries(store.profiles).toSorted(([a], [b]) => a.localeCompare(b));
+  const text = entries.length === 0 ? ["No profiles saved."] : [`${entries.length} profile(s):`, ...entries.map(([name, p]) => {
+    const mark = store.active === name ? "* " : "  ";
+    const desc = p.description === void 0 ? "" : ` \u2014 ${p.description}`;
+    return `${mark}${name}: ${p.safe}${desc}`;
+  })];
+  return Promise.resolve({ data: { path: profilesPath(), ...store }, text });
+}
+var PROFILE_ADD = {
+  name: "profile add",
+  writes: false,
+  run: profileAdd,
+  summary: "Add or update a named Safe profile for read-only commands.",
+  options: {
+    name: { type: "string", required: true, description: "Profile name (letters, digits, _, -)." },
+    safe: { type: "string", required: true, description: "The Safe address." },
+    description: { type: "string", description: "Optional description." }
+  }
+};
+var PROFILE_USE = {
+  name: "profile use",
+  writes: false,
+  run: profileUse,
+  summary: "Set or clear the active Safe profile.",
+  options: {
+    name: { type: "string", description: "Activate this saved profile." },
+    clear: { type: "boolean", description: "Clear the active profile." }
+  }
+};
+var PROFILE_REMOVE = {
+  name: "profile remove",
+  writes: false,
+  run: profileRemove,
+  summary: "Remove a saved Safe profile.",
+  options: {
+    name: { type: "string", required: true, description: "Profile name to remove." }
+  }
+};
+var PROFILE_LIST = {
+  name: "profile list",
+  writes: false,
+  run: profileList,
+  summary: "List all saved Safe profiles and the active profile.",
+  options: {}
+};
+var PROFILE_COMMANDS = [PROFILE_ADD, PROFILE_USE, PROFILE_REMOVE, PROFILE_LIST];
+
 // src/proposer.ts
-import { mkdirSync as mkdirSync2, writeFileSync as writeFileSync3 } from "node:fs";
-import { dirname as dirname3 } from "node:path";
+import { mkdirSync as mkdirSync8, writeFileSync as writeFileSync9 } from "node:fs";
+import { dirname as dirname11 } from "node:path";
 
 // src/delegate.ts
 var HOUR_S = 3600;
@@ -56299,21 +61084,532 @@ function normaliseV(signature) {
   return v < 27 ? `${signature.slice(0, -2)}${(v + 27).toString(16)}` : signature;
 }
 
+// src/proposer-setup.ts
+import { execFile as execFile2 } from "node:child_process";
+import { randomBytes as randomBytes5, timingSafeEqual as timingSafeEqual3 } from "node:crypto";
+import { createServer as createServer2 } from "node:http";
+var PROPOSER_SETUP_TIMEOUT_MS = 3e5;
+var MAX_POST_BYTES2 = 16384;
+var DELEGATES_PATH = "/queue/api/v1/delegates";
+var SIGNATURE_RE = /^0x[0-9a-fA-F]{130}$/;
+var LABEL_UNSAFE_RE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
+var LABEL_MAX_CHARS = 50;
+var BACKENDS2 = /* @__PURE__ */ new Set([
+  "keychain",
+  "onepassword",
+  "existing-keychain",
+  "existing-onepassword"
+]);
+var CSP2 = "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; form-action 'self'";
+var usage11 = (msg) => new CliError("usage", msg);
+var refused7 = (msg) => new CliError("refused", msg);
+var same = (a, b) => a.toLowerCase() === b.toLowerCase();
+var owns = (owners, addr) => owners.some((o) => same(o, addr));
+var strField2 = (raw, key) => typeof raw[key] === "string" ? raw[key].trim() : "";
+function escapeHtml2(value) {
+  return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
+}
+function setSecurityHeaders2(res) {
+  res.setHeader("Cache-Control", "no-store");
+  res.setHeader("X-Frame-Options", "DENY");
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("Referrer-Policy", "no-referrer");
+  res.setHeader("Content-Security-Policy", CSP2);
+}
+function sendJson2(res, status2, body) {
+  setSecurityHeaders2(res);
+  res.writeHead(status2, { "Content-Type": "application/json; charset=utf-8" });
+  res.end(JSON.stringify(body));
+}
+function safeEqual2(a, b) {
+  const ab = Buffer.from(a, "utf8");
+  const bb = Buffer.from(b, "utf8");
+  return ab.length === bb.length && timingSafeEqual3(ab, bb);
+}
+async function readBody2(req) {
+  const chunks = [];
+  let size4 = 0;
+  for await (const chunk of req) {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    size4 += buf.length;
+    if (size4 > MAX_POST_BYTES2) return null;
+    chunks.push(buf);
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
+function hasValidCsrf2(parsed2, expected) {
+  return isObject(parsed2) && typeof parsed2.csrf === "string" && safeEqual2(parsed2.csrf, expected);
+}
+async function parsePost(req, port, csrfToken) {
+  const origin = req.headers.origin;
+  if (origin !== void 0 && origin !== `http://127.0.0.1:${port}`) {
+    return { ok: false, status: 403, error: "forbidden origin" };
+  }
+  const text = await readBody2(req);
+  if (text === null) return { ok: false, status: 413, error: "payload too large" };
+  let parsed2;
+  try {
+    parsed2 = JSON.parse(text);
+  } catch {
+    return { ok: false, status: 400, error: "invalid JSON body" };
+  }
+  if (!hasValidCsrf2(parsed2, csrfToken)) {
+    return { ok: false, status: 403, error: "invalid CSRF token" };
+  }
+  return { ok: true, data: parsed2 };
+}
+async function defaultFetchOwners(chain, safe) {
+  const reply = await call2(chain, "GET", `/api/v1/safes/${safe}/`);
+  if (reply.status === 404) {
+    throw new CliError("rejected", `the Safe ${safe} is not known on ${chain}`);
+  }
+  const err2 = failure(reply);
+  if (err2 !== null) throw err2;
+  const body = reply.body;
+  if (!Array.isArray(body.owners) || !body.owners.every((x) => typeof x === "string")) {
+    throw new CliError("server_error", "Safe info response did not include owners");
+  }
+  return body.owners;
+}
+async function defaultSubmitDelegate(chain, body) {
+  const reply = await call2(chain, "POST", DELEGATES_PATH, body);
+  return { status: reply.status, body: reply.body };
+}
+function provisionProposerKey(storage, target2, exec, platform) {
+  if (storage === "keychain") {
+    const key2 = generatePrivateKey();
+    const { address: address3 } = privateKeyToAccount(key2);
+    writeKeychain(target2, key2, exec, platform);
+    return { delegate: address3, target: `safe-cli-proposer/${target2}` };
+  }
+  if (storage === "onepassword") {
+    const key2 = generatePrivateKey();
+    const { address: address3 } = privateKeyToAccount(key2);
+    const ref = writeOnePassword(target2, key2, address3, exec);
+    return { delegate: address3, target: ref };
+  }
+  if (storage === "existing-keychain") {
+    const key2 = readKeychain(target2, exec, platform);
+    return { delegate: privateKeyToAccount(key2).address, target: `safe-cli-proposer/${target2}` };
+  }
+  const key = readOnePassword(target2, exec);
+  return { delegate: privateKeyToAccount(key).address, target: target2 };
+}
+function validateLabel2(raw) {
+  const label2 = raw === "" ? "safe-cli" : raw;
+  if (LABEL_UNSAFE_RE.test(label2)) return null;
+  if ([...label2].length > LABEL_MAX_CHARS) return null;
+  return label2;
+}
+function renderScriptPart1(csrf, owners, signedChainId2) {
+  return [
+    `const CSRF = ${JSON.stringify(csrf)};`,
+    `const OWNERS = ${JSON.stringify(owners.map((o) => o.toLowerCase()))};`,
+    `const SIGNED_CHAIN_ID = ${signedChainId2};`,
+    "let prepared = null;",
+    'const s1 = document.getElementById("s1Msg"), s2 = document.getElementById("s2Msg");',
+    'const step2 = document.getElementById("step2");',
+    'const prepBtn = document.getElementById("prepBtn");',
+    'const walletBtn = document.getElementById("walletBtn");',
+    'const manualBtn = document.getElementById("manualBtn");',
+    'function setMsg(el, cls, txt) { el.className = "msg " + cls; el.textContent = txt; }',
+    'prepBtn.addEventListener("click", async () => {',
+    '  prepBtn.disabled = true; setMsg(s1, "", "Generating/loading key in local vault...");',
+    '  const storage = document.querySelector("input[name=storage]:checked").value;',
+    '  const target = document.getElementById("targetInput").value.trim();',
+    "  try {",
+    '    const r = await fetch("/prepare", { method: "POST",',
+    '      headers: { "Content-Type": "application/json" },',
+    "      body: JSON.stringify({ csrf: CSRF, storage, target }) });",
+    "    const d = await r.json();",
+    "    if (!d.ok) {",
+    '      setMsg(s1, "err", d.error || "Key setup failed."); prepBtn.disabled = false; return;',
+    "    }",
+    "    prepared = d;",
+    '    setMsg(s1, "ok", "Proposer key ready: " + d.delegate + " (" + d.target + ")");',
+    '    document.getElementById("delegateAddr").textContent = d.delegate;',
+    '    document.getElementById("typedJson").textContent = JSON.stringify(d.typedData, null, 2);',
+    '    step2.style.display = "block";',
+    '  } catch { setMsg(s1, "err", "Local server unreachable."); prepBtn.disabled = false; }',
+    "});"
+  ].join("\n");
+}
+function renderScriptPart2() {
+  return [
+    "async function submitSig(delegator, signature) {",
+    '  const label = document.getElementById("labelInput").value.trim() || "safe-cli";',
+    '  setMsg(s2, "", "Verifying signature & registering proposer...");',
+    '  const r = await fetch("/register", { method: "POST",',
+    '    headers: { "Content-Type": "application/json" },',
+    "    body: JSON.stringify({ csrf: CSRF, delegator, signature, label }) });",
+    "  const d = await r.json();",
+    "  if (d.ok) {",
+    '    setMsg(s2, "ok", d.message + " You can close this tab and return to your agent.");',
+    "    walletBtn.disabled = true; manualBtn.disabled = true;",
+    '  } else { setMsg(s2, "err", d.error || "Registration failed."); }',
+    "}",
+    'walletBtn.addEventListener("click", async () => {',
+    "  if (!prepared) return;",
+    "  if (!window.ethereum) {",
+    '    setMsg(s2, "err", "No browser wallet found. Use manual fallback."); return;',
+    "  }",
+    "  try {",
+    '    const accs = await window.ethereum.request({ method: "eth_requestAccounts" });',
+    "    const acct = accs && accs[0];",
+    '    if (!acct) { setMsg(s2, "err", "No wallet account selected."); return; }',
+    "    if (!OWNERS.includes(acct.toLowerCase())) {",
+    '      setMsg(s2, "err", "Connected wallet " + acct + " is not an owner."); return;',
+    "    }",
+    "    if (SIGNED_CHAIN_ID > 0) {",
+    '      const hexId = "0x" + SIGNED_CHAIN_ID.toString(16);',
+    '      await window.ethereum.request({ method: "wallet_switchEthereumChain",',
+    "        params: [{ chainId: hexId }] }).catch(() => {});",
+    "    }",
+    '    const sig = await window.ethereum.request({ method: "eth_signTypedData_v4",',
+    "      params: [acct, JSON.stringify(prepared.typedData)] });",
+    "    await submitSig(acct, sig);",
+    '  } catch (e) { setMsg(s2, "err", (e && e.message) || "Wallet signing cancelled."); }',
+    "});",
+    'manualBtn.addEventListener("click", async () => {',
+    '  const delegator = document.getElementById("manualOwner").value.trim();',
+    '  const sig = document.getElementById("manualSig").value.trim();',
+    "  await submitSig(delegator, sig);",
+    "});"
+  ].join("\n");
+}
+function renderSetupHtml2(opts) {
+  const kcChk = opts.isDarwin ? " checked" : " disabled";
+  const opChk = opts.isDarwin ? "" : " checked";
+  const defTarget = opts.isDarwin ? `safe-proposer-${opts.chain}` : `Private/Safe Proposer ${opts.chain}`;
+  return [
+    '<!doctype html><html lang="en"><head><meta charset="utf-8">',
+    "<title>Safe CLI \u2014 Proposer Setup</title><style>",
+    "body{font-family:system-ui,-apple-system,sans-serif;background:#0f172a;color:#e2e8f0;",
+    "  margin:0;padding:2rem;display:flex;justify-content:center}",
+    ".card{background:#1e293b;border:1px solid #334155;border-radius:12px;max-width:560px;",
+    "  width:100%;padding:1.5rem}h1{margin:0 0 .4rem;font-size:1.25rem}",
+    "h2{margin:1.2rem 0 .4rem;font-size:1rem}p{color:#94a3b8;font-size:.88rem;line-height:1.4}",
+    "label{display:block;margin:.6rem 0 .25rem;font-size:.84rem;font-weight:600}",
+    ".radio{display:flex;gap:.5rem;align-items:center;font-weight:400;margin:.3rem 0}",
+    "input[type=text]{width:100%;box-sizing:border-box;padding:.55rem;border-radius:8px;",
+    "  border:1px solid #475569;background:#0f172a;color:#f8fafc;font-family:monospace}",
+    "button{margin-top:.8rem;width:100%;padding:.68rem;border:0;border-radius:8px;",
+    "  background:#12ff80;color:#0f172a;font-weight:700;cursor:pointer}",
+    "button.sec{background:#334155;color:#f8fafc}button:disabled{opacity:.5;cursor:not-allowed}",
+    "pre{background:#0f172a;padding:.75rem;border-radius:8px;overflow:auto;max-height:180px;",
+    "  font-size:.75rem;border:1px solid #334155}.msg{margin-top:.6rem;font-size:.86rem}",
+    ".ok{color:#4ade80}.err{color:#f87171}details{margin-top:.8rem}",
+    '</style></head><body><div class="card"><h1>Safe CLI \u2014 Guided Proposer Setup</h1>',
+    `<p>Safe: <code>${escapeHtml2(opts.safe)}</code> \xB7 Chain: <code>${escapeHtml2(opts.chain)}</code>`,
+    ` (chainId ${opts.signedChainId})<br>Owner(s): <code>${escapeHtml2(opts.owners.join(", "))}</code></p>`,
+    "<h2>Step 1 \u2014 Create or Load Proposer Key (Local Vault Only)</h2>",
+    "<p>Private key stays in your local vault and never enters the browser or AI.</p>",
+    `<label class="radio"><input type="radio" name="storage" value="keychain"${kcChk}>`,
+    `New macOS Keychain key${opts.isDarwin ? "" : " (macOS only)"}</label>`,
+    `<label class="radio"><input type="radio" name="storage" value="onepassword"${opChk}>`,
+    "New 1Password item (op CLI)</label>",
+    `<label class="radio"><input type="radio" name="storage" value="existing-keychain"${opts.isDarwin ? "" : " disabled"}>`,
+    "Use existing macOS Keychain key</label>",
+    '<label class="radio"><input type="radio" name="storage" value="existing-onepassword">',
+    "Use existing 1Password op:// reference</label>",
+    '<label for="targetInput">Vault name / target</label>',
+    `<input id="targetInput" type="text" value="${escapeHtml2(defTarget)}">`,
+    '<button id="prepBtn" type="button">1. Generate / Load Key &amp; Prepare Signature</button>',
+    '<div id="s1Msg" class="msg"></div>',
+    '<div id="step2" style="display:none">',
+    "<h2>Step 2 \u2014 Authorize Proposer with Safe Owner Wallet</h2>",
+    '<p>Proposer: <code id="delegateAddr"></code> (queues proposals only; never executes).</p>',
+    '<label for="labelInput">Registration label</label>',
+    `<input id="labelInput" type="text" value="${escapeHtml2(opts.defaultLabel)}">`,
+    '<button id="walletBtn" type="button">2. Connect Owner Wallet &amp; Sign (EIP-712)</button>',
+    "<details><summary>Manual fallback (Ledger CLI / cast / external wallet)</summary>",
+    '<pre id="typedJson"></pre>',
+    '<label for="manualOwner">Owner address (delegator)</label>',
+    `<input id="manualOwner" type="text" value="${escapeHtml2(opts.owners[0] ?? "")}">`,
+    '<label for="manualSig">Owner EIP-712 signature (65-byte 0x hex)</label>',
+    '<input id="manualSig" type="text" placeholder="0x...">',
+    '<button id="manualBtn" class="sec" type="button">Register with Manual Signature</button>',
+    '</details><div id="s2Msg" class="msg"></div></div></div>',
+    "<script>",
+    renderScriptPart1(opts.csrf, opts.owners, opts.signedChainId),
+    renderScriptPart2(),
+    "</script></body></html>"
+  ].join("\n");
+}
+function openBrowser2(url, platform) {
+  const cmd = platform === "darwin" ? "open" : platform === "linux" ? "xdg-open" : void 0;
+  if (cmd === void 0) return;
+  const child = execFile2(cmd, [url], () => {
+  });
+  child.unref();
+}
+function closeServer2(server) {
+  server.close();
+  server.closeAllConnections();
+}
+function handlePrepare(parsed2, res, ctx) {
+  const storage = parsed2.storage;
+  if (typeof storage !== "string" || !BACKENDS2.has(storage)) {
+    sendJson2(res, 400, { ok: false, error: "select a valid proposer key storage backend" });
+    return;
+  }
+  const target2 = strField2(parsed2, "target");
+  if (target2 === "") {
+    sendJson2(res, 400, { ok: false, error: "enter a vault name or op:// target" });
+    return;
+  }
+  try {
+    const prov = provisionProposerKey(
+      storage,
+      target2,
+      ctx.exec,
+      ctx.platform
+    );
+    if (owns(ctx.owners, prov.delegate)) {
+      sendJson2(res, 400, { ok: false, error: "proposer key must not be an owner of the Safe" });
+      return;
+    }
+    const totp = totpAt(Date.now() / 1e3);
+    const d = delegateTypedData(prov.delegate, totp, ctx.signedChainId, ctx.safe);
+    const typedData2 = {
+      ...d,
+      domain: { ...d.domain, chainId: ctx.signedChainId },
+      message: { ...d.message, totp }
+    };
+    ctx.prepared = {
+      delegate: prov.delegate,
+      storage,
+      target: prov.target
+    };
+    sendJson2(res, 200, {
+      ok: true,
+      delegate: prov.delegate,
+      storage,
+      target: prov.target,
+      typedData: typedData2,
+      deadline: deadlineOf2(totp),
+      signedChainId: ctx.signedChainId,
+      owners: ctx.owners
+    });
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : String(error);
+    sendJson2(res, 400, { ok: false, error: msg });
+  }
+}
+async function validateRegisterInput(parsed2, ctx) {
+  if (ctx.prepared === null) return "complete Step 1 (generate/load proposer key) first";
+  const rawDelegator = strField2(parsed2, "delegator");
+  if (!isAddress(rawDelegator, { strict: false })) return "invalid owner (delegator) address";
+  const delegator = getAddress(rawDelegator);
+  if (!owns(ctx.owners, delegator)) {
+    return `${delegator} is not an owner of ${ctx.safe} on ${ctx.chain}`;
+  }
+  const rawSig = strField2(parsed2, "signature");
+  if (!SIGNATURE_RE.test(rawSig)) return "signature must be 65-byte 0x-prefixed hex";
+  const signature = normaliseV(rawSig);
+  const label2 = validateLabel2(strField2(parsed2, "label"));
+  if (label2 === null) return `label must be plain text <= ${LABEL_MAX_CHARS} characters`;
+  const check2 = await checkDelegateSignature(
+    signature,
+    ctx.prepared.delegate,
+    delegator,
+    { chainId: ctx.signedChainId, safe: ctx.safe },
+    Date.now() / 1e3
+  );
+  if (check2.status !== "valid") {
+    return `signature check failed (${check2.status}): sign typed data with ${delegator}`;
+  }
+  return { delegator, signature, label: label2 };
+}
+var isAcceptedStatus = (s) => s === 409 || s >= 200 && s < 300;
+async function handleRegister(parsed2, res, ctx) {
+  const checked2 = await validateRegisterInput(parsed2, ctx);
+  const prep = ctx.prepared;
+  if (typeof checked2 === "string" || prep === null) {
+    const err2 = typeof checked2 === "string" ? checked2 : "step 1 first";
+    sendJson2(res, 400, { ok: false, error: err2 });
+    return;
+  }
+  ctx.busy = true;
+  try {
+    const reply = await ctx.submitDelegate(ctx.chain, {
+      delegate: prep.delegate,
+      delegator: checked2.delegator,
+      signature: checked2.signature,
+      label: checked2.label,
+      chainId: ctx.signedChainId,
+      safe: ctx.safe
+    });
+    if (!isAcceptedStatus(reply.status)) {
+      sendJson2(res, 400, {
+        ok: false,
+        error: `Safe Transaction Service rejected registration (HTTP ${reply.status})`
+      });
+      return;
+    }
+    ctx.completed = true;
+    const mode2 = reply.status === 409 ? "exists" : "registered";
+    const result = {
+      registered: true,
+      mode: mode2,
+      chain: ctx.chain,
+      chainId: ctx.signedChainId,
+      safe: ctx.safe,
+      delegate: prep.delegate,
+      delegator: checked2.delegator,
+      label: checked2.label,
+      storage: prep.storage,
+      target: prep.target,
+      nextStep: "Ready to draft & propose transactions with safe tx propose --dry-run."
+    };
+    res.on("finish", () => {
+      ctx.onSuccess(result);
+    });
+    sendJson2(res, 200, { ok: true, message: formatProposerSetupLine(result), ...result });
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : String(error);
+    sendJson2(res, 400, { ok: false, error: msg });
+  } finally {
+    ctx.busy = false;
+  }
+}
+async function handlePostRoute(req, res, ctx, route) {
+  if (ctx.completed) {
+    sendJson2(res, 410, { ok: false, error: "setup completed" });
+    return;
+  }
+  if (ctx.busy) {
+    sendJson2(res, 409, { ok: false, error: "request in progress" });
+    return;
+  }
+  const post2 = await parsePost(req, ctx.port, ctx.csrfToken);
+  if (!post2.ok) {
+    sendJson2(res, post2.status, { ok: false, error: post2.error });
+    return;
+  }
+  if (route === "/prepare") handlePrepare(post2.data, res, ctx);
+  else await handleRegister(post2.data, res, ctx);
+}
+function handleRequest2(req, res, ctx) {
+  if (req.headers.host !== `127.0.0.1:${ctx.port}`) {
+    sendJson2(res, 403, { ok: false, error: "forbidden host" });
+    return;
+  }
+  if (req.method === "GET" && req.url === `/setup/${ctx.pathToken}`) {
+    if (ctx.completed) {
+      sendJson2(res, 410, { ok: false, error: "setup completed" });
+      return;
+    }
+    setSecurityHeaders2(res);
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+    res.end(ctx.html);
+    return;
+  }
+  if (req.method === "POST" && (req.url === "/prepare" || req.url === "/register")) {
+    void handlePostRoute(req, res, ctx, req.url);
+    return;
+  }
+  sendJson2(res, 404, { ok: false, error: "not found" });
+}
+function formatProposerSetupLine(res) {
+  const verb = res.mode === "exists" ? "Already registered" : "Registered";
+  return `${verb} proposer ${res.delegate} on ${res.chain} for Safe ${res.safe} (vault: ${res.target}).`;
+}
+async function runProposerSetup(opts) {
+  const chainId = opts.allChains === true ? 0 : await (opts.resolveChainId ?? chainIdOf2)(opts.chain);
+  const owners = await (opts.fetchOwners ?? defaultFetchOwners)(opts.chain, opts.safe);
+  const pathToken = randomBytes5(16).toString("hex");
+  const csrfToken = randomBytes5(32).toString("hex");
+  const platform = opts.platform ?? process.platform;
+  const timeoutMs = opts.timeoutMs ?? PROPOSER_SETUP_TIMEOUT_MS;
+  const html = renderSetupHtml2({
+    csrf: csrfToken,
+    chain: opts.chain,
+    signedChainId: chainId,
+    safe: opts.safe,
+    owners,
+    defaultLabel: opts.defaultLabel ?? "safe-cli",
+    isDarwin: platform === "darwin"
+  });
+  return new Promise((resolve5, reject) => {
+    let settled = false;
+    let timer;
+    const finish = (fn) => {
+      if (settled) return;
+      settled = true;
+      if (timer !== void 0) clearTimeout(timer);
+      closeServer2(server);
+      fn();
+    };
+    const ctx = {
+      port: 0,
+      pathToken,
+      csrfToken,
+      chain: opts.chain,
+      signedChainId: chainId,
+      safe: opts.safe,
+      owners,
+      platform,
+      exec: opts.exec,
+      submitDelegate: opts.submitDelegate ?? defaultSubmitDelegate,
+      html,
+      prepared: null,
+      busy: false,
+      completed: false,
+      onSuccess: (r) => {
+        finish(() => {
+          resolve5(r);
+        });
+      }
+    };
+    const server = createServer2((req, res) => {
+      handleRequest2(req, res, ctx);
+    });
+    server.on("error", (err2) => {
+      finish(() => {
+        reject(usage11(`local proposer setup server failed: ${err2.message}`));
+      });
+    });
+    server.listen(0, "127.0.0.1", () => {
+      const addr = server.address();
+      if (addr === null || typeof addr === "string") {
+        finish(() => {
+          reject(usage11("could not determine local proposer setup port"));
+        });
+        return;
+      }
+      ctx.port = addr.port;
+      const url = `http://127.0.0.1:${addr.port}/setup/${pathToken}`;
+      timer = setTimeout(() => {
+        finish(() => {
+          reject(refused7("proposer setup timed out before registration completed."));
+        });
+      }, timeoutMs);
+      timer.unref();
+      opts.onUrl?.(url);
+      opts.ioErr?.(`Open in your browser to set up a Safe proposer:
+  ${url}
+`);
+      if (opts.noOpen !== true) openBrowser2(url, platform);
+    });
+  });
+}
+
 // src/proposer.ts
 var DELEGATES = "/queue/api/v1/delegates";
 var EVERY_CHAIN = 0;
 var HOUR_S2 = 3600;
-var LABEL_MAX_CHARS = 50;
+var LABEL_MAX_CHARS2 = 50;
 var ROWS_MAX = 100;
-var PAGES_MAX = 5;
+var PAGES_MAX2 = 5;
 var MAX_OWNERS_READ = 20;
 var DEFAULT_LABELS = { cli: "safe-cli", skill: "safe-agent-skill" };
-var SIGNATURE_RE = /^0x[0-9a-fA-F]{130}$/;
+var SIGNATURE_RE2 = /^0x[0-9a-fA-F]{130}$/;
 var CLOCK = "Check the system clock, and sign again after the hour starts.";
 var UNCHECKED = "Not every registration of the proposer was checked.";
-var LABEL_UNSAFE_RE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
-var KEY_DIR_MODE = 448;
-var KEY_FILE_MODE = 384;
+var LABEL_UNSAFE_RE2 = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
+var KEY_DIR_MODE2 = 448;
+var KEY_FILE_MODE2 = 384;
 var SCOPE = {
   chain: { type: "string", required: true, description: "The chain slug, for example sep." },
   safe: { type: "string", required: true, description: "The address of the Safe." }
@@ -56321,20 +61617,14 @@ var SCOPE = {
 var ALL_CHAINS = {
   "all-chains": { type: "boolean", description: "Every chain: chainId 0 in the typed data and the request. --chain still names the service." }
 };
-var KEY_FILE = {
-  "key-file": {
-    type: "string",
-    description: "A file with the proposer key, mode 0600 (default SAFE_DELEGATE_PRIVATE_KEY)."
-  }
-};
 var PROPOSER = {
-  ...KEY_FILE,
+  ...KEY_SOURCE_OPTIONS,
   delegate: { type: "string", description: "The proposer address (default: the address of the proposer key)." }
 };
 var isRow = (row) => typeof row === "object" && row !== null && "safe" in row && (row.safe === null || typeof row.safe === "string");
 var iso = (seconds) => new Date(seconds * 1e3).toISOString().replace(".000Z", "Z");
-var same = (a, b) => a.toLowerCase() === b.toLowerCase();
-var owns = (owners, address3) => owners.some((owner) => same(owner, address3));
+var same2 = (a, b) => a.toLowerCase() === b.toLowerCase();
+var owns2 = (owners, address3) => owners.some((owner) => same2(owner, address3));
 var where = (s) => s.allChains ? "every chain" : s.chain;
 var chainLine2 = (s, chainId) => `Chain: ${s.allChains ? "every chain (chainId 0)" : `${s.chain} (${chainId})`}`;
 var listCommand = (s, delegate) => `safe proposer list --chain ${s.chain} --safe ${s.safe} --delegate ${delegate}`;
@@ -56345,8 +61635,14 @@ function rowLine2(r) {
   const inactive = r.delegatorIsOwner ? "" : ` (inactive: ${r.delegator} is not an owner)`;
   return `${r.delegate} by ${r.delegator} on ${chain}${r.safe === null ? ", every Safe" : ""}${label2}${inactive}`;
 }
-function proposerKey(values) {
-  const key = guard("usage", () => loadKey(given2(values, "key-file")));
+async function proposerKey(values, ctx) {
+  let key;
+  try {
+    key = await resolveProposerKey(values, ctx);
+  } catch (error) {
+    if (error instanceof CliError) throw error;
+    throw new CliError("usage", error instanceof Error ? error.message : String(error));
+  }
   return guard("usage", () => privateKeyToAccount(key), BAD_KEY);
 }
 function scopeOf(values) {
@@ -56356,19 +61652,20 @@ function scopeOf(values) {
   }
   return { chain: String(values.chain), safe, allChains: values["all-chains"] === true };
 }
-function proposerOf(values) {
-  if (values.delegate === void 0) return proposerKey(values).address;
-  if (values["key-file"] !== void 0) {
-    throw new CliError("usage", "--delegate and --key-file both name the proposer: give one");
+async function proposerOf(values, ctx) {
+  if (values.delegate === void 0) return (await proposerKey(values, ctx)).address;
+  const conflict = ["key-file", "key-ref", "key-keychain"].find((k) => values[k] !== void 0);
+  if (conflict !== void 0) {
+    throw new CliError("usage", `--delegate and --${conflict} both name the proposer: give one`);
   }
   return addressOf3(values, "delegate");
 }
 async function signedChainId(s) {
   return s.allChains ? EVERY_CHAIN : chainIdOf2(s.chain);
 }
-async function typedData(values) {
+async function typedData(values, ctx) {
   const s = scopeOf(values);
-  const delegate = proposerOf(values);
+  const delegate = await proposerOf(values, ctx);
   const chainId = await signedChainId(s);
   const totp = totpAt(Date.now() / 1e3);
   const d = delegateTypedData(delegate, totp, chainId, s.safe);
@@ -56380,22 +61677,22 @@ async function typedData(values) {
   ] };
 }
 function labelOf(values) {
-  const label2 = given2(values, "label") ?? DEFAULT_LABELS[APP];
-  const unsafe = LABEL_UNSAFE_RE.exec(label2)?.[0];
+  const label2 = given(values, "label") ?? DEFAULT_LABELS[APP];
+  const unsafe = LABEL_UNSAFE_RE2.exec(label2)?.[0];
   if (unsafe !== void 0) {
     const code = (unsafe.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, "0");
     throw new CliError("usage", `--label has a control or format character (U+${code}): write plain text`);
   }
-  if ([...label2].length > LABEL_MAX_CHARS) {
-    throw new CliError("usage", `--label has more than ${LABEL_MAX_CHARS} characters`);
+  if ([...label2].length > LABEL_MAX_CHARS2) {
+    throw new CliError("usage", `--label has more than ${LABEL_MAX_CHARS2} characters`);
   }
   return label2;
 }
-function registration(values) {
+async function registration(values, ctx) {
   const s = scopeOf(values);
   const delegator = addressOf3(values, "delegator");
   const signature = String(values.signature);
-  if (!SIGNATURE_RE.test(signature)) {
+  if (!SIGNATURE_RE2.test(signature)) {
     throw new CliError("usage", "--signature is 65 bytes of 0x-prefixed hex");
   }
   return {
@@ -56403,7 +61700,7 @@ function registration(values) {
     delegator,
     signature: normaliseV(signature),
     label: labelOf(values),
-    delegate: proposerOf(values)
+    delegate: await proposerOf(values, ctx)
   };
 }
 async function mismatch(r, chainId, now) {
@@ -56442,13 +61739,13 @@ async function ownersOf2(s) {
   return info.owners;
 }
 function refuseOwner(owners, delegate, nothing) {
-  if (!owns(owners, delegate)) return;
+  if (!owns2(owners, delegate)) return;
   throw new CliError("refused", `the proposer ${delegate} is an owner of the Safe. A proposer key must not own the Safe; owners use Safe{Wallet}. ${nothing}`);
 }
 async function checkOwners(r) {
   const owners = await ownersOf2(r.s);
   refuseOwner(owners, r.delegate, "Nothing was sent.");
-  if (owns(owners, r.delegator)) return owners;
+  if (owns2(owners, r.delegator)) return owners;
   throw new CliError("refused", `${r.delegator} is not an owner of ${r.s.safe} on ${r.s.chain} (owners: ${owners.join(", ")}). Nothing was sent. Sign with one of these owners.`);
 }
 async function confirm2(ctx, summary3, question) {
@@ -56489,12 +61786,12 @@ function asRow(row, owners) {
     label: row.label ?? null,
     chainId: row.chainId === null ? null : Number(row.chainId),
     safe: row.safe,
-    delegatorIsOwner: owns(owners, row.delegator)
+    delegatorIsOwner: owns2(owners, row.delegator)
   };
 }
 async function pages(ctx, chain, query, what) {
   const results = [];
-  for (let n = 0; n < PAGES_MAX; n++) {
+  for (let n = 0; n < PAGES_MAX2; n++) {
     const offset = n === 0 ? "" : `&offset=${results.length}`;
     const body = await read(
       chain,
@@ -56516,7 +61813,7 @@ async function pages(ctx, chain, query, what) {
 }
 async function safeRows(ctx, q) {
   const found = await pages(ctx, q.s.chain, `safe=${q.s.safe}${q.filter}`, "this Safe");
-  return { rows: found.results.filter((row) => row.safe !== null && same(row.safe, q.s.safe) && thisChain(row, q.chainId)).map((row) => asRow(row, q.owners)), complete: found.complete };
+  return { rows: found.results.filter((row) => row.safe !== null && same2(row.safe, q.s.safe) && thisChain(row, q.chainId)).map((row) => asRow(row, q.owners)), complete: found.complete };
 }
 async function everySafeRows(ctx, q) {
   let complete = q.owners.length <= MAX_OWNERS_READ;
@@ -56528,7 +61825,7 @@ async function everySafeRows(ctx, q) {
   for (const owner of q.owners.slice(0, MAX_OWNERS_READ)) {
     const found = await pages(ctx, q.s.chain, `delegator=${owner}${q.filter}`, `owner ${owner}`);
     complete &&= found.complete;
-    rows.push(...found.results.filter((row) => row.safe === null && same(row.delegator, owner) && thisChain(row, q.chainId)).map((row) => asRow(row, q.owners)));
+    rows.push(...found.results.filter((row) => row.safe === null && same2(row.delegator, owner) && thisChain(row, q.chainId)).map((row) => asRow(row, q.owners)));
   }
   return { rows, complete };
 }
@@ -56538,7 +61835,7 @@ async function proposerRows(ctx, q) {
   return { rows: [...own.rows, ...every.rows], complete: own.complete && every.complete };
 }
 async function add2(values, ctx) {
-  const r = registration(values);
+  const r = await registration(values, ctx);
   const chainId = await chainIdOf2(r.s.chain);
   const signedId = r.s.allChains ? EVERY_CHAIN : chainId;
   await checkSignature(r, signedId);
@@ -56570,7 +61867,7 @@ async function add2(values, ctx) {
   const { rows } = await safeRows(ctx, q).catch((cause) => {
     throw readBackFailed2(cause, check2);
   });
-  if (!rows.some((row) => same(row.delegate, r.delegate))) {
+  if (!rows.some((row) => same2(row.delegate, r.delegate))) {
     ctx.io.err(`safe: WARNING the read-back shows no registration of ${r.delegate}. Check with: ${check2}
 `);
   }
@@ -56625,7 +61922,7 @@ function doneLine(s, delegate, left, check2) {
 async function remove(values, ctx) {
   const s = scopeOf(values);
   const delegator = addressOf3(values, "delegator");
-  const key = proposerKey(values);
+  const key = await proposerKey(values, ctx);
   const delegate = key.address;
   const id = await chainIdOf2(s.chain);
   const chainId = s.allChains ? EVERY_CHAIN : id;
@@ -56657,13 +61954,11 @@ async function remove(values, ctx) {
     complete: left.complete
   }, text: [doneLine(s, delegate, left, check2)] };
 }
-function newKey(values) {
-  const out = String(values.out);
-  const key = generatePrivateKey();
+function writePlainKey(out, key) {
   try {
-    mkdirSync2(dirname3(out), { recursive: true, mode: KEY_DIR_MODE });
-    writeFileSync3(out, `${key}
-`, { mode: KEY_FILE_MODE, flag: "wx" });
+    mkdirSync8(dirname11(out), { recursive: true, mode: KEY_DIR_MODE2 });
+    writeFileSync9(out, `${key}
+`, { mode: KEY_FILE_MODE2, flag: "wx" });
   } catch (error) {
     const { code, syscall, message } = error;
     if (code === "EEXIST" && syscall === "open") {
@@ -56671,15 +61966,165 @@ function newKey(values) {
     }
     throw new CliError("usage", `cannot create ${out}: ${message}`);
   }
+}
+async function newKey(values, ctx) {
+  const out = given(values, "out");
+  const kc = given(values, "keychain");
+  const op = given(values, "onepassword");
+  if ([out, kc, op].filter((v) => v !== void 0).length !== 1) {
+    throw new CliError("usage", "give exactly one of --out, --keychain, or --onepassword");
+  }
+  const encrypt = values.encrypt === true;
+  if (encrypt && out === void 0) throw new CliError("usage", "--encrypt requires --out");
+  const key = generatePrivateKey();
   const { address: address3 } = privateKeyToAccount(key);
-  return Promise.resolve({ data: { address: address3 }, text: [address3] });
+  if (kc !== void 0) {
+    writeKeychain(kc, key);
+    return {
+      data: { address: address3, keychain: kc },
+      text: [address3, `Stored in macOS Keychain under "${kc}". Use --key-keychain ${kc}.`]
+    };
+  }
+  if (op !== void 0) {
+    const ref = writeOnePassword(op, key, address3);
+    return {
+      data: { address: address3, keyRef: ref },
+      text: [address3, `Stored in 1Password. Use --key-ref "${ref}".`]
+    };
+  }
+  const outPath2 = out ?? "";
+  if (!encrypt) {
+    writePlainKey(outPath2, key);
+    return { data: { address: address3 }, text: [address3] };
+  }
+  const pass = await readPassphrase(ctx, values["passphrase-stdin"] === true, true);
+  writeEncryptedKeyFile(outPath2, encryptKey(key, pass));
+  return {
+    data: { address: address3, encrypted: true, file: outPath2 },
+    text: [address3, `Wrote encrypted keystore (AES-256-GCM + scrypt) to ${outPath2}.`]
+  };
+}
+async function migrateToTarget(key, address3, values, ctx) {
+  const [toEnc, toKc, toOp] = [
+    given(values, "to-encrypted"),
+    given(values, "to-keychain"),
+    given(values, "to-onepassword")
+  ];
+  if (toEnc !== void 0) {
+    const pass = await readPassphrase(ctx, values["passphrase-stdin"] === true, true);
+    const store = encryptKey(key, pass);
+    writeEncryptedKeyFile(toEnc, store);
+    return { target: toEnc, verifiedKey: decryptKey(store, pass) };
+  }
+  if (toKc !== void 0) {
+    writeKeychain(toKc, key);
+    return { target: `keychain:${toKc}`, verifiedKey: readKeychain(toKc) };
+  }
+  const ref = writeOnePassword(toOp ?? "", key, address3);
+  return { target: ref, verifiedKey: readOnePassword(ref) };
+}
+async function keyMigrate(values, ctx) {
+  const from27 = given(values, "from-file") ?? "";
+  const targets = [
+    given(values, "to-encrypted"),
+    given(values, "to-keychain"),
+    given(values, "to-onepassword")
+  ];
+  if (targets.filter((v) => v !== void 0).length !== 1) {
+    throw new CliError(
+      "usage",
+      "give exactly one of --to-encrypted, --to-keychain, or --to-onepassword"
+    );
+  }
+  const key = guard("usage", () => loadKey(from27));
+  const { address: address3 } = privateKeyToAccount(key);
+  const { target: target2, verifiedKey } = await migrateToTarget(key, address3, values, ctx);
+  if (privateKeyToAccount(verifiedKey).address.toLowerCase() !== address3.toLowerCase()) {
+    throw new CliError("internal", "migrated key read-back did not match original address");
+  }
+  const shredded = values["shred-source"] === true;
+  if (shredded) shredFile(from27);
+  return {
+    data: { address: address3, from: from27, target: target2, shredded },
+    text: [
+      `Migrated proposer key ${address3} -> ${target2}.`,
+      ...shredded ? [`Shredded plaintext source file ${from27}.`] : []
+    ]
+  };
+}
+async function setup(values, ctx) {
+  const safe = values.safe === void 0 ? configForInit().config.safe : addressOf3(values, "safe");
+  if (safe === void 0) {
+    throw new CliError("usage", "give --safe <address> or save a default Safe with safe init");
+  }
+  const res = await runProposerSetup({
+    chain: String(values.chain),
+    safe,
+    allChains: values["all-chains"] === true,
+    noOpen: values["no-open"] === true,
+    defaultLabel: given(values, "label"),
+    ioErr: (t) => {
+      ctx.io.err(t);
+    }
+  });
+  return { data: res, text: [formatProposerSetupLine(res)] };
 }
 var PROPOSER_COMMANDS = [{
   name: "proposer new-key",
   writes: false,
   run: newKey,
-  summary: "Create a proposer key in a new file and print its address, never the key.",
-  options: { out: { type: "string", required: true, description: "The new key file, mode 0600; a missing directory gets mode 0700. An existing file is never replaced." } }
+  summary: "Create a proposer key (file, encrypted keystore, macOS Keychain, or 1Password) and print its address, never the key.",
+  options: {
+    out: { type: "string", description: "The new key file, mode 0600 (or encrypted keystore with --encrypt). Never overwrites." },
+    encrypt: {
+      type: "boolean",
+      description: "With --out: encrypt the key file with AES-256-GCM + scrypt."
+    },
+    "passphrase-stdin": {
+      type: "boolean",
+      description: "With --encrypt: read the keystore passphrase from stdin."
+    },
+    keychain: {
+      type: "string",
+      description: "Store the new key in macOS Keychain under this name instead of a file."
+    },
+    onepassword: {
+      type: "string",
+      description: "Store the new key in 1Password (<vault>/<title>) via the op CLI."
+    }
+  }
+}, {
+  name: "proposer key-migrate",
+  writes: false,
+  run: keyMigrate,
+  summary: "Migrate a plaintext proposer key file into an encrypted keystore, macOS Keychain, or 1Password.",
+  options: {
+    "from-file": {
+      type: "string",
+      required: true,
+      description: "Existing plaintext proposer key file (mode 0600)."
+    },
+    "to-encrypted": {
+      type: "string",
+      description: "Write an AES-256-GCM + scrypt encrypted keystore to this new path."
+    },
+    "to-keychain": {
+      type: "string",
+      description: "Store the key in macOS Keychain under this account name."
+    },
+    "to-onepassword": {
+      type: "string",
+      description: "Store the key in 1Password (<vault>/<title>) via the op CLI."
+    },
+    "passphrase-stdin": {
+      type: "boolean",
+      description: "With --to-encrypted: read the passphrase from stdin."
+    },
+    "shred-source": {
+      type: "boolean",
+      description: "After verified read-back, overwrite the plaintext source with zeros and delete it."
+    }
+  }
 }, {
   name: "proposer typed-data",
   writes: false,
@@ -56701,7 +62146,7 @@ var PROPOSER_COMMANDS = [{
       required: true,
       description: "The 65-byte eth_signTypedData_v4 signature of the owner."
     },
-    label: { type: "string", description: `A label of at most ${LABEL_MAX_CHARS} characters (default ${DEFAULT_LABELS.cli}; ${DEFAULT_LABELS.skill} in the skill archives).` }
+    label: { type: "string", description: `A label of at most ${LABEL_MAX_CHARS2} characters (default ${DEFAULT_LABELS.cli}; ${DEFAULT_LABELS.skill} in the skill archives).` }
   }
 }, {
   name: "proposer list",
@@ -56719,9 +62164,27 @@ var PROPOSER_COMMANDS = [{
   summary: "Remove a proposer of a Safe; the proposer key signs its own removal.",
   options: {
     ...SCOPE,
-    ...KEY_FILE,
+    ...KEY_SOURCE_OPTIONS,
     ...ALL_CHAINS,
     delegator: { type: "string", required: true, description: "The owner that registered it." }
+  }
+}, {
+  name: "proposer setup",
+  writes: true,
+  run: setup,
+  summary: "Open a one-shot localhost browser wizard to create a vault-backed proposer key (Keychain or 1Password) and register it via an owner wallet EIP-712 signature.",
+  options: {
+    chain: { type: "string", required: true, description: "The chain slug, for example sep." },
+    safe: {
+      type: "string",
+      description: "The Safe address (default: saved Safe from safe init)."
+    },
+    ...ALL_CHAINS,
+    "no-open": {
+      type: "boolean",
+      description: "Print the local setup URL without opening the browser automatically."
+    },
+    label: { type: "string", description: `Default label of at most ${LABEL_MAX_CHARS2} characters (default ${DEFAULT_LABELS.cli}).` }
   }
 }];
 
@@ -56924,7 +62387,7 @@ function checkOf(data, a) {
   }
   return read2;
 }
-function fail(node, why, found) {
+function fail2(node, why, found) {
   node.error = why;
   found.failed += why === UNKNOWN ? 0 : 1;
   return void 0;
@@ -56950,12 +62413,12 @@ async function decodeNode(r, node, found) {
   const got = await fetchBody(r, "POST", DECODER, { data: node.data, ...to2, chainId: r.chainId });
   const answer = got === null ? UNKNOWN : typeof got === "string" ? got : answerOf(got.body);
   if (typeof answer === "string") {
-    fail(node, answer, found);
+    fail2(node, answer, found);
     return void 0;
   }
   const read2 = checkOf(node.data, answer);
   if (typeof read2 === "string") {
-    fail(node, `the decoder answer does not match the data: ${read2}`, found);
+    fail2(node, `the decoder answer does not match the data: ${read2}`, found);
     return void 0;
   }
   if (read2 === false) found.unchecked += 1;
@@ -57122,7 +62585,7 @@ function nameText(shown, address3) {
   const name = shown.names[address3];
   return name === void 0 ? "" : ` (named by the service: ${quote(name)})`;
 }
-function valueText(value) {
+function valueText2(value) {
   if (typeof value !== "string") return cut(JSON.stringify(value));
   if (!PLAIN_RE.test(value)) return quote(value);
   const long = value.startsWith("0x") && value.length > HEX_SHOWN_CHARS;
@@ -57137,7 +62600,7 @@ function methodLines(node, at) {
   if (node.method === null) {
     return [`${at}not decoded: ${node.error ?? "no selector"}`, `${at}data: ${node.data}`];
   }
-  return [`${at}${label(node.method)} (${label(node.accuracy ?? "")})${node.checked ? "" : UNCHECKED2}`, ...node.parameters.map((p) => `${at}  ${label(p.name)} (${TYPE_RE2.test(p.type) ? p.type : quote(p.type)}): ${valueText(p.value)}`)];
+  return [`${at}${label(node.method)} (${label(node.accuracy ?? "")})${node.checked ? "" : UNCHECKED2}`, ...node.parameters.map((p) => `${at}  ${label(p.name)} (${TYPE_RE2.test(p.type) ? p.type : quote(p.type)}): ${valueText2(p.value)}`)];
 }
 function amountText(token, a, shown) {
   const t = shown.tokens[token];
@@ -57186,43 +62649,52 @@ function treeLines(root2, shown) {
 }
 
 // src/queue.ts
-var CHAIN_DEADLINE_MS2 = 12e4;
-var WHOLE_RE2 = /^[0-9]{1,78}$/;
-var SELF_HOSTED2 = "--chains needs the hosted Safe API: unset SAFE_TX_SERVICE_URL or use --chain.";
-var OPTIONS2 = {
+var CHAIN_DEADLINE_MS3 = 12e4;
+var SIM_DEADLINE_MS = 2e4;
+var WHOLE_RE4 = /^[0-9]{1,78}$/;
+var SELF_HOSTED4 = "--chains needs the hosted Safe API: unset SAFE_TX_SERVICE_URL or use --chain.";
+var OPTIONS12 = {
   safe: { type: "string", required: true, description: "The address of the Safe." },
   chain: { type: "string", description: "The chain slug, for example sep. Or use --chains." },
   chains: { type: "string", description: "The chain slugs separated by commas, or all." },
-  hash: { type: "string", description: "With --chain: only this safeTxHash, pending or not." }
+  hash: { type: "string", description: "With --chain: only this safeTxHash, pending or not." },
+  simulate: {
+    type: "boolean",
+    description: "Simulate each pending transaction on the current chain state."
+  },
+  "rpc-url": {
+    type: "string",
+    description: "With --chain and --simulate: the JSON-RPC URL to simulate on."
+  }
 };
 var STATE_TEXT = {
   pending: () => "State: pending",
   executed: (r) => `State: executed in transaction ${String(r.txHash)}`,
   outdated: () => "State: not executed; its nonce is below the Safe nonce: it never executes"
 };
-var invalid3 = (what) => new CliError("server_error", `the service gave a bad ${what}`);
+var invalid6 = (what) => new CliError("server_error", `the service gave a bad ${what}`);
 function whole(value, what) {
   const text = String(value);
-  if (!WHOLE_RE2.test(text) || BigInt(text) > maxUint256) throw invalid3(what);
+  if (!WHOLE_RE4.test(text) || BigInt(text) > maxUint256) throw invalid6(what);
   return BigInt(text);
 }
 function addressOf4(value, what) {
-  if (typeof value !== "string" || !isAddress(value, { strict: false })) throw invalid3(what);
+  if (typeof value !== "string" || !isAddress(value, { strict: false })) throw invalid6(what);
   return getAddress(value);
 }
 function hashOf(value, what) {
   const hash5 = value ?? null;
-  if (hash5 !== null && !isHex2(hash5, HASH_RE)) throw invalid3(what);
+  if (hash5 !== null && !isHex2(hash5, HASH_RE2)) throw invalid6(what);
   return hash5;
 }
 var zeroOr = (q, field2) => addressOf4(q[field2] ?? zeroAddress, field2);
 function fieldsOf2(q) {
   const data = q.data ?? "0x";
   const { operation } = q;
-  if (!isHex2(data)) throw invalid3("data");
-  if (operation !== 0 && operation !== 1) throw invalid3("operation");
+  if (!isHex2(data)) throw invalid6("data");
+  if (operation !== 0 && operation !== 1) throw invalid6("operation");
   const hash5 = hashOf(q.safeTxHash, "safeTxHash");
-  if (hash5 === null) throw invalid3("safeTxHash");
+  if (hash5 === null) throw invalid6("safeTxHash");
   return {
     hash: hash5,
     txHash: hashOf(q.txHash, "txHash"),
@@ -57293,11 +62765,22 @@ var decodeWarnings = (found) => [
   ...found.unchecked === 0 ? [] : [`${found.unchecked} call(s) are decoded by the service and not checked against their data; each says so`],
   ...found.mismatch ? [MISMATCH] : []
 ];
+function injectionWarnings(note2, names, tokens) {
+  const entries = [["note", note2]];
+  for (const [addr, name] of Object.entries(names)) entries.push([`name:${addr}`, name]);
+  for (const [addr, tok] of Object.entries(tokens)) {
+    entries.push([`token.symbol:${addr}`, tok.symbol]);
+  }
+  return collectSecuritySignals(entries).map(
+    (s) => `Possible prompt-injection in external ${s.field} (${s.rules.join(", ")})`
+  );
+}
 async function rowOf2(c, p, others) {
   const head = headOf(c, p, others);
   const mismatch2 = hashCheck(c, p.f);
   const refund = refundWarning(p.f.refund);
   if (mismatch2 !== null) {
+    const inj2 = injectionWarnings(head.note, {}, {});
     return {
       ...head,
       hashMatches: false,
@@ -57308,12 +62791,14 @@ async function rowOf2(c, p, others) {
       risks: null,
       warnings: [
         `${mismatch2}. It is not decoded: do not confirm it before you know why.`,
-        ...refund
+        ...refund,
+        ...inj2
       ]
     };
   }
   const found = newFound();
   const decoded = await decodeTx(c, p.f.tx, found);
+  const inj = injectionWarnings(head.note, found.names, found.tokens);
   return {
     ...head,
     hashMatches: true,
@@ -57322,7 +62807,7 @@ async function rowOf2(c, p, others) {
     names: found.names,
     safeChanges: [...safeChanges(p.f.tx, c.safe, c.trusted), ...found.safeChanges],
     risks: [...risks(p.f.tx), ...found.risks],
-    warnings: [...refund, ...decodeWarnings(found)]
+    warnings: [...refund, ...decodeWarnings(found), ...inj]
   };
 }
 async function get(c, path) {
@@ -57334,8 +62819,8 @@ async function get(c, path) {
 function pageRows(page, what) {
   const p = isObject(page) ? page : {};
   const results = Array.isArray(p.results) ? p.results : [null];
-  if (!results.every(isObject)) throw invalid3(what);
-  if (!Number.isSafeInteger(p.count)) throw invalid3(`${what}: it gives no row count`);
+  if (!results.every(isObject)) throw invalid6(what);
+  if (!Number.isSafeInteger(p.count)) throw invalid6(`${what}: it gives no row count`);
   if (p.next || p.count !== results.length) {
     throw new CliError("refused", `the service gave ${results.length} of the ${String(p.count)} rows of the ${what}; a read takes QUEUE_ROWS_MAX = ${QUEUE_ROWS_MAX} rows`);
   }
@@ -57372,8 +62857,8 @@ function onChain(chain, error) {
   const [first = "", ...rest] = error.lines;
   return new CliError(error.code, [`${chain}: ${first}`, ...rest]);
 }
-async function readChain3(t, safe, hash5, run2) {
-  const signal = AbortSignal.timeout(CHAIN_DEADLINE_MS2);
+async function readChain4(t, safe, hash5, run2) {
+  const signal = AbortSignal.timeout(CHAIN_DEADLINE_MS3);
   try {
     const info = await get({ chain: t.chain, signal }, `/api/v1/safes/${safe}/`);
     const c = {
@@ -57384,7 +62869,7 @@ async function readChain3(t, safe, hash5, run2) {
       trusted: trustedOf(info),
       signal,
       run: run2,
-      deadline: `not read: CHAIN_DEADLINE_MS = ${CHAIN_DEADLINE_MS2} ms passed on ${t.chain}`
+      deadline: `not read: CHAIN_DEADLINE_MS = ${CHAIN_DEADLINE_MS3} ms passed on ${t.chain}`
     };
     const items = hash5 === void 0 ? await pendingOf(c) : [await byHash(c, hash5)];
     const [one] = items;
@@ -57397,8 +62882,8 @@ async function readChain3(t, safe, hash5, run2) {
     throw onChain(t.chain, error);
   }
 }
-async function targetsOf(io, values, safe) {
-  const chain = given2(values, "chain");
+async function targetsOf2(io, values, safe) {
+  const chain = given(values, "chain");
   if (chain !== void 0) {
     const chainId = await chainIdOf2(chain);
     const list2 = await chainListOnce(CHAIN_LIST_DEADLINE_MS)();
@@ -57407,8 +62892,8 @@ async function targetsOf(io, values, safe) {
       absent: []
     };
   }
-  if (process.env.SAFE_TX_SERVICE_URL) throw new CliError("usage", SELF_HOSTED2);
-  const slugs = given2(values, "chains") ?? "";
+  if (process.env.SAFE_TX_SERVICE_URL) throw new CliError("usage", SELF_HOSTED4);
+  const slugs = given(values, "chains") ?? "";
   const states = await lookup(safe, slugs === "all" ? Object.keys(CHAINS) : [...new Set(slugs.split(",").map((slug) => slug.trim()))]);
   const errors = states.flatMap((s) => s.status === "error" ? [`${s.chain}: ${s.error}`] : []);
   if (errors.length > 0) {
@@ -57443,17 +62928,23 @@ function headLines(r) {
     `Note (untrusted): ${r.note === null ? "none" : quote(r.note)}`
   ];
 }
+function simLine(sim) {
+  if (sim === void 0) return [];
+  if ("error" in sim) return [`Simulation: unavailable (${sim.error})`];
+  return [sim.success ? `Simulation: would succeed (${sim.estimate} gas)` : `Simulation: WOULD REVERT: ${sim.revertText ?? "no reason"}`];
+}
 function rowLines(r) {
   const shown = { names: r.names, tokens: r.tokens };
   return [
     ...r.warnings.map((w) => `WARNING ${w}`),
     ...headLines(r),
-    `To: ${r.to}${nameText(shown, r.to)}`,
+    `To: ${r.to}${labelTag(r.to)}${nameText(shown, r.to)}`,
     valueLine(BigInt(r.value)),
     `Operation: ${r.operation} (${r.operation === 1 ? "delegatecall" : "call"})`,
     dataLine(r.data),
     `Gas: safeTxGas ${r.safeTxGas}, baseGas ${r.baseGas}, gasPrice ${r.gasPrice}, gasToken ${r.gasToken}, refundReceiver ${r.refundReceiver}`,
     ...r.decoded === null ? ["Not decoded."] : treeLines(r.decoded, shown),
+    ...simLine(r.simulation),
     ...checkLines2(r),
     ...r.link === null ? [] : [`Safe{Wallet}: ${r.link}`]
   ];
@@ -57476,29 +62967,1424 @@ function resultOf2(safe, hash5, reads, absent) {
     ]
   };
 }
-async function queue(values, ctx) {
+async function simulateRows(target2, safe, rows, epOpt) {
+  const pending2 = rows.filter((r) => r.state === "pending" && r.hashMatches);
+  if (pending2.length === 0) return;
+  let ep;
+  try {
+    ep = await connect(
+      { chain: target2.chain, chainId: target2.chainId, ep: epOpt },
+      CONFIG_URL,
+      AbortSignal.timeout(SIM_DEADLINE_MS)
+    );
+  } catch (error) {
+    for (const r of pending2) r.simulation = { error: messageOf(error) };
+    return;
+  }
+  for (const r of pending2) {
+    try {
+      const s = await simulateTx(ep, safe, {
+        to: r.to,
+        value: BigInt(r.value),
+        data: r.data,
+        operation: r.operation
+      }, target2.chain, AbortSignal.timeout(SIM_DEADLINE_MS));
+      r.simulation = {
+        success: s.success,
+        estimate: s.estimate.toString(),
+        revertText: s.revertText,
+        targetHasCode: s.targetHasCode
+      };
+    } catch (error) {
+      r.simulation = { error: messageOf(error) };
+    }
+  }
+}
+function checkQueueOptions(values) {
   if (values.chain === void 0 === (values.chains === void 0)) {
     throw new CliError("usage", "give either --chain <slug> or --chains <slugs|all>");
   }
-  const hash5 = given2(values, "hash");
-  if (hash5 !== void 0 && (values.chains !== void 0 || !isHex2(hash5, HASH_RE))) {
+  const hash5 = given(values, "hash");
+  if (hash5 !== void 0 && (values.chains !== void 0 || !isHex2(hash5, HASH_RE2))) {
     throw new CliError("usage", "--hash takes a 32-byte hex safeTxHash and needs --chain");
   }
-  const safe = address(values, "safe");
-  const { targets, absent } = await targetsOf(ctx.io, values, safe);
+  const doSim = values.simulate === true;
+  if (values["rpc-url"] !== void 0 && (!doSim || values.chains !== void 0)) {
+    throw new CliError("usage", "--rpc-url requires --chain and --simulate");
+  }
+  return { hash: hash5, doSim, epOpt: rpcOption(values) };
+}
+async function queue(values, ctx) {
+  const { hash: hash5, doSim, epOpt } = checkQueueOptions(values);
+  const safe = address2(values, "safe");
+  const { targets, absent } = await targetsOf2(ctx.io, values, safe);
   const run2 = newRun();
   const reads = [];
   for (const target2 of targets) {
-    reads.push({ target: target2, rows: await readChain3(target2, safe, hash5, run2) });
+    const rows = await readChain4(target2, safe, hash5, run2);
+    if (doSim) await simulateRows(target2, safe, rows, epOpt);
+    reads.push({ target: target2, rows });
   }
   return resultOf2(safe, hash5, reads, absent);
 }
 var QUEUE = {
   name: "queue",
   writes: false,
-  options: OPTIONS2,
+  options: OPTIONS12,
   run: queue,
   summary: "Show the pending queue of a Safe, or one transaction, decoded: calls, batches, nested Safes and token amounts. Read only."
+};
+
+// src/setup-sync.ts
+import { statSync as statSync11 } from "node:fs";
+import { join as join10, resolve as resolve3 } from "node:path";
+
+// src/setup-verify.ts
+import { readFileSync as readFileSync12, statSync as statSync10 } from "node:fs";
+var SPEC_BYTES_MAX = 1024 * 1024;
+var NESTED_DEPTH_MAX3 = 4;
+var COMPARE_FIELDS = [
+  "version",
+  "singleton",
+  "threshold",
+  "owners",
+  "modules",
+  "guard",
+  "moduleGuard",
+  "fallbackHandler"
+];
+var OPTIONS13 = {
+  spec: {
+    type: "string",
+    required: true,
+    description: "Path to the baseline setup YAML file (from safe export setup)."
+  },
+  chains: {
+    type: "string",
+    description: "Subset of chain slugs to verify, comma-separated (default: chains in --spec)."
+  }
+};
+var byAddress2 = (a, b) => {
+  const [x, y] = [a.toLowerCase(), b.toLowerCase()];
+  return x < y ? -1 : Number(x > y);
+};
+var badSpec = (where2, why) => new CliError("usage", `--spec ${where2}: ${why}`);
+function reqAddr(value, where2) {
+  if (typeof value !== "string" || !isAddress(value, { strict: false })) {
+    throw badSpec(where2, "not a valid address");
+  }
+  return getAddress(value);
+}
+function optAddr(value, where2) {
+  if (value === null || value === void 0) return null;
+  return reqAddr(value, where2);
+}
+function parseOwners2(raw, where2) {
+  if (!isObject(raw)) throw badSpec(where2, "expected a map of owner addresses");
+  const entries = Object.entries(raw).map(([k, v]) => {
+    const addr = reqAddr(k, `${where2}.${k}`);
+    if (typeof v !== "string") throw badSpec(`${where2}.${k}`, "owner kind must be a string");
+    return [addr, v];
+  }).toSorted(([a], [b]) => byAddress2(a, b));
+  return Object.fromEntries(entries);
+}
+function parseModules(raw, where2) {
+  if (!Array.isArray(raw)) throw badSpec(where2, "expected a list of module addresses");
+  return raw.map((item, i) => reqAddr(item, `${where2}[${i}]`)).toSorted(byAddress2);
+}
+function parseNested(raw, where2, depth) {
+  if (raw === void 0 || raw === null) return {};
+  if (!isObject(raw)) throw badSpec(where2, "expected a map of nested Safes");
+  if (depth > NESTED_DEPTH_MAX3) throw badSpec(where2, "nested Safes too deep");
+  const entries = Object.entries(raw).map(([k, v]) => [reqAddr(k, `${where2}.${k}`), parseSpecSetup(v, `${where2}.${k}`, depth + 1)]).toSorted(([a], [b]) => byAddress2(a, b));
+  return Object.fromEntries(entries);
+}
+function parseSpecSetup(raw, where2, depth) {
+  if (!isObject(raw)) throw badSpec(where2, "expected an object");
+  if (typeof raw.version !== "string" || raw.version === "") {
+    throw badSpec(`${where2}.version`, "expected a non-empty string");
+  }
+  if (typeof raw.threshold !== "number" || !Number.isInteger(raw.threshold) || raw.threshold < 1) {
+    throw badSpec(`${where2}.threshold`, "expected a positive integer");
+  }
+  const hasModGuard = Object.hasOwn(raw, "moduleGuard");
+  return {
+    version: raw.version,
+    singleton: reqAddr(raw.singleton, `${where2}.singleton`),
+    threshold: raw.threshold,
+    owners: parseOwners2(raw.owners, `${where2}.owners`),
+    modules: parseModules(raw.modules, `${where2}.modules`),
+    guard: optAddr(raw.guard, `${where2}.guard`),
+    ...hasModGuard ? { moduleGuard: optAddr(raw.moduleGuard, `${where2}.moduleGuard`) } : {},
+    fallbackHandler: optAddr(raw.fallbackHandler, `${where2}.fallbackHandler`),
+    nested: parseNested(raw.nested, `${where2}.nested`, depth)
+  };
+}
+function readSpecText(path) {
+  try {
+    const stat = statSync10(path);
+    if (!stat.isFile()) throw badSpec(path, "not a regular file");
+    if (stat.size > SPEC_BYTES_MAX) {
+      throw badSpec(path, `exceeds SPEC_BYTES_MAX = ${SPEC_BYTES_MAX} bytes`);
+    }
+    return readFileSync12(path, "utf8");
+  } catch (error) {
+    if (error instanceof CliError) throw error;
+    throw badSpec(path, error instanceof Error ? error.message : String(error));
+  }
+}
+function loadSpec(path) {
+  const doc = parseYaml(readSpecText(path));
+  if (!isObject(doc)) throw badSpec(path, "top-level YAML must be a map");
+  const safe = reqAddr(doc.safe, "safe");
+  if (!isObject(doc.chains) || Object.keys(doc.chains).length === 0) {
+    throw badSpec("chains", "expected a non-empty map of chains");
+  }
+  const chains = Object.fromEntries(Object.entries(doc.chains).map(([slug, entry]) => [slug, parseSpecSetup(entry, `chains.${slug}`, 0)]));
+  return { safe, chains };
+}
+function normField(setup2, field2) {
+  return setup2[field2] ?? null;
+}
+function diffSetups(chain, expected, actual, nested) {
+  const drifts = [];
+  for (const field2 of COMPARE_FIELDS) {
+    const expVal = normField(expected, field2);
+    const actVal = normField(actual, field2);
+    if (JSON.stringify(expVal) !== JSON.stringify(actVal)) {
+      drifts.push({
+        chain,
+        ...nested === void 0 ? {} : { nested },
+        field: field2,
+        expected: expVal,
+        actual: actVal
+      });
+    }
+  }
+  return drifts;
+}
+function diffNested(chain, expected, actual) {
+  const allKeys = [...Object.keys(expected), ...Object.keys(actual)];
+  const keys = [...new Set(allKeys)].toSorted(byAddress2);
+  const drifts = [];
+  for (const addr of keys) {
+    const exp = expected[addr];
+    const act = actual[addr];
+    if (exp === void 0) {
+      drifts.push({
+        chain,
+        nested: addr,
+        field: "nested",
+        expected: "absent",
+        actual: "present"
+      });
+    } else if (act === void 0) {
+      drifts.push({
+        chain,
+        nested: addr,
+        field: "nested",
+        expected: "present",
+        actual: "absent"
+      });
+    } else {
+      drifts.push(...diffSetups(chain, exp, act, addr));
+    }
+  }
+  return drifts;
+}
+function compareChain(chain, expected, live) {
+  if (live === void 0) {
+    return [{ chain, field: "deployment", expected: "deployed", actual: "absent" }];
+  }
+  return [
+    ...diffSetups(chain, expected, live.setup),
+    ...diffNested(chain, expected.nested, live.nested)
+  ];
+}
+function targetSlugs(spec, rawChains) {
+  if (rawChains === void 0) return Object.keys(spec.chains).toSorted();
+  const slugs = [...new Set(rawChains.split(",").map((s) => s.trim()).filter(Boolean))];
+  if (slugs.length === 0) throw new CliError("usage", "--chains must name at least one chain slug");
+  const unknown = slugs.filter((s) => !Object.hasOwn(spec.chains, s));
+  if (unknown.length > 0) {
+    throw new CliError("usage", `chain(s) not present in --spec: ${unknown.join(", ")}`);
+  }
+  return slugs.toSorted();
+}
+function driftLine(d) {
+  const scope = d.nested === void 0 ? d.chain : `${d.chain} (nested ${d.nested})`;
+  return `  - ${scope} ${d.field}: expected ${JSON.stringify(d.expected)}, actual ${JSON.stringify(d.actual)}`;
+}
+async function setupVerify(values) {
+  const specPath = given(values, "spec") ?? "";
+  const spec = loadSpec(specPath);
+  const slugs = targetSlugs(spec, given(values, "chains"));
+  const { chains: liveChains } = await readChainSetups(spec.safe, slugs);
+  const byChain = new Map(liveChains.map((c) => [c.chain, c]));
+  const drifts = slugs.flatMap((slug) => {
+    const expected = spec.chains[slug];
+    return expected === void 0 ? [] : compareChain(slug, expected, byChain.get(slug));
+  });
+  const data = {
+    safe: spec.safe,
+    spec: specPath,
+    inSync: drifts.length === 0,
+    chains: slugs,
+    drifts
+  };
+  if (drifts.length > 0) {
+    const lines = [
+      `DRIFT: ${drifts.length} difference(s) for Safe ${spec.safe} against ${specPath}:`,
+      ...drifts.map(driftLine)
+    ];
+    throw new CliError("refused", lines, { data });
+  }
+  return {
+    data,
+    text: [`OK: Safe ${spec.safe} matches ${specPath} on ${slugs.length} chain(s): ${slugs.join(", ")}.`]
+  };
+}
+var SETUP_VERIFY = {
+  name: "setup verify",
+  writes: false,
+  options: OPTIONS13,
+  run: setupVerify,
+  summary: "Verify live onchain Safe setup against a baseline setup YAML file. Read only."
+};
+
+// src/setup-sync.ts
+var SENTINEL4 = "0x0000000000000000000000000000000000000001";
+var SAFE_CONFIG_ABI = parseAbi([
+  "function addOwnerWithThreshold(address owner, uint256 _threshold)",
+  "function removeOwner(address prevOwner, address owner, uint256 _threshold)",
+  "function changeThreshold(uint256 _threshold)",
+  "function enableModule(address module)",
+  "function disableModule(address prevModule, address module)",
+  "function setGuard(address guard)",
+  "function setModuleGuard(address moduleGuard)",
+  "function setFallbackHandler(address handler)"
+]);
+var OPTIONS14 = {
+  spec: {
+    type: "string",
+    description: "Path to the target setup YAML (from safe export setup). Or --from-chain."
+  },
+  safe: { type: "string", description: "The Safe address (required with --from-chain)." },
+  "from-chain": {
+    type: "string",
+    description: "Reference chain slug whose live setup is the target (in place of --spec)."
+  },
+  chains: {
+    type: "string",
+    description: "Target chain slugs to reconcile, comma-separated (default: chains in --spec)."
+  },
+  "out-dir": {
+    type: "string",
+    description: "Directory for one Transaction Builder JSON per drifted chain (<chain>.json)."
+  }
+};
+var sameAddr = (a, b) => (a ?? null)?.toLowerCase() === (b ?? null)?.toLowerCase();
+function isFrom150(version4) {
+  const m = VERSION_RE.exec(version4);
+  return m !== null && (Number(m[1]) > 1 || Number(m[1]) === 1 && Number(m[2]) >= 5);
+}
+function planOwners(safe, liveOwners, liveThreshold, targetOwners, targetThreshold) {
+  const calls = [];
+  const sim = [...liveOwners];
+  let threshold = liveThreshold;
+  const targetSet = new Set(targetOwners.map((a) => a.toLowerCase()));
+  const simSet = new Set(sim.map((a) => a.toLowerCase()));
+  for (const owner of targetOwners) {
+    if (simSet.has(owner.toLowerCase())) continue;
+    const data = encodeFunctionData({
+      abi: SAFE_CONFIG_ABI,
+      functionName: "addOwnerWithThreshold",
+      args: [owner, BigInt(threshold)]
+    });
+    calls.push({
+      method: "addOwnerWithThreshold",
+      description: `add owner ${owner} (threshold ${threshold})`,
+      to: safe,
+      value: "0",
+      data
+    });
+    sim.unshift(owner);
+    simSet.add(owner.toLowerCase());
+  }
+  for (const owner of [...sim]) {
+    if (targetSet.has(owner.toLowerCase())) continue;
+    const idx = sim.indexOf(owner);
+    const prev = idx === 0 ? SENTINEL4 : sim[idx - 1] ?? SENTINEL4;
+    const nextThreshold = Math.min(threshold, sim.length - 1);
+    const data = encodeFunctionData({
+      abi: SAFE_CONFIG_ABI,
+      functionName: "removeOwner",
+      args: [prev, owner, BigInt(nextThreshold)]
+    });
+    calls.push({
+      method: "removeOwner",
+      description: `remove owner ${owner} (prev ${prev}, threshold ${nextThreshold})`,
+      to: safe,
+      value: "0",
+      data
+    });
+    sim.splice(idx, 1);
+    threshold = nextThreshold;
+  }
+  if (threshold !== targetThreshold) {
+    const data = encodeFunctionData({
+      abi: SAFE_CONFIG_ABI,
+      functionName: "changeThreshold",
+      args: [BigInt(targetThreshold)]
+    });
+    calls.push({
+      method: "changeThreshold",
+      description: `change threshold ${threshold} -> ${targetThreshold}`,
+      to: safe,
+      value: "0",
+      data
+    });
+  }
+  return calls;
+}
+function planModules(safe, liveModules, targetModules) {
+  const calls = [];
+  const sim = [...liveModules];
+  const targetSet = new Set(targetModules.map((a) => a.toLowerCase()));
+  const simSet = new Set(sim.map((a) => a.toLowerCase()));
+  for (const mod2 of targetModules) {
+    if (simSet.has(mod2.toLowerCase())) continue;
+    const data = encodeFunctionData({
+      abi: SAFE_CONFIG_ABI,
+      functionName: "enableModule",
+      args: [mod2]
+    });
+    calls.push({
+      method: "enableModule",
+      description: `enable module ${mod2}`,
+      to: safe,
+      value: "0",
+      data
+    });
+    sim.unshift(mod2);
+    simSet.add(mod2.toLowerCase());
+  }
+  for (const mod2 of [...sim]) {
+    if (targetSet.has(mod2.toLowerCase())) continue;
+    const idx = sim.indexOf(mod2);
+    const prev = idx === 0 ? SENTINEL4 : sim[idx - 1] ?? SENTINEL4;
+    const data = encodeFunctionData({
+      abi: SAFE_CONFIG_ABI,
+      functionName: "disableModule",
+      args: [prev, mod2]
+    });
+    calls.push({
+      method: "disableModule",
+      description: `disable module ${mod2} (prev ${prev})`,
+      to: safe,
+      value: "0",
+      data
+    });
+    sim.splice(idx, 1);
+  }
+  return calls;
+}
+function slotCall(safe, method, label2, current, target2) {
+  if (sameAddr(current, target2)) return null;
+  const next = target2 ?? zeroAddress;
+  const data = encodeFunctionData({ abi: SAFE_CONFIG_ABI, functionName: method, args: [next] });
+  return {
+    method,
+    description: `set ${label2} ${current ?? "none"} -> ${target2 ?? "none"}`,
+    to: safe,
+    value: "0",
+    data
+  };
+}
+function planSlots(safe, live, target2) {
+  const modGuard = isFrom150(live.setup.version) && target2.moduleGuard !== void 0 ? slotCall(safe, "setModuleGuard", "module guard", live.setup.moduleGuard, target2.moduleGuard) : null;
+  return [
+    slotCall(safe, "setGuard", "guard", live.setup.guard, target2.guard),
+    modGuard,
+    slotCall(
+      safe,
+      "setFallbackHandler",
+      "fallback handler",
+      live.setup.fallbackHandler,
+      target2.fallbackHandler
+    )
+  ].filter((c) => c !== null);
+}
+function planReconcile(safe, live, target2) {
+  const targetOwners = Object.keys(target2.owners);
+  const liveOwners = live.orderedOwners ?? Object.keys(live.setup.owners);
+  const liveModules = live.orderedModules ?? live.setup.modules;
+  const calls = [
+    ...planOwners(safe, liveOwners, live.setup.threshold, targetOwners, target2.threshold),
+    ...planModules(safe, liveModules, target2.modules),
+    ...planSlots(safe, live, target2)
+  ];
+  const warnings = [];
+  if (live.setup.version !== target2.version) {
+    warnings.push(`version differs (${live.setup.version} vs ${target2.version}): not auto-synced`);
+  }
+  if (!sameAddr(live.setup.singleton, target2.singleton)) {
+    warnings.push(`singleton differs (${live.setup.singleton} vs ${target2.singleton}): not auto-synced`);
+  }
+  return {
+    chain: live.chain,
+    chainId: live.chainId,
+    inSync: calls.length === 0 && warnings.length === 0,
+    calls,
+    warnings,
+    file: null
+  };
+}
+function parseSlugs(raw) {
+  const slugs = [...new Set(raw.split(",").map((s) => s.trim()).filter(Boolean))];
+  if (slugs.length === 0) throw new CliError("usage", "--chains must name at least one chain slug");
+  return slugs.toSorted();
+}
+function resolveOutDir(raw) {
+  if (raw === void 0) return null;
+  const dir = resolve3(raw);
+  if (statSync11(dir, { throwIfNoEntry: false })?.isDirectory() === true) return dir;
+  throw new CliError("usage", `--out-dir: ${dir} is not an existing directory`);
+}
+function resolveSpecSource(specPath, rawChains) {
+  const spec = loadSpec(specPath);
+  const slugs = rawChains === void 0 ? Object.keys(spec.chains).toSorted() : parseSlugs(rawChains);
+  const missing = slugs.filter((s) => !Object.hasOwn(spec.chains, s));
+  if (missing.length > 0) {
+    throw new CliError("usage", `chain(s) not present in --spec: ${missing.join(", ")}`);
+  }
+  const targets = /* @__PURE__ */ new Map();
+  for (const s of slugs) {
+    const entry = spec.chains[s];
+    if (entry !== void 0) targets.set(s, entry);
+  }
+  return { safe: spec.safe, source: specPath, slugs, targets, fromChain: null };
+}
+function resolveSource(values) {
+  const specPath = given(values, "spec");
+  const fromChain = given(values, "from-chain");
+  if (specPath === void 0 === (fromChain === void 0)) {
+    throw new CliError("usage", "give either --spec <file> or --from-chain <slug>");
+  }
+  if (specPath !== void 0) return resolveSpecSource(specPath, given(values, "chains"));
+  if (values.safe === void 0) throw new CliError("usage", "--from-chain requires --safe");
+  const rawChains = given(values, "chains");
+  if (rawChains === void 0) throw new CliError("usage", "--from-chain requires --chains");
+  return {
+    safe: address2(values, "safe"),
+    source: `chain ${String(fromChain)}`,
+    slugs: parseSlugs(rawChains),
+    targets: /* @__PURE__ */ new Map(),
+    fromChain: String(fromChain)
+  };
+}
+function toSpec(c) {
+  return { ...c.setup, nested: {} };
+}
+function builderJson(safe, plan, source) {
+  const doc = {
+    version: "1.0",
+    chainId: String(plan.chainId),
+    meta: { name: `Sync Safe setup to ${source}`, createdFromSafeAddress: safe },
+    transactions: plan.calls.map((c) => ({ to: c.to, value: c.value, data: c.data }))
+  };
+  return `${JSON.stringify(doc, null, 2)}
+`;
+}
+function planLines(p) {
+  const status2 = p.inSync ? "in sync" : `${p.calls.length} call(s)`;
+  return [
+    `Chain: ${p.chain} (${p.chainId}) \u2014 ${status2}`,
+    ...p.calls.map((c, i) => `  ${i + 1}. ${c.method}: ${c.description}`),
+    ...p.warnings.map((w) => `  WARNING ${w}`),
+    ...p.file === null ? [] : [`  Wrote: ${p.file}`]
+  ];
+}
+function buildPlans(src, byChain, ref, outDir) {
+  const plans = [];
+  const files = [];
+  for (const slug of src.slugs) {
+    if (slug === src.fromChain) continue;
+    const live = byChain.get(slug);
+    const target2 = ref !== null ? toSpec(ref) : src.targets.get(slug);
+    if (live === void 0 || target2 === void 0) continue;
+    const plan = planReconcile(src.safe, live, target2);
+    if (outDir !== null && plan.calls.length > 0) {
+      const path = join10(outDir, `${slug}.json`);
+      writeNew(path, builderJson(src.safe, plan, src.source));
+      plan.file = path;
+      files.push(path);
+    }
+    plans.push(plan);
+  }
+  return { plans, files };
+}
+function proposeHint(safe, plans, files) {
+  if (files.length === 0) return [];
+  const chains = plans.filter((p) => p.file !== null).map((p) => p.chain).join(",");
+  return ["", `To propose, review and run: safe tx propose --safe ${safe} --chains ${chains} ${files.map((f) => `--from-file ${f}`).join(" ")} --allow-safe-changes --note "Sync Safe setup" --dry-run`];
+}
+async function setupSync(values) {
+  const src = resolveSource(values);
+  const outDir = resolveOutDir(given(values, "out-dir"));
+  const readSlugs = src.fromChain === null ? src.slugs : [.../* @__PURE__ */ new Set([src.fromChain, ...src.slugs])];
+  const { chains: liveList, absent } = await readChainSetups(src.safe, readSlugs);
+  const byChain = new Map(liveList.map((c) => [c.chain, c]));
+  const ref = src.fromChain === null ? null : byChain.get(src.fromChain) ?? null;
+  if (src.fromChain !== null && ref === null) {
+    throw new CliError(
+      "refused",
+      `Safe ${src.safe} is not deployed on reference chain ${src.fromChain}`
+    );
+  }
+  const { plans, files } = buildPlans(src, byChain, ref, outDir);
+  const warnings = absent.filter((s) => src.slugs.includes(s)).map((s) => `${s}: Safe is not deployed on this chain`);
+  const drifted = plans.filter((p) => p.calls.length > 0).length;
+  return {
+    data: { safe: src.safe, source: src.source, chains: plans, warnings, files },
+    text: [
+      `Safe ${src.safe}: ${drifted} of ${plans.length} chain(s) need reconciliation (target: ${src.source}).`,
+      ...plans.flatMap((p) => ["", ...planLines(p)]),
+      ...warnings.map((w) => `WARNING ${w}`),
+      ...proposeHint(src.safe, plans, files)
+    ]
+  };
+}
+var SETUP_SYNC = {
+  name: "setup sync",
+  writes: false,
+  options: OPTIONS14,
+  run: setupSync,
+  summary: "Plan Safe transactions (and optional Transaction Builder JSON) to reconcile drifted chains to a target setup. Read only."
+};
+
+// src/tx-approve-hash.ts
+var DEADLINE_MS6 = 6e4;
+var APPROVE_ABI = parseAbi(["function approveHash(bytes32 hashToApprove)"]);
+var OPTIONS15 = {
+  chain: { type: "string", required: true, description: "The chain slug, for example sep." },
+  safe: {
+    type: "string",
+    required: true,
+    description: "The child Safe address whose safeTxHash is being approved."
+  },
+  "owner-safe": {
+    type: "string",
+    required: true,
+    description: "The parent Safe address (an owner of --safe) that will call approveHash."
+  },
+  hash: {
+    type: "string",
+    required: true,
+    description: "The 32-byte safeTxHash of the child Safe transaction."
+  }
+};
+async function readSafe(chain, safe, signal) {
+  const reply = await call2(chain, "GET", `/api/v1/safes/${safe}/`, void 0, signal);
+  const err2 = failure(reply);
+  if (err2 !== null) throw err2;
+  return reply.body;
+}
+var strField3 = (v, fallback) => typeof v === "string" || typeof v === "number" ? String(v) : fallback;
+function parsePreview(q, safe, chain, chainId, hash5) {
+  if (strField3(q.safe, "").toLowerCase() !== safe.toLowerCase() || strField3(q.chainId, "") !== String(chainId)) {
+    throw new CliError(
+      "refused",
+      `the transaction ${hash5} belongs to another Safe or chain, not ${safe} on ${chain}`
+    );
+  }
+  return {
+    found: true,
+    nonce: strField3(q.nonce, ""),
+    to: strField3(q.to, ""),
+    value: strField3(q.value, "0")
+  };
+}
+function replyPreview(reply, safe, chain, chainId, hash5) {
+  if (reply.status === 404) {
+    return { found: false, warning: `hash ${hash5} is not yet in the Queue Service` };
+  }
+  if (reply.status >= 200 && reply.status < 300 && isObject(reply.body)) {
+    return parsePreview(reply.body, safe, chain, chainId, hash5);
+  }
+  return { found: false, warning: `could not inspect hash in queue (HTTP ${reply.status})` };
+}
+async function lookupHash(chain, safe, chainId, hash5, signal) {
+  try {
+    const reply = await call2(chain, "GET", `${MULTISIG}/${hash5}`, void 0, signal);
+    return replyPreview(reply, safe, chain, chainId, hash5);
+  } catch (error) {
+    if (error instanceof CliError && error.code === "refused") throw error;
+    return { found: false, warning: `could not inspect hash in queue: ${error instanceof Error ? error.message : String(error)}` };
+  }
+}
+function previewLines(p) {
+  if (p.found) {
+    return [`Child tx: nonce ${p.nonce ?? ""}, to ${p.to ?? ""}, value ${p.value ?? "0"} wei`];
+  }
+  return p.warning === void 0 ? [] : [`WARNING ${p.warning}`];
+}
+async function txApproveHash(values) {
+  const safe = address2(values, "safe");
+  const ownerSafe = address2(values, "owner-safe");
+  if (safe.toLowerCase() === ownerSafe.toLowerCase()) {
+    throw new CliError("usage", "--owner-safe must be different from --safe");
+  }
+  const rawHash = given(values, "hash") ?? "";
+  if (!isHex2(rawHash, HASH_RE2)) {
+    throw new CliError("usage", "--hash must be a 32-byte 0x-prefixed hex safeTxHash");
+  }
+  const chain = given(values, "chain") ?? "";
+  const chainId = await chainIdOf2(chain);
+  const signal = AbortSignal.timeout(DEADLINE_MS6);
+  const childInfo = await readSafe(chain, safe, signal);
+  if (!childInfo.owners.some((o) => o.toLowerCase() === ownerSafe.toLowerCase())) {
+    throw new CliError("refused", `${ownerSafe} is not an owner of child Safe ${safe} on ${chain}`);
+  }
+  await readSafe(chain, ownerSafe, signal);
+  const preview = await lookupHash(chain, safe, chainId, rawHash, signal);
+  const data = encodeFunctionData({
+    abi: APPROVE_ABI,
+    functionName: "approveHash",
+    args: [rawHash]
+  });
+  const tx = { to: safe, value: 0n, data, operation: 0 };
+  const hint = `safe tx propose --chain ${chain} --safe ${ownerSafe} --to ${safe} --data ${data} --note "Approve child Safe tx ${rawHash.slice(0, 10)}" --dry-run`;
+  return {
+    data: { chain, chainId, safe, ownerSafe, hash: rawHash, preview, tx },
+    text: [
+      `Parent Safe ${ownerSafe} -> approveHash on child Safe ${safe} (${chain}, ${chainId}):`,
+      `hashToApprove: ${rawHash}`,
+      ...previewLines(preview),
+      `Safe transaction: to ${safe}, value 0 wei, operation 0 (call)`,
+      `Data: ${data}`,
+      `To propose on parent Safe: ${hint}`
+    ]
+  };
+}
+var TX_APPROVE_HASH = {
+  name: "tx approve-hash",
+  writes: false,
+  options: OPTIONS15,
+  run: txApproveHash,
+  summary: "Build an approveHash(bytes32) call for a parent owner Safe to approve a child Safe transaction. Read only."
+};
+
+// src/tx-config.ts
+var MODULE_GUARD_SLOT2 = "0xb104e0b93118902c651344349b610029d694cfdec91c589c91ebafbcd0289947";
+var FALLBACK_SLOT2 = "0x6c9a6c4a39284e37ed1cf53d337577d14212a4870fb976a4366c693b939918d5";
+var MODULES_MAX2 = 100;
+var CONFIG_ABI = parseAbi([
+  "function enableModule(address module)",
+  "function disableModule(address prevModule, address module)",
+  "function setGuard(address guard)",
+  "function setModuleGuard(address moduleGuard)",
+  "function setFallbackHandler(address handler)"
+]);
+var BASE_OPTS = {
+  chain: { type: "string", required: true, description: "The chain slug, for example sep." },
+  safe: { type: "string", required: true, description: "The Safe address (1.3.0 or later)." },
+  "rpc-url": {
+    type: "string",
+    description: "The JSON-RPC URL (default: the public RPC in the Safe Config Service)."
+  }
+};
+var usage12 = (msg) => new CliError("usage", msg);
+var refused8 = (msg) => new CliError("refused", msg);
+function isAtLeast(version4, minor) {
+  const m = VERSION_RE.exec(version4);
+  return m !== null && (Number(m[1]) > 1 || Number(m[1]) === 1 && Number(m[2]) >= minor);
+}
+async function connectSafe(values) {
+  const chain = given(values, "chain") ?? "";
+  const chainId = chainIdOf(chain);
+  const safe = address2(values, "safe");
+  const ep = await connect({ chain, chainId, ep: rpcOption(values) }, CONFIG_URL);
+  const code = await codeAt(ep, safe);
+  if (code === "0x") throw refused8(`no contract at ${safe} on ${chain}`);
+  const ver = versionOf(await rpc(ep, "eth_call", [{ to: safe, data: VERSION_CALL }, "latest"]));
+  if (ver === null || !isAtLeast(ver, 3)) {
+    throw refused8(`${safe} on ${chain} has ${ver === null ? "no readable VERSION()" : `Safe version ${quote(ver)}`}: Safe 1.3.0 or later is required`);
+  }
+  return { chain, chainId, safe, ep, version: ver };
+}
+async function readAllModules2(ep, safe, version4) {
+  const r = { ep, safe, tag: "latest", sawCode: true, signal: AbortSignal.timeout(6e4) };
+  const modules = [];
+  for (let start = SENTINEL2; ; ) {
+    const [page, next] = await readModules(r, version4, start);
+    modules.push(...page);
+    if (modules.length > MODULES_MAX2) {
+      throw refused8(`${safe} has more than MODULES_MAX = ${MODULES_MAX2} modules`);
+    }
+    const last = page.at(-1);
+    if (next === SENTINEL2 || next === zeroAddress || last === void 0) return modules;
+    start = last;
+  }
+}
+function checkModuleTarget(safe, module) {
+  const bad = module === zeroAddress || module === SENTINEL2 || module.toLowerCase() === safe.toLowerCase();
+  if (bad) throw refused8(`${module} cannot be a Safe module`);
+}
+function planModuleChange(safe, liveModules, action) {
+  const { kind, module } = action;
+  checkModuleTarget(safe, module);
+  const idx = liveModules.findIndex((m) => m.toLowerCase() === module.toLowerCase());
+  if (kind === "enable") {
+    if (idx >= 0) throw refused8(`module ${module} is already enabled on ${safe}`);
+    const data2 = encodeFunctionData({
+      abi: CONFIG_ABI,
+      functionName: "enableModule",
+      args: [module]
+    });
+    return { method: "enableModule", prevModule: null, data: data2 };
+  }
+  if (idx < 0) throw refused8(`module ${module} is not enabled on ${safe}`);
+  const prevModule = idx === 0 ? SENTINEL2 : liveModules[idx - 1] ?? SENTINEL2;
+  const data = encodeFunctionData({
+    abi: CONFIG_ABI,
+    functionName: "disableModule",
+    args: [prevModule, module]
+  });
+  return { method: "disableModule", prevModule, data };
+}
+function proposeHint2(chain, safe, data, note2) {
+  return `safe tx propose --chain ${chain} --safe ${safe} --to ${safe} --data ${data} --allow-safe-changes --note ${quote(note2)} --dry-run`;
+}
+async function txModule(values) {
+  const enableRaw = given(values, "enable");
+  const disableRaw = given(values, "disable");
+  if (enableRaw === void 0 === (disableRaw === void 0)) {
+    throw usage12("give either --enable <address> or --disable <address>");
+  }
+  const kind = enableRaw !== void 0 ? "enable" : "disable";
+  const mod2 = address2(values, kind);
+  const { chain, chainId, safe, ep, version: version4 } = await connectSafe(values);
+  const live = await readAllModules2(ep, safe, version4);
+  const plan = planModuleChange(safe, live, { kind, module: mod2 });
+  const tx = { to: safe, value: 0n, data: plan.data, operation: 0 };
+  const hint = proposeHint2(chain, safe, plan.data, `${kind} module ${mod2}`);
+  const text = [
+    `Safe ${safe} ${version4} on ${chain} (${chainId}):`,
+    `Change: ${plan.method}(${plan.prevModule === null ? mod2 : `${plan.prevModule}, ${mod2}`})`,
+    `Safe transaction: to ${safe}, value 0 wei, operation 0 (call)`,
+    `Data: ${plan.data}`,
+    `To propose: ${hint}`
+  ];
+  return {
+    data: {
+      chain,
+      chainId,
+      safe,
+      method: plan.method,
+      module: mod2,
+      prevModule: plan.prevModule,
+      tx
+    },
+    text
+  };
+}
+function parseSlotTarget(values) {
+  const setRaw = given(values, "set");
+  const remove2 = values.remove === true;
+  if (setRaw !== void 0 === remove2) throw usage12("give either --set <address> or --remove");
+  const next = remove2 ? zeroAddress : address2(values, "set");
+  if (!remove2 && next === zeroAddress) {
+    throw usage12("use --remove instead of --set 0x0000000000000000000000000000000000000000");
+  }
+  return { remove: remove2, next };
+}
+var addrOrNone = (a) => a ?? "none";
+async function runSlotCommand(values, cfg) {
+  const { remove: remove2, next } = parseSlotTarget(values);
+  const { chain, chainId, safe, ep, version: version4 } = await connectSafe(values);
+  if (!isAtLeast(version4, cfg.minMinor)) {
+    throw refused8(`${cfg.method} requires Safe 1.${cfg.minMinor}.0 or later (found ${version4})`);
+  }
+  const rawCur = await slotAddress(ep, safe, cfg.slot);
+  const current = rawCur === zeroAddress ? null : rawCur;
+  if (rawCur.toLowerCase() === next.toLowerCase()) {
+    throw refused8(`${cfg.label} is already ${addrOrNone(current)} on ${safe}`);
+  }
+  const data = encodeFunctionData({ abi: CONFIG_ABI, functionName: cfg.method, args: [next] });
+  const tx = { to: safe, value: 0n, data, operation: 0 };
+  const nextShown = next === zeroAddress ? null : next;
+  const note2 = remove2 ? `Remove ${cfg.label}` : `Set ${cfg.label} to ${next}`;
+  return {
+    data: { chain, chainId, safe, method: cfg.method, current, next: nextShown, tx },
+    text: [
+      `Safe ${safe} ${version4} on ${chain} (${chainId}):`,
+      `Change: ${cfg.method}(${next}) (${addrOrNone(current)} -> ${addrOrNone(nextShown)})`,
+      `Safe transaction: to ${safe}, value 0 wei, operation 0 (call)`,
+      `Data: ${data}`,
+      `To propose: ${proposeHint2(chain, safe, data, note2)}`
+    ]
+  };
+}
+var TX_MODULE = {
+  name: "tx module",
+  writes: false,
+  run: txModule,
+  summary: "Build a Safe transaction to enable or disable a module from onchain state. Read only.",
+  options: {
+    ...BASE_OPTS,
+    enable: { type: "string", description: "Enable this module address." },
+    disable: { type: "string", description: "Disable this module address (finds prevModule)." }
+  }
+};
+var TX_GUARD = {
+  name: "tx guard",
+  writes: false,
+  summary: "Build a Safe transaction to set or remove the transaction or module guard. Read only.",
+  options: {
+    ...BASE_OPTS,
+    set: { type: "string", description: "Set the guard to this address." },
+    remove: { type: "boolean", description: "Remove the current guard (sets zero address)." },
+    "module-guard": {
+      type: "boolean",
+      description: "Target the Safe 1.5.0 module guard instead of the transaction guard."
+    }
+  },
+  run: (values) => runSlotCommand(values, values["module-guard"] === true ? { slot: MODULE_GUARD_SLOT2, method: "setModuleGuard", label: "module guard", minMinor: 5 } : { slot: GUARD_SLOT, method: "setGuard", label: "guard", minMinor: 3 })
+};
+var TX_FALLBACK = {
+  name: "tx fallback",
+  writes: false,
+  summary: "Build a Safe transaction to set or remove the fallback handler. Read only.",
+  options: {
+    ...BASE_OPTS,
+    set: { type: "string", description: "Set the fallback handler to this address." },
+    remove: { type: "boolean", description: "Remove the fallback handler (sets zero address)." }
+  },
+  run: (values) => runSlotCommand(values, {
+    slot: FALLBACK_SLOT2,
+    method: "setFallbackHandler",
+    label: "fallback handler",
+    minMinor: 3
+  })
+};
+var TX_CONFIG_COMMANDS = [TX_MODULE, TX_GUARD, TX_FALLBACK];
+
+// src/tx-decode.ts
+var DEADLINE_MS7 = 12e4;
+var RAW_OPTS = ["to", "value", "data", "delegatecall"];
+var DEFAULT_MULTISEND3 = MULTISEND_CALL_ONLY.evm.get("1.4.1")?.[0] ?? null;
+var OPTIONS16 = {
+  chain: { type: "string", required: true, description: "The chain slug, for example sep." },
+  to: { type: "string", description: "The target address. Or use --from-file." },
+  value: { type: "string", description: "The value in whole wei (default 0)." },
+  data: { type: "string", description: "The calldata as 0x-prefixed hex (default 0x)." },
+  delegatecall: { type: "boolean", description: "Decode as operation 1 (delegatecall)." },
+  "from-file": {
+    type: "string",
+    description: "In place of --to: a Transaction Builder JSON file; - reads stdin."
+  },
+  safe: {
+    type: "string",
+    description: "Optional Safe address to check self-calls and trusted contracts against."
+  }
+};
+function parseWei(raw) {
+  const text = raw ?? "0";
+  if (WEI_RE.test(text) && BigInt(text) <= maxUint256) return BigInt(text);
+  throw new CliError("usage", "--value must be a whole number of wei, from 0 to 2^256 - 1");
+}
+function parseData(raw) {
+  const data = raw ?? "0x";
+  if (!isHex2(data)) {
+    throw new CliError("usage", "--data must be 0x and an even number of hex digits");
+  }
+  return data;
+}
+async function txFromFile(path, chain, chainId) {
+  const batch = parseBatch(await readSource(path));
+  if (batch.chainId !== String(chainId)) {
+    throw new CliError(
+      "refused",
+      `the file is for chain ${batch.chainId}, not ${chain} (${chainId}). Nothing was decoded.`
+    );
+  }
+  const calls = batch.transactions.map(encodeCall);
+  return toSafeTx(calls, calls.length === 1 ? null : DEFAULT_MULTISEND3);
+}
+function checkSourceOptions(values) {
+  const file = given(values, "from-file");
+  if (file !== void 0) {
+    const conflict = RAW_OPTS.find((name) => values[name] !== void 0);
+    if (conflict !== void 0) {
+      throw new CliError("usage", `--${conflict} does not combine with --from-file`);
+    }
+    return;
+  }
+  if (values.to === void 0) {
+    throw new CliError("usage", "give either --to <address> or --from-file <path>");
+  }
+}
+async function txFromValues(values, chain, chainId) {
+  const file = given(values, "from-file");
+  if (file !== void 0) return txFromFile(file, chain, chainId);
+  return {
+    to: address2(values, "to"),
+    value: parseWei(given(values, "value")),
+    data: parseData(given(values, "data")),
+    operation: values.delegatecall === true ? 1 : 0
+  };
+}
+async function readTrusted(chain, safe, signal) {
+  const reply = await call2(chain, "GET", `/api/v1/safes/${safe}/`, void 0, signal);
+  const error = failure(reply);
+  if (error !== null) throw error;
+  return trustedOf(reply.body);
+}
+function warningLines(changes, foundRisks) {
+  const all = [...changes, ...foundRisks];
+  return [
+    `Structural warnings (not a verdict):${all.length === 0 ? " none" : ""}`,
+    ...all.map((w) => `  - ${w}`)
+  ];
+}
+function decodeSignals(names, tokens) {
+  const entries = [];
+  for (const [addr, name] of Object.entries(names)) entries.push([`name:${addr}`, name]);
+  for (const [addr, tok] of Object.entries(tokens)) {
+    entries.push([`token.symbol:${addr}`, tok.symbol]);
+  }
+  return collectSecuritySignals(entries);
+}
+async function txDecode(values) {
+  checkSourceOptions(values);
+  const safe = values.safe === void 0 ? null : address2(values, "safe");
+  const chain = given(values, "chain") ?? "";
+  const chainId = await chainIdOf2(chain);
+  const tx = await txFromValues(values, chain, chainId);
+  const signal = AbortSignal.timeout(DEADLINE_MS7);
+  const trusted = safe === null ? [] : await readTrusted(chain, safe, signal);
+  const targetSafe = safe ?? zeroAddress;
+  const reader = {
+    chain,
+    chainId,
+    signal,
+    run: newRun(),
+    safe: targetSafe,
+    trusted,
+    deadline: `not read: DEADLINE_MS = ${DEADLINE_MS7} ms passed on ${chain}`
+  };
+  const found = newFound();
+  const decoded = await decodeTx(reader, tx, found);
+  const allChanges = [...safeChanges(tx, targetSafe, trusted), ...found.safeChanges];
+  const allRisks = [...risks(tx), ...adminRisks(tx), ...found.risks];
+  const securitySignals = decodeSignals(found.names, found.tokens);
+  const shown = { names: found.names, tokens: found.tokens };
+  const text = [
+    `Chain: ${chain} (${chainId})`,
+    ...safe === null ? [] : [`Safe: ${safe}`],
+    `To: ${tx.to}${nameText(shown, tx.to)}`,
+    valueLine(tx.value),
+    `Operation: ${tx.operation} (${tx.operation === 1 ? "delegatecall" : "call"})`,
+    dataLine(tx.data),
+    ...treeLines(decoded, shown),
+    ...warningLines(allChanges, allRisks),
+    ...securitySignals.map((s) => `Security signal (${s.field}): ${s.rules.join(", ")}`)
+  ];
+  return {
+    data: {
+      chain,
+      chainId,
+      safe,
+      tx,
+      decoded,
+      names: found.names,
+      tokens: found.tokens,
+      safeChanges: allChanges,
+      risks: allRisks,
+      ...securitySignals.length > 0 ? { securitySignals } : {}
+    },
+    text
+  };
+}
+var TX_DECODE = {
+  name: "tx decode",
+  writes: false,
+  options: OPTIONS16,
+  run: txDecode,
+  summary: "Decode calldata or a Transaction Builder file and show structural warnings. Read only."
+};
+
+// src/tx-reject.ts
+var DEADLINE_MS8 = 6e4;
+var NONCE_RE = /^[0-9]{1,15}$/;
+var OPTIONS17 = {
+  chain: { type: "string", required: true, description: "The chain slug, for example sep." },
+  safe: { type: "string", required: true, description: "The address of the Safe." },
+  nonce: { type: "string", required: true, description: "The pending nonce to reject." }
+};
+function parseNonce(raw) {
+  if (!NONCE_RE.test(raw)) {
+    throw new CliError("usage", "--nonce must be a whole number from 0 to 2^53 - 1");
+  }
+  const n = Number(raw);
+  if (!Number.isSafeInteger(n)) {
+    throw new CliError("usage", "--nonce must be a whole number from 0 to 2^53 - 1");
+  }
+  return n;
+}
+async function fetchPendingHashes(chain, safe, chainId, nonce2, signal) {
+  const path = `/queue/api/v1/safes/${safe}/multisig-transactions?chainId=${chainId}&nonce=${nonce2}&executed=false&limit=100`;
+  try {
+    const reply = await call2(chain, "GET", path, void 0, signal);
+    if (reply.status < 200 || reply.status >= 300) {
+      return { hashes: [], warning: `could not read pending queue (HTTP ${reply.status})` };
+    }
+    const results = isObject(reply.body) && Array.isArray(reply.body.results) ? reply.body.results : [];
+    const hashes = results.flatMap((r) => isObject(r) && isHex2(r.safeTxHash, HASH_RE2) ? [r.safeTxHash] : []);
+    return { hashes, warning: hashes.length === 0 ? `no pending transaction found at nonce ${nonce2}` : null };
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : String(error);
+    return { hashes: [], warning: `could not read pending queue: ${msg}` };
+  }
+}
+async function txReject(values) {
+  const safe = address2(values, "safe");
+  const nonce2 = parseNonce(given(values, "nonce") ?? "");
+  const chain = given(values, "chain") ?? "";
+  const chainId = await chainIdOf2(chain);
+  const signal = AbortSignal.timeout(DEADLINE_MS8);
+  const infoReply = await call2(chain, "GET", `/api/v1/safes/${safe}/`, void 0, signal);
+  const infoErr = failure(infoReply);
+  if (infoErr !== null) throw infoErr;
+  const info = infoReply.body;
+  const safeNonce = Number(info.nonce);
+  if (nonce2 < safeNonce) {
+    throw new CliError(
+      "refused",
+      `nonce ${nonce2} is already executed; Safe nonce on ${chain} is ${safeNonce}`
+    );
+  }
+  const { hashes: replaces, warning } = await fetchPendingHashes(
+    chain,
+    safe,
+    chainId,
+    nonce2,
+    signal
+  );
+  const tx = {
+    to: safe,
+    value: 0n,
+    data: "0x",
+    operation: 0,
+    nonce: BigInt(nonce2)
+  };
+  const hash5 = safeTxHash(tx, safe, chainId, info.version);
+  const hint = `safe tx propose --chain ${chain} --safe ${safe} --to ${safe} --value 0 --nonce ${nonce2} --note "Reject nonce ${nonce2}" --dry-run`;
+  const text = [
+    `Safe ${safe} on ${chain} (${chainId}), rejection for nonce ${nonce2}:`,
+    `safeTxHash: ${hash5}`,
+    `Safe transaction: to ${safe}, value 0 wei, operation 0 (call), data 0x`,
+    ...replaces.length > 0 ? [`Replaces pending: ${replaces.join(", ")}`] : [],
+    ...warning === null ? [] : [`WARNING ${warning}`],
+    `To propose: ${hint}`
+  ];
+  return {
+    data: { chain, chainId, safe, nonce: nonce2, safeTxHash: hash5, replaces, warning, tx },
+    text
+  };
+}
+var TX_REJECT = {
+  name: "tx reject",
+  writes: false,
+  options: OPTIONS17,
+  run: txReject,
+  summary: "Build a 0-value self-call rejection transaction to cancel a pending nonce. Read only."
+};
+
+// src/tx-transfer.ts
+import { lstatSync as lstatSync5, readFileSync as readFileSync13, statSync as statSync12 } from "node:fs";
+import { dirname as dirname12, resolve as resolve4 } from "node:path";
+var MAX_PAYOUTS = 100;
+var MAX_FILE_BYTES2 = 1024 * 1024;
+var DECIMALS_MAX2 = 36;
+var DECIMAL_RE = /^(?:0|[1-9][0-9]*)(?:\.[0-9]+)?$/;
+var OPTIONS18 = {
+  chain: { type: "string", required: true, description: "The chain slug, for example sep." },
+  safe: { type: "string", required: true, description: "The address of the Safe." },
+  to: { type: "string", description: "Recipient address (in place of --batch)." },
+  amount: { type: "string", description: "Human decimal amount, for example 12.5 (with --to)." },
+  token: { type: "string", description: "Optional ERC-20 token address (omit for native coin)." },
+  batch: {
+    type: "string",
+    description: "CSV or JSON payout file (in place of --to and --amount)."
+  },
+  out: {
+    type: "string",
+    description: "Write a Transaction Builder JSON file to this new path (never overwrites)."
+  },
+  "skip-balance-check": {
+    type: "boolean",
+    description: "Skip checking the Safe balance against transfer totals."
+  },
+  "rpc-url": {
+    type: "string",
+    description: "The JSON-RPC URL (default: the public RPC in the Safe Config Service)."
+  }
+};
+var usage13 = (msg) => new CliError("usage", msg);
+function checkAddr(raw, where2) {
+  if (typeof raw !== "string" || !isAddress(raw, { strict: false })) {
+    throw usage13(`${where2}: not a valid address`);
+  }
+  return getAddress(raw);
+}
+function checkAmount(raw, where2) {
+  if (typeof raw !== "string" || !DECIMAL_RE.test(raw)) {
+    throw usage13(`${where2}: amount must be a positive decimal number`);
+  }
+  if (/^0(?:\.0+)?$/.test(raw)) throw usage13(`${where2}: amount must be greater than 0`);
+  return raw;
+}
+function parsePayoutCsv(text) {
+  const lines = text.replaceAll("\r\n", "\n").split("\n").map((l) => l.trim()).filter((l) => l !== "" && !l.startsWith("#"));
+  if (lines.length === 0) throw usage13("--batch CSV file is empty");
+  const start = /^to\s*,\s*amount/i.test(lines[0] ?? "") ? 1 : 0;
+  const rows = lines.slice(start);
+  if (rows.length === 0) throw usage13("--batch CSV file has no payout rows");
+  if (rows.length > MAX_PAYOUTS) {
+    throw usage13(`--batch has more than MAX_PAYOUTS = ${MAX_PAYOUTS} rows`);
+  }
+  return rows.map((row, idx) => {
+    const cols = row.split(",").map((c) => c.trim());
+    if (cols.length < 2 || cols.length > 3) {
+      throw usage13(`CSV row ${idx + 1}: expected "to,amount" or "to,amount,token"`);
+    }
+    const tokenCol = cols[2] ?? "";
+    return {
+      to: checkAddr(cols[0], `CSV row ${idx + 1} to`),
+      amount: checkAmount(cols[1], `CSV row ${idx + 1} amount`),
+      token: tokenCol === "" ? null : checkAddr(tokenCol, `CSV row ${idx + 1} token`)
+    };
+  });
+}
+function parsePayoutJson(text) {
+  let parsed2;
+  try {
+    parsed2 = JSON.parse(text);
+  } catch {
+    throw usage13("--batch JSON file is not valid JSON");
+  }
+  if (!Array.isArray(parsed2) || parsed2.length === 0) {
+    throw usage13("--batch JSON must be a non-empty array of { to, amount, token? }");
+  }
+  if (parsed2.length > MAX_PAYOUTS) {
+    throw usage13(`--batch has more than MAX_PAYOUTS = ${MAX_PAYOUTS} entries`);
+  }
+  return parsed2.map((item, idx) => {
+    if (!isObject(item)) throw usage13(`JSON entry ${idx + 1}: expected an object`);
+    const rawTok = item.token ?? null;
+    const rawAmt = typeof item.amount === "string" || typeof item.amount === "number" ? String(item.amount) : "";
+    const token = rawTok === null || rawTok === "" ? null : checkAddr(rawTok, `JSON entry ${idx + 1}.token`);
+    return {
+      to: checkAddr(item.to, `JSON entry ${idx + 1}.to`),
+      amount: checkAmount(rawAmt, `JSON entry ${idx + 1}.amount`),
+      token
+    };
+  });
+}
+function readBatchFile(path) {
+  let text;
+  try {
+    const stat = statSync12(path);
+    if (!stat.isFile()) throw usage13(`--batch ${path}: not a regular file`);
+    if (stat.size > MAX_FILE_BYTES2) throw usage13(`--batch ${path}: exceeds ${MAX_FILE_BYTES2} bytes`);
+    text = readFileSync13(path, "utf8");
+  } catch (error) {
+    if (error instanceof CliError) throw error;
+    throw usage13(`--batch ${path}: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  const trimmed = text.trimStart();
+  return trimmed.startsWith("[") ? parsePayoutJson(text) : parsePayoutCsv(text);
+}
+function checkOutPath(raw) {
+  if (raw === void 0) return null;
+  const path = resolve4(raw);
+  if (lstatSync5(path, { throwIfNoEntry: false }) !== void 0) {
+    throw new CliError("refused", `--out: ${path} exists; never overwrites an existing file`);
+  }
+  if (statSync12(dirname12(path), { throwIfNoEntry: false })?.isDirectory() !== true) {
+    throw usage13(`--out: ${dirname12(path)} is not a directory`);
+  }
+  return path;
+}
+function payoutsFromValues(values) {
+  const batchFile = given(values, "batch");
+  if (batchFile !== void 0) {
+    if (values.to !== void 0 || values.amount !== void 0 || values.token !== void 0) {
+      throw usage13("--batch does not combine with --to, --amount, or --token");
+    }
+    return readBatchFile(batchFile);
+  }
+  if (values.to === void 0 || values.amount === void 0) {
+    throw usage13("give --to and --amount, or --batch <file>");
+  }
+  const token = values.token === void 0 ? null : address2(values, "token");
+  return [{
+    to: address2(values, "to"),
+    amount: checkAmount(given(values, "amount"), "--amount"),
+    token
+  }];
+}
+async function readTokenMeta(ep, token) {
+  const decCall = encodeFunctionData({ abi: erc20Abi, functionName: "decimals" });
+  const decRaw = resultOf(ep, "eth_call decimals()", await rpc(
+    ep,
+    "eth_call",
+    [{ to: token, data: decCall }, "latest"]
+  ));
+  let decimals;
+  try {
+    decimals = decodeFunctionResult({ abi: erc20Abi, functionName: "decimals", data: decRaw });
+  } catch {
+    throw new CliError("refused", `token ${token} did not return valid ERC-20 decimals()`);
+  }
+  if (!Number.isInteger(decimals) || decimals < 0 || decimals > DECIMALS_MAX2) {
+    throw new CliError("refused", `token ${token} returned invalid decimals: ${decimals}`);
+  }
+  const symCall = encodeFunctionData({ abi: erc20Abi, functionName: "symbol" });
+  let symbol;
+  try {
+    const symRaw = resultOf(ep, "eth_call symbol()", await rpc(
+      ep,
+      "eth_call",
+      [{ to: token, data: symCall }, "latest"]
+    ));
+    symbol = decodeFunctionResult({ abi: erc20Abi, functionName: "symbol", data: symRaw });
+  } catch {
+    symbol = null;
+  }
+  return { decimals, symbol };
+}
+async function checkNativeBalance(ep, safe, need) {
+  if (need === 0n) return;
+  const balHex = resultOf(
+    ep,
+    "eth_getBalance",
+    await rpc(ep, "eth_getBalance", [safe, "latest"]),
+    QUANTITY_RE
+  );
+  const have = BigInt(balHex);
+  if (have < need) {
+    throw new CliError("refused", `insufficient native balance: need ${formatUnits(need, 18)}, Safe holds ${formatUnits(have, 18)}`);
+  }
+}
+async function checkTokenBalance(ep, safe, token, need, meta) {
+  const callData2 = encodeFunctionData({ abi: erc20Abi, functionName: "balanceOf", args: [safe] });
+  const rawBal = resultOf(
+    ep,
+    "eth_call balanceOf()",
+    await rpc(ep, "eth_call", [{ to: token, data: callData2 }, "latest"])
+  );
+  const have = decodeFunctionResult({ abi: erc20Abi, functionName: "balanceOf", data: rawBal });
+  if (have >= need) return;
+  const dec = meta?.decimals ?? 18;
+  const sym = meta?.symbol ? ` ${quote(meta.symbol)}` : "";
+  throw new CliError("refused", `insufficient balance of ${token}${sym}: need ${formatUnits(need, dec)}, Safe holds ${formatUnits(have, dec)}`);
+}
+async function checkBalances(ep, safe, payouts, tokens) {
+  const nativeNeed = payouts.filter((p) => p.token === null).reduce((s, p) => s + p.raw, 0n);
+  await checkNativeBalance(ep, safe, nativeNeed);
+  const byToken = /* @__PURE__ */ new Map();
+  for (const p of payouts) {
+    if (p.token !== null) byToken.set(p.token, (byToken.get(p.token) ?? 0n) + p.raw);
+  }
+  for (const [token, need] of byToken) {
+    await checkTokenBalance(ep, safe, token, need, tokens.get(token.toLowerCase()));
+  }
+}
+function encodePayoutCall(p) {
+  if (p.token === null) {
+    return { to: p.to, value: p.raw, data: "0x", method: null, args: null };
+  }
+  const data = encodeFunctionData({ abi: erc20Abi, functionName: "transfer", args: [p.to, p.raw] });
+  return {
+    to: p.token,
+    value: 0n,
+    data: data.toLowerCase(),
+    method: "transfer",
+    args: null
+  };
+}
+function payoutLine(p, i) {
+  const unit = p.token === null ? "native" : `${p.symbol ? quote(p.symbol) : "ERC20"} (${p.token})`;
+  return `  ${i + 1}. ${p.amount} ${unit} (raw ${p.raw}) -> ${p.to}`;
+}
+async function scalePayouts(ep, inputs) {
+  const tokens = /* @__PURE__ */ new Map();
+  for (const p of inputs) {
+    if (p.token === null || tokens.has(p.token.toLowerCase())) continue;
+    tokens.set(p.token.toLowerCase(), await readTokenMeta(ep, p.token));
+  }
+  const payouts = inputs.map((p) => {
+    const meta = p.token === null ? { decimals: 18, symbol: null } : tokens.get(p.token.toLowerCase()) ?? { decimals: 18, symbol: null };
+    return {
+      ...p,
+      raw: parseUnits(p.amount, meta.decimals),
+      decimals: meta.decimals,
+      symbol: meta.symbol
+    };
+  });
+  return { payouts, tokens };
+}
+function writeBuilderFile(outFile, chainId, safe, calls) {
+  const doc = {
+    version: "1.0",
+    chainId: String(chainId),
+    meta: { name: `Transfer (${calls.length} payout(s))`, createdFromSafeAddress: safe },
+    transactions: calls.map((c) => ({ to: c.to, value: c.value.toString(), data: c.data }))
+  };
+  writeNew(outFile, `${JSON.stringify(doc, null, 2)}
+`);
+}
+function formatTransferResult(meta) {
+  const opName = meta.safeTx.operation === 1 ? "delegatecall" : "call";
+  return {
+    data: meta,
+    text: [
+      `Safe ${meta.safe} on ${meta.chain} (${meta.chainId}): ${meta.payouts.length} transfer(s):`,
+      ...meta.payouts.map(payoutLine),
+      `Safe transaction: to ${meta.safeTx.to}, value ${meta.safeTx.value} wei, operation ${meta.safeTx.operation} (${opName})`,
+      `Data: ${meta.safeTx.data}`,
+      ...meta.file === null ? [] : [`Wrote Transaction Builder JSON: ${meta.file}`]
+    ]
+  };
+}
+async function packTransferCalls(ep, chain, chainId, safe, calls) {
+  const msco = calls.length === 1 ? null : await findMultiSend(ep, chain, chainId, safe);
+  const multiSend = msco === null ? null : msco.address;
+  return { multiSend, safeTx: toSafeTx(calls, multiSend) };
+}
+async function txTransfer(values) {
+  const chain = given(values, "chain") ?? "";
+  const chainId = chainIdOf(chain);
+  const safe = address2(values, "safe");
+  const outFile = checkOutPath(given(values, "out"));
+  const inputs = payoutsFromValues(values);
+  const ep = await connect({ chain, chainId, ep: rpcOption(values) }, CONFIG_URL);
+  const { payouts, tokens } = await scalePayouts(ep, inputs);
+  if (values["skip-balance-check"] !== true) await checkBalances(ep, safe, payouts, tokens);
+  const calls = payouts.map(encodePayoutCall);
+  const { multiSend, safeTx } = await packTransferCalls(ep, chain, chainId, safe, calls);
+  if (outFile !== null) writeBuilderFile(outFile, chainId, safe, calls);
+  return formatTransferResult({ chain, chainId, safe, payouts, safeTx, multiSend, file: outFile });
+}
+var TX_TRANSFER = {
+  name: "tx transfer",
+  writes: false,
+  options: OPTIONS18,
+  run: txTransfer,
+  summary: "Build a native or ERC-20 transfer (or CSV/JSON batch payout) with onchain decimals and balance checks. Read only."
 };
 
 // src/cli.ts
@@ -57595,7 +64481,7 @@ function help(commands, command) {
     'Run "safe <command> --help" for the options of a command.'
   ].join("\n");
 }
-function usage8(message, commands) {
+function usage14(message, commands) {
   return new CliError("usage", `${message}. Known commands: ${commands.map((c) => c.name).join(", ")}.`);
 }
 var MULTILINE_PARSE_ERROR = "ERR_PARSE_ARGS_INVALID_OPTION_VALUE";
@@ -57645,7 +64531,7 @@ function find(words, commands) {
   const command = fits.toSorted((a, b) => b.name.length - a.name.length)[0];
   if (command === void 0) {
     const shown = words.slice(0, 2).map((word3) => JSON.stringify(word3)).join(" ");
-    throw usage8(`unknown command: ${shown}`, commands);
+    throw usage14(`unknown command: ${shown}`, commands);
   }
   return command;
 }
@@ -57661,6 +64547,13 @@ function topLevel(argv, commands) {
 function defaultSafe(command, values, io) {
   const missing = command.options.safe?.required === true && values.safe === void 0;
   if (!missing || command.writes) return;
+  const profile = activeProfileSafe();
+  if (profile !== null) {
+    values.safe = profile.safe;
+    io.err(`safe: no --safe: using profile "${profile.name}" Safe ${profile.safe}
+`);
+    return;
+  }
   const { safe } = config();
   if (safe === void 0) return;
   values.safe = safe;
@@ -57702,7 +64595,7 @@ async function dispatch(argv, commands, io, json) {
   const extra = positionals.slice(command.name.split(" ").length);
   if (extra.length > 0) {
     const shown = command.secretArgs ? "(not shown, as it can be a key)" : `"${extra.join(" ")}"`;
-    throw usage8(`unexpected argument ${shown} after "${command.name}"`, commands);
+    throw usage14(`unexpected argument ${shown} after "${command.name}"`, commands);
   }
   if (values.help === true) {
     const text = help(commands, command);
@@ -57735,7 +64628,13 @@ async function main(argv, commands, io) {
     return 0;
   } catch (error) {
     const e = asCliError(error);
-    const failed2 = { ok: false, error: { code: e.code, message: e.message }, data: e.data };
+    const errObj = {
+      code: e.code,
+      message: e.message,
+      ...e.retryable === void 0 ? {} : { retryable: e.retryable },
+      ...e.fixCommand === void 0 ? {} : { fixCommand: e.fixCommand }
+    };
+    const failed2 = { ok: false, error: errObj, data: e.data };
     if (json) io.out(`${stringify3(failed2)}
 `);
     else io.err(`safe: ${e.lines.map(escapeLine).join("\n")}
@@ -57743,36 +64642,83 @@ async function main(argv, commands, io) {
     return e.exit;
   }
 }
-var COMMANDS = [{
-  name: "manifest",
-  writes: false,
-  options: {},
-  summary: "Print the commands, options, exit codes and error codes as JSON.",
-  run() {
-    const data = manifest(COMMANDS);
-    return Promise.resolve({ data, text: JSON.stringify(data, null, 2).split("\n") });
-  }
-}, INIT, TX_PROPOSE, ...PROPOSER_COMMANDS, BUILD, OWNER, SIMULATE, STATUS, QUEUE, EXPORT_SETUP];
+async function runForMcp(argv, commands) {
+  let stdout = "";
+  let stderr = "";
+  const io = {
+    out: (t) => {
+      stdout += t;
+    },
+    err: (t) => {
+      stderr += t;
+    },
+    isTTY: false,
+    confirm: () => Promise.resolve(false)
+  };
+  const code = await main(argv, commands, io);
+  return { code, stdout, stderr };
+}
+var COMMANDS = [
+  {
+    name: "manifest",
+    writes: false,
+    options: {},
+    summary: "Print the commands, options, exit codes and error codes as JSON.",
+    run() {
+      const data = manifest(COMMANDS);
+      return Promise.resolve({ data, text: JSON.stringify(data, null, 2).split("\n") });
+    }
+  },
+  INIT,
+  AUTH_STATUS,
+  TX_PROPOSE,
+  ...PROPOSER_COMMANDS,
+  BUILD,
+  OWNER,
+  SIMULATE,
+  TX_DECODE,
+  TX_VERIFY,
+  TX_REJECT,
+  TX_TRANSFER,
+  ...TX_CONFIG_COMMANDS,
+  TX_APPROVE_HASH,
+  TX_APPROVE_PLAN,
+  POLICY_CHECK,
+  STATUS,
+  BRIEF,
+  PREPARE,
+  QUEUE,
+  BALANCES,
+  HISTORY,
+  OWNER_SAFES,
+  MESSAGES,
+  EXPORT_SETUP,
+  SETUP_VERIFY,
+  SETUP_SYNC,
+  ...LABEL_COMMANDS,
+  ...PROFILE_COMMANDS,
+  createMcpCommand(() => COMMANDS, runForMcp)
+];
 async function prompt(question, input2, output, hidden) {
   let muted = false;
   const screen = new Writable({ write(chunk, _encoding, done) {
     if (!muted) output.write(chunk);
     done();
   } });
-  const rl = createInterface({
+  const rl = createInterface3({
     input: input2,
     output: hidden ? screen : output,
     terminal: hidden || void 0,
     historySize: 0
   });
-  const { promise, resolve: resolve3 } = Promise.withResolvers();
+  const { promise, resolve: resolve5 } = Promise.withResolvers();
   rl.once("close", () => {
-    resolve3(null);
+    resolve5(null);
   });
   rl.once("SIGINT", () => {
     rl.close();
   });
-  rl.question(question, resolve3);
+  rl.question(question, resolve5);
   muted = true;
   try {
     return (await promise)?.trim() ?? null;

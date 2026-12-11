@@ -55,27 +55,14 @@ fi
 install_skills_dir() {
   local dest_root="$1"
   mkdir -p "${dest_root}"
-  local src slug name desc target_dir
-  for src in "${REPO_DIR}"/skills/*.md; do
-    slug="$(basename "${src}" .md)"
-    name="safe-${slug}"
-    case "${slug}" in
-      decode-and-explain) desc="Decode Safe transactions and explain structural risks and untrusted fields." ;;
-      propose-transaction) desc="Build, simulate, policy-check, and propose Safe transactions safely." ;;
-      read-safe-state) desc="Read Safe status, balances, history, and pending queues across chains." ;;
-      register-delegate) desc="Create a vault-backed Safe proposer key and register it via owner signature." ;;
-      *) desc="Safe smart account workflow skill (${slug})." ;;
-    esac
-    target_dir="${dest_root}/${name}"
-    mkdir -p "${target_dir}"
-    {
-      echo "---"
-      echo "name: ${name}"
-      echo "description: ${desc}"
-      echo "---"
-      echo ""
-      cat "${src}"
-    } > "${target_dir}/SKILL.md"
+  local skill_md skill_dir slug target_dir
+  for skill_md in "${REPO_DIR}"/skills/*/SKILL.md; do
+    [[ -f "${skill_md}" ]] || continue
+    skill_dir="$(dirname "${skill_md}")"
+    slug="$(basename "${skill_dir}")"
+    target_dir="${dest_root}/${slug}"
+    rm -rf "${target_dir}"
+    cp -R "${skill_dir}" "${target_dir}"
   done
 }
 
@@ -135,7 +122,7 @@ EOF
 
 install_claude() {
   install_skills_dir "${HOME}/.claude/skills"
-  echo "Installed Claude Code skills -> ${HOME}/.claude/skills/safe-*"
+  echo "Installed Claude Code skills -> ${HOME}/.claude/skills/"
   echo "Register MCP server in Claude Code:"
   if [[ "${ALLOW_WRITES}" == "true" ]]; then
     echo "  claude mcp add safe -- ${NODE_BIN} ${BUNDLE_PATH} mcp --allow-writes"
@@ -147,7 +134,7 @@ install_claude() {
 install_codex_or_omp() {
   local label="$1"
   install_skills_dir "${HOME}/.agents/skills"
-  echo "Installed ${label} skills -> ${HOME}/.agents/skills/safe-*"
+  echo "Installed ${label} skills -> ${HOME}/.agents/skills/"
   if [[ "${label}" == "Codex" ]]; then
     echo "Add to ~/.codex/config.toml:"
     echo "  [mcp_servers.safe]"
