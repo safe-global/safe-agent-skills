@@ -5,12 +5,12 @@ import type { Command, Option, Result, Values } from './cli.ts';
 import { CliError } from './errors.ts';
 import { adminRisks, risks, safeChanges } from './guard.ts';
 import { call, failure } from './http.ts';
-import { dataLine, NO_REFUND, valueLine } from './proposal.ts';
+import { dataLine, NO_REFUND, valueLine, VERSION_RE } from './proposal.ts';
 import type { Refund, SafeTx } from './proposal.ts';
 import { chainIdOf, given, HASH_RE, MULTISIG, trustedOf } from './propose.ts';
 import type { SafeInfo } from './propose.ts';
 import { isObject } from './rpc.ts';
-import { address, isHex, VERSION_RE, WEI_RE } from './simulate.ts';
+import { address, isHex, WEI_RE } from './simulate.ts';
 
 export type SafeTxDigests = { domainHash: Hex; messageHash: Hex; safeTxHash: Hex };
 export type ParsedWalletUrl = { chain: string; safe: Address; hash: Hex };

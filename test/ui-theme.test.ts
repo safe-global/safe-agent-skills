@@ -31,5 +31,7 @@ test('MCP review app HTML uses Safe{Labs} design tokens and official Safe mark',
   assert.ok(html.includes('1.166 13.662 48.17 46.676'));
   assert.ok(!html.includes('#12ff80'));
   assert.ok(!html.includes('#0f172a'));
+  assert.ok(html.includes('renderSwap'));
+  assert.ok(html.includes('CoW Explorer'));
   assert.doesNotMatch(html, FORBIDDEN_MINT_TEXT_RE);
 });

@@ -59579,6 +59579,7 @@ function renderAppScriptViews() {
     "}",
     "function renderSingle(d) {",
     "  const t = (d && d.trusted) || d || {};",
+    "  const body = (t.request && t.request.body) || {};",
     "  const [tone, lbl] = riskOf(d);",
     "  const warn = [].concat(t.warnings||[], t.safeChanges||[], t.risks||[])",
     '    .map((w) => `<div class="warn">\u2022 ${esc(w)}</div>`).join("");',
@@ -59594,12 +59595,41 @@ function renderAppScriptViews() {
     '  return `<div class="hdr"><div class="title"><span class="brand-mark">${MARK}</span>` +',
     "    `<strong>Safe Review</strong></div>` +",
     '    `<span class="badge ${tone}">${lbl}</span></div>` + signalBanner(d) + warn + uNote +',
-    '    `<div class="meta">Nonce: ${esc(t.nonce ?? "-")} | ` +',
-    '    `To: ${esc((t.tx && t.tx.to) || t.to || "-")}</div>` + hashBoxes(t) + appCmd +',
+    '    `<div class="meta">Nonce: ${esc(t.nonce ?? body.nonce ?? "-")} | ` +',
+    '    `To: ${esc((t.tx && t.tx.to) || t.to || body.to || "-")}</div>` + hashBoxes(t) + appCmd +',
     '    `<div class="acts">` +',
     '    (isDry ? `<button id="proposeBtn" class="pri">Confirm &amp; Propose</button>` : "") +',
     '    `<button id="backFleet">\u2190 Onboarding &amp; Fleet</button>` +',
     '    `<button data-open="${esc(url)}">Open in Safe{Wallet}</button></div>`;',
+    "}"
+  ].join("\n");
+}
+function renderAppScriptSwap() {
+  return [
+    "function renderSwap(d) {",
+    "  const s = (d && d.swap) || {};",
+    "  const p = (d && d.proposal) || {};",
+    "  const body = (p.request && p.request.body) || {};",
+    '  const badge = s.orderPosted ? "PROPOSED" : "DRY RUN";',
+    "  const url = p.link || walletUrl(s.chain, s.safe, p.safeTxHash,",
+    '    p.safeTxHash ? "tx" : "home");',
+    "  const cowBtn = s.cowExplorerUrl",
+    '    ? `<button data-open="${esc(s.cowExplorerUrl)}">CoW Explorer</button>` : "";',
+    '  const uidRow = s.orderUid ? `<div class="hrow"><span>orderUid</span>` +',
+    "    `<code>${esc(s.orderUid)}</code>` +",
+    '    `<button data-copy="${esc(s.orderUid)}">Copy</button></div>` : "";',
+    '  return `<div class="hdr"><div class="title"><span class="brand-mark">${MARK}</span>` +',
+    '    `<strong>CoW Swap (${esc(s.chain || "")})</strong></div>` +',
+    '    `<span class="badge ok">${badge}</span></div>` +',
+    '    `<div class="meta">${esc(s.sellAmount)} ${esc(s.sellToken)} \u2192 ` +',
+    "    `~${esc(s.quotedBuyAmount)} ${esc(s.buyToken)} ` +",
+    "    `(min ${esc(s.minBuyAmount)} | ${esc(s.partnerFeeBps)} bps fee | ` +",
+    "    `${esc(s.slippageBps)} bps slippage)</div>` +",
+    '    `<div class="meta">Nonce: ${esc(body.nonce ?? p.nonce ?? "-")} | ` +',
+    '    `To: ${esc(body.to || "-")}</div>` + hashBoxes(p) + uidRow +',
+    '    `<div class="acts"><button class="pri" data-open="${esc(url)}">` +',
+    "    `Open in Safe{Wallet}</button>${cowBtn}` +",
+    '    `<button id="backFleet">\u2190 Onboarding &amp; Fleet</button></div>`;',
     "}"
   ].join("\n");
 }
@@ -59670,9 +59700,9 @@ function renderAppScriptMain() {
     "  const rows = Array.isArray(d && d.rows) ? d.rows : null;",
     "  const isBrief = d && d.trusted && Array.isArray(d.trusted.chains);",
     '  const isFleet = d && Object.prototype.hasOwnProperty.call(d, "defaultSafe");',
-    "  root.innerHTML = rows ? renderQueue(rows, d)",
-    "    : isBrief ? renderBrief(d)",
-    "      : isFleet ? renderFleet(d) : renderSingle(d || {});",
+    "  root.innerHTML = rows ? renderQueue(rows, d) : isBrief ? renderBrief(d)",
+    "    : isFleet ? renderFleet(d) : (d && d.swap && d.proposal) ? renderSwap(d)",
+    "      : renderSingle(d || {});",
     "  wireDom(d); wireOnboardDom(d);",
     '  notify("ui/notifications/size-changed", { height: document.body.scrollHeight + 14 });',
     "}",
@@ -59768,6 +59798,7 @@ ${renderAppScriptBrief()}
 ${renderAppScriptOnboard()}
 ${renderAppScriptOnboardWire()}
 ${renderAppScriptViews()}
+${renderAppScriptSwap()}
 ${renderAppScriptMain()}
 </script></body></html>`
   ].join("\n");
@@ -60835,7 +60866,7 @@ function parseSafeWalletUrl(raw) {
   return { chain, safe: safeA, hash: hash5 };
 }
 function safeTxDigests(tx, safe, chainId, version4, refund = NO_REFUND) {
-  const parts = VERSION_RE.exec(version4 ?? "");
+  const parts = VERSION_RE2.exec(version4 ?? "");
   if (parts === null) {
     throw new CliError("refused", `unknown Safe version ${JSON.stringify(version4)}`);
   }

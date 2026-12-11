@@ -66,6 +66,9 @@ test('safeTxDigests matches safeTxHash and tx verify checks expectations and for
     const tx = { to: TO, value: 1000n, data: '0x' as const, operation: 0 as const, nonce: 3n };
     const digests = safeTxDigests(tx, SAFE, 11155111, '1.4.1', NO_REFUND);
     assert.equal(digests.safeTxHash, safeTxHash(tx, SAFE, 11155111, '1.4.1', NO_REFUND));
+    assert.deepEqual(safeTxDigests(tx, SAFE, 11155111, '1.4.1+L2', NO_REFUND), digests);
+    assert.equal(safeTxDigests(tx, SAFE, 11155111, '1.3.0+L2', NO_REFUND).safeTxHash,
+      digests.safeTxHash);
 
     handler = (url) => {
       if (url === '/api/v1/about/ethereum-rpc/') {

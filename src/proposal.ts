@@ -23,7 +23,7 @@ export type NonceKind = 'next' | 'given' | 'replaces';
 export type Summary = { chain: string; chainId: number; safe: Address; tx: SafeTx;
   nonceKind: NonceKind; note: string; hash: Hex; services?: string[]; delegate: string };
 
-const VERSION_RE = /^(\d+)\.(\d+)\.\d+(\+[0-9A-Za-z.]+)?$/;
+export const VERSION_RE = /^(\d+)\.(\d+)\.\d+(\+[0-9A-Za-z.]+)?$/;
 export const NO_REFUND: Refund = { safeTxGas: 0n, baseGas: 0n, gasPrice: 0n, gasToken: zeroAddress,
   refundReceiver: zeroAddress };
 
