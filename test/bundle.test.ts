@@ -56,13 +56,18 @@ function install(): string {
   const [packed] = JSON.parse(npm(root, ['pack', '--json', '--pack-destination', root])) as
     [{ filename: string }];
   const modules = join(DIR, 'install', 'node_modules');
-  mkdirSync(join(modules, 'safe-agent-skills'), { recursive: true });
-  execFileSync('tar', ['-xzf', join(root, packed.filename), '-C',
-    join(modules, 'safe-agent-skills'), '--strip-components', '1']);
+  const pkgDir = join(modules, '@safe-global', 'cli');
+  mkdirSync(pkgDir, { recursive: true });
+  execFileSync('tar', ['-xzf', join(root, packed.filename), '-C', pkgDir, '--strip-components',
+    '1']);
   mkdirSync(join(modules, '.bin'));
-  symlinkSync(join('..', 'safe-agent-skills', 'dist', 'safe.mjs'), join(modules, '.bin', 'safe'));
-  const unpacked = join(modules, 'safe-agent-skills', 'package.json');
+  symlinkSync(join('..', '@safe-global', 'cli', 'dist', 'safe.mjs'),
+    join(modules, '.bin', 'safe'));
+  const unpacked = join(pkgDir, 'package.json');
   const pkg = JSON.parse(readFileSync(unpacked, 'utf8')) as Record<string, unknown>;
+  assert.equal(pkg.name, '@safe-global/cli');
+  assert.equal(pkg.private, undefined);
+  assert.deepEqual(pkg.publishConfig, { access: 'public', provenance: true });
   assert.deepEqual([pkg.dependencies, pkg.optionalDependencies, pkg.peerDependencies],
     [undefined, undefined, undefined], 'the bundle holds every runtime dependency');
   return join(modules, '.bin', 'safe');
