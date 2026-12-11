@@ -59527,7 +59527,7 @@ function renderAppScriptOnboardWire() {
     '  const back = document.getElementById("backFleet");',
     '  if (back) back.addEventListener("click", async () => {',
     '    render(unpackTool(await callRpc("tools/call",',
-    '      { name: "safe_review_dashboard", arguments: {} })));',
+    '      { name: "safe_onboard", arguments: {} })));',
     "  });",
     "}"
   ].join("\n");
@@ -59556,8 +59556,8 @@ function renderAppScriptViews() {
     '      `<strong>Safe Queue (${esc(emptyChain||"")})</strong></div>` +',
     '      `<span class="badge success">EMPTY</span></div>` +',
     '      `<div class="meta">No pending transactions for ${esc(safe)}.</div>` +',
-    '      `<div class="acts"><button data-open="${esc(url)}">Open in Safe{Wallet}</button>` +',
-    "      `</div>`;",
+    '      `<div class="acts"><button id="backFleet">\u2190 Onboarding &amp; Fleet</button>` +',
+    '      `<button data-open="${esc(url)}">Open in Safe{Wallet}</button></div>`;',
     "  }",
     '  const list = rows.map((r, i) => `<button class="qitem ${i===activeRow?"sel":""}" ` +',
     '    `data-idx="${i}">#${esc(r.nonce)} \xB7 ${(r.confirmations||[]).length}/${esc(r.threshold)}`+',
@@ -59569,7 +59569,8 @@ function renderAppScriptViews() {
     '    `<span class="badge ${tone}">${lbl}</span></div><div class="qlist">${list}</div>` +',
     '    `<div class="meta">To: ${esc(cur.to)} | Value: ${esc(cur.value)} | ` +',
     '    `Op: ${cur.operation===1?"DELEGATECALL":"CALL"}</div>` + hashBoxes(cur) +',
-    '    `<div class="acts"><button data-open="${esc(url)}">Open in Safe{Wallet}</button></div>`;',
+    '    `<div class="acts"><button id="backFleet">\u2190 Onboarding &amp; Fleet</button>` +',
+    '    `<button data-open="${esc(url)}">Open in Safe{Wallet}</button></div>`;',
     "}",
     "function renderSingle(d) {",
     "  const t = (d && d.trusted) || d || {};",
@@ -59592,6 +59593,7 @@ function renderAppScriptViews() {
     '    `To: ${esc((t.tx && t.tx.to) || t.to || "-")}</div>` + hashBoxes(t) + appCmd +',
     '    `<div class="acts">` +',
     '    (isDry ? `<button id="proposeBtn" class="pri">Confirm &amp; Propose</button>` : "") +',
+    '    `<button id="backFleet">\u2190 Onboarding &amp; Fleet</button>` +',
     '    `<button data-open="${esc(url)}">Open in Safe{Wallet}</button></div>`;',
     "}"
   ].join("\n");
