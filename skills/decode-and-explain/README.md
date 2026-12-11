@@ -11,16 +11,28 @@ Everything runs **100% locally on your machine** — no hosted MCP server sits b
 Safe{Wallet}, and no API key, private key, or passphrase ever enters chat. Pick the option that
 matches your AI client:
 
-### 1. Claude Desktop (1-click, zero terminal)
+### 1. Claude Desktop (1-click, zero terminal, zero npm)
 
 1. Download **`safe-cli.mcpb`** from
-   [GitHub Releases](https://github.com/safe-global/safe-agent-skills/releases) (or build it
-   locally from a checkout with `npm run mcpb`).
+   [GitHub Releases](https://github.com/safe-global/safe-agent-skills/releases/latest/download/safe-cli.mcpb)
+   (or build it locally from a checkout with `npm run mcpb`).
 2. Double-click `safe-cli.mcpb` to install the local **Safe{Labs} CLI** MCP 2.0 server and
    interactive review UI in Claude Desktop.
-3. Restart Claude Desktop (`Cmd+Q`) and send: **`Start Safe onboarding`**.
+3. Open a new chat and send: **`Start Safe onboarding`**.
 
-### 2. Claude Code (Plugin — installs skills + local MCP server)
+### 2. 1-Line Terminal Installer (zero `git clone`, zero npm)
+
+Downloads the verified `safe.mjs` bundle + 4 skills from GitHub Releases, checks SHA-256 against
+`SHA256SUMS`, and configures your MCP client:
+
+```sh
+curl -fsSL https://github.com/safe-global/safe-agent-skills/releases/latest/download/install.sh | bash
+```
+
+Pass `-- --target claude|claude-desktop|antigravity|codex|omp|all` (default `claude-desktop`),
+or `-- --mcpb` to download, verify, and open `safe-cli.mcpb`.
+
+### 3. Claude Code (Plugin — installs skills + local MCP server)
 
 Type these commands in Claude Code:
 
@@ -33,7 +45,7 @@ This installs both the 4 skills (`safe:read-safe-state`, `safe:decode-and-explai
 `safe:propose-transaction`, `safe:register-delegate`) and the local `safe mcp --allow-writes`
 server automatically.
 
-### 3. Any Agent (Claude Desktop, Claude Code, Codex, Cursor, Antigravity, omp)
+### 4. Any Agent (Skills only or checkout)
 
 - Skills only (zero build):
 
@@ -41,13 +53,11 @@ server automatically.
   npx skills add safe-global/safe-agent-skills
   ```
 
-- Full local MCP 2.0 server + Safe{Labs} UI + skills from a checkout:
+- From a git checkout:
 
   ```sh
   bash scripts/install-agent.sh --target claude-desktop --allow-writes
   ```
-
-  Supported targets: `claude-desktop`, `claude`, `antigravity`, `codex`, `omp`, or `all`.
 
 - By hand: copy a folder `skills/<name>/` into the skills folder of your agent. Each skill folder
   holds the skill (`SKILL.md`), the CLI (`safe.mjs`) and `scripts/safe-api.sh`.
@@ -77,8 +87,8 @@ your AI handles setup and opens the 3-step Safe{Labs} onboarding card:
 Set up the official Safe{Labs} local CLI and MCP server from https://github.com/safe-global/safe-agent-skills.
 
 Follow these rules:
-1. If you have access to my machine's terminal, clone the repo into ~/.safe-agent-skills, run `npm ci && npm run build && npm run mcpb`, and run `bash scripts/install-agent.sh --target claude-desktop --allow-writes`.
-2. If you do not have access to my macOS terminal, do not explain internals — just give me ONE single Terminal command that installs it for Claude Desktop (or builds `dist/safe-cli.mcpb` and opens it in Finder so I can double-click it), then tell me to restart Claude Desktop (Cmd+Q) and reply "ready".
+1. Prefer the zero-npm GitHub Release installer (`curl -fsSL https://github.com/safe-global/safe-agent-skills/releases/latest/download/install.sh | bash`) or the 1-click `safe-cli.mcpb` release asset. If no release is published yet, clone the repo into ~/.safe-agent-skills, run `npm ci && npm run build && npm run mcpb`, and run `bash scripts/install-agent.sh --target claude-desktop --allow-writes`.
+2. If you do not have access to my macOS terminal, do not explain internals — just give me ONE single Terminal command (or the direct `safe-cli.mcpb` link to double-click), then tell me to restart Claude Desktop (Cmd+Q) if needed and reply "ready".
 3. Once the `safe` MCP server is connected, immediately call `safe_onboard` to open the 3-step Safe{Labs} onboarding card (Safe API key in Keychain/1Password, Safe discovery, and optional vault-backed proposer setup).
 4. Never ask me to paste an API key, private key, or passphrase into chat, and never write a custom MCP server.
 ```

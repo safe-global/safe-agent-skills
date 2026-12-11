@@ -42,4 +42,5 @@ jobs:
             gh release delete "$tag" --yes
           fi
           gh release create "$tag" --draft --target "$GITHUB_SHA" --generate-notes \
-            dist/*.tar.gz dist/index.json dist/safe-cli.mcpb
+            dist/*.tar.gz dist/index.json dist/safe-cli.mcpb dist/safe.mjs \
+            dist/SHA256SUMS dist/server.json scripts/install.sh

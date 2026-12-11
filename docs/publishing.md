@@ -1,69 +1,47 @@
-# Publishing `@safe-global/cli` to npm
+# Publishing Safe CLI, `.mcpb`, and MCP Registry (Zero-npm First)
 
-This repository publishes the bundled `safe` CLI as [`@safe-global/cli`](https://www.npmjs.com/package/@safe-global/cli) using **GitHub Actions OIDC Trusted Publishing** (no long-lived `NPM_TOKEN` secret, automatic SLSA provenance attestation).
+All primary distribution channels work **100% from GitHub Releases** with SHA-256 verification — no npm account or npm publish permissions are required.
+
+## 1. GitHub Release (Primary — builds `.mcpb`, `safe.mjs`, `server.json`, `SHA256SUMS`, `install.sh`)
+
+1. Bump `"version"` in `package.json` (and sync `package-lock.json`) and merge to `main`.
+2. Run the **Draft release** workflow (`.github/workflows/release.yml`) on `main`.
+3. Review the draft release `v<version>` — it automatically attaches:
+   - `safe-cli.mcpb` (1-click Claude Desktop Extension)
+   - `safe.mjs` (self-contained local CLI + MCP 2.0 server)
+   - `SHA256SUMS` (SHA-256 digests for `safe.mjs` and `safe-cli.mcpb`)
+   - `server.json` (MCP Registry manifest with `registryType: "mcpb"` and exact `fileSha256`)
+   - `install.sh` (1-line SHA-256-verified terminal installer)
+   - `*.tar.gz` + `index.json` (4 Agent Skill archives + discovery index)
+4. Click **Publish release**.
+
+Once published:
+- **Claude Desktop** users can double-click `safe-cli.mcpb` directly.
+- **Terminal / AI agents** can run `curl -fsSL https://github.com/safe-global/safe-agent-skills/releases/latest/download/install.sh | bash`.
+- **Claude Code** users can run `/plugin marketplace add safe-global/safe-agent-skills` and `/plugin install safe@safe-agent-skills`.
+- **Agent Skills** users can run `npx skills add safe-global/safe-agent-skills`.
+
+## 2. Official MCP Registry (`registry.modelcontextprotocol.io` — Zero npm)
+
+Feeds **VS Code MCP Gallery**, **GitHub Copilot**, and **Cursor** using GitHub OAuth only:
+
+```bash
+curl -fsSL https://github.com/safe-global/safe-agent-skills/releases/latest/download/server.json -o server.json
+mcp-publisher login github
+mcp-publisher publish
+```
+
+`server.json` uses `registryType: "mcpb"` pointing to the GitHub Release `safe-cli.mcpb` URL with its exact `fileSha256`.
+
+## 3. Claude Desktop Extensions Directory
+
+Submit the `safe-cli.mcpb` asset from the published GitHub Release to Anthropic's Desktop Extension Directory (`https://clau.de/desktop-extention-submission`) for in-app 1-click install and updates.
+
+## 4. Optional: npm (`@safe-global/cli`) via OIDC Trusted Publishing
 
 > The existing `@safe-global/safe-cli` package is intentionally left untouched.
 
-## 1. One-time package creation (new package only)
-
-Because npm Trusted Publishers can only be configured after a package exists on npmjs.com, a `@safe-global` npm org maintainer performs the very first publish once from an authenticated npm session:
-
-```bash
-npm ci --ignore-scripts
-npm run build
-npm pack --dry-run
-npm publish --access public
-```
-
-(Or publish an initial prerelease like `1.1.0-alpha.0` with `npm publish --access public --tag next`.)
-
-## 2. One-time Trusted Publisher setup on npmjs.com
-
-Immediately after the first publish:
-
-1. Open `https://www.npmjs.com/package/@safe-global/cli/access`.
-2. Under **Trusted Publisher**, add **GitHub Actions**:
-   - **Organization or user**: `safe-global`
-   - **Repository**: `safe-agent-skills`
-   - **Workflow filename**: `publish-npm.yml`
-   - **Environment**: *(leave blank unless you add an `npm` GitHub Environment)*
-3. Save. No `NPM_TOKEN` repository secret is needed.
-
-## 3. Ongoing release flow
-
-1. Bump `"version"` in `package.json` (and sync `package-lock.json`) and merge to `main`.
-2. Run the **Draft release** workflow (`.github/workflows/release.yml`) on `main` to build the GitHub Release skill archives and `index.json`.
-3. Review and publish the draft GitHub Release.
-4. Publishing the release automatically triggers **Publish to npm** (`.github/workflows/publish-npm.yml`), which:
-   - Verifies the release tag equals `v<package.json version>`,
-   - Runs `npm run typecheck`, `npm run lint`, `npm test`, and `npm run build`,
-   - Inspects the tarball with `npm pack --dry-run`, and
-   - Runs `npm publish --provenance --access public --tag <latest|next>` (`next` for prerelease versions containing `-`, `latest` otherwise).
-
-To test the publish pipeline without publishing, trigger **Publish to npm** manually via **Run workflow** with `dry_run: true` (the default).
-
-## 4. Local verification
-
-```bash
-npm run build
-npm pack --dry-run
-node --test test/bundle.test.ts
-```
-
-The tarball must contain only `LICENSE`, `README.md`, `dist/safe.mjs`, and `package.json` with zero runtime dependencies.
-
-## 5. Step 2 cutover (after `v1.1.0` is live on npm)
-
-Once `@safe-global/cli` is published on npm, a follow-up PR can remove the committed `skills/*/safe.mjs` copies from git and update the skill guides (`skills/*/SKILL.md`) to invoke `npx -y @safe-global/cli` (or `safe` when installed globally), while optionally keeping `scripts/pack.ts` bundling `safe.mjs` for offline GitHub Release archives.
-
-## 6. Publishing to Stores & Registries (Local-Only)
-
-All store distributions run the verified CLI locally on the user's machine (zero hosted MCP proxy):
-
-- **Official MCP Registry (`registry.modelcontextprotocol.io`)** — feeds VS Code MCP Gallery, GitHub Copilot, and Cursor:
-  1. Ensure `@safe-global/cli` is live on npm with `"mcpName": "io.github.safe-global/safe-cli"` in `package.json`.
-  2. Run `mcp-publisher login github && mcp-publisher publish` from the repo root (reads `server.json`).
-- **Claude Desktop Extensions Directory** (`Settings → Extensions → Browse`):
-  - Submit the deterministic `dist/safe-cli.mcpb` bundle attached to each GitHub Release by `.github/workflows/release.yml`.
-- **Claude Code Plugin Marketplace**:
-  - Already live via `.claude-plugin/marketplace.json` and `.claude-plugin/plugin.json` (installs both the 4 skills and the local `safe mcp --allow-writes` server).
+If a `@safe-global` npm org maintainer later enables npm publishing:
+1. Run one-time bootstrap publish: `npm ci --ignore-scripts && npm run build && npm publish --access public`.
+2. Configure Trusted Publisher on `https://www.npmjs.com/package/@safe-global/cli/access` for `safe-global/safe-agent-skills` workflow `publish-npm.yml`.
+3. Future GitHub Releases will also auto-publish `@safe-global/cli` with SLSA `--provenance`.

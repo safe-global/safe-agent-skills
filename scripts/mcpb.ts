@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { dirname, join, relative } from 'node:path';
+import { basename, dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { crc32, deflateRawSync } from 'node:zlib';
 
@@ -142,7 +143,42 @@ function buildManifest(version: string): Buffer {
   return Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
 }
 
-/** Builds a reproducible .mcpb Claude Desktop Extension archive and returns its path. */
+const sha256Hex = (buf: Buffer) => createHash('sha256').update(buf).digest('hex');
+
+function buildServerJson(version: string, fileSha256: string): Buffer {
+  const doc = {
+    $schema: 'https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json',
+    name: 'io.github.safe-global/safe-cli',
+    title: 'Safe{Labs} CLI',
+    description: 'Local Safe smart account MCP server: inspect Safes, simulate & verify EIP-712 ' +
+      'hashes, and propose.',
+    version,
+    repository: {
+      url: 'https://github.com/safe-global/safe-agent-skills',
+      source: 'github',
+    },
+    packages: [
+      {
+        registryType: 'mcpb',
+        identifier: 'https://github.com/safe-global/safe-agent-skills/releases/download/' +
+          `v${version}/safe-cli.mcpb`,
+        version,
+        fileSha256,
+        transport: { type: 'stdio' },
+      },
+    ],
+  };
+  return Buffer.from(`${JSON.stringify(doc, null, 2)}\n`, 'utf8');
+}
+
+function writeAtomic(target: string, body: Buffer): void {
+  mkdirSync(dirname(target), { recursive: true });
+  const tmp = `${target}.${process.pid}.part`;
+  writeFileSync(tmp, body);
+  renameSync(tmp, target);
+}
+
+/** Builds a reproducible .mcpb archive plus server.json and SHA256SUMS next to it. */
 export function buildMcpb(outFile?: string): string {
   const { version } = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as
     { version: string };
@@ -150,19 +186,23 @@ export function buildMcpb(outFile?: string): string {
   execFileSync(process.execPath, [join(ROOT, 'scripts', 'build.ts'), 'cli', bundlePath],
     { stdio: 'inherit' });
   const target = outFile ?? join(ROOT, 'dist', 'safe-cli.mcpb');
+  const cliBytes = readFileSync(bundlePath);
   const entries: ZipEntry[] = [
     { path: 'manifest.json', body: buildManifest(version), mode: 0o644 },
     { path: 'icon.png', body: readFileSync(join(ROOT, 'assets', 'icon.png')), mode: 0o644 },
     { path: 'LICENSE', body: readFileSync(join(ROOT, 'LICENSE')), mode: 0o644 },
     { path: 'README.md', body: readFileSync(join(ROOT, 'README.md')), mode: 0o644 },
-    { path: 'server/safe.mjs', body: readFileSync(bundlePath), mode: 0o755 },
+    { path: 'server/safe.mjs', body: cliBytes, mode: 0o755 },
   ];
   const zip = writeZip(entries);
-  mkdirSync(dirname(target), { recursive: true });
-  const tmp = `${target}.${process.pid}.part`;
-  writeFileSync(tmp, zip);
-  renameSync(tmp, target);
-  console.error(`mcpb: wrote ${relative(ROOT, target)} (${zip.length} bytes)`);
+  writeAtomic(target, zip);
+  const mcpbSha = sha256Hex(zip);
+  const cliSha = sha256Hex(cliBytes);
+  const outDir = dirname(target);
+  writeAtomic(join(outDir, 'server.json'), buildServerJson(version, mcpbSha));
+  writeAtomic(join(outDir, 'SHA256SUMS'),
+    Buffer.from(`${cliSha}  safe.mjs\n${mcpbSha}  ${basename(target)}\n`, 'utf8'));
+  console.error(`mcpb: wrote ${relative(ROOT, target)} (${zip.length} bytes, sha256 ${mcpbSha})`);
   return target;
 }
 

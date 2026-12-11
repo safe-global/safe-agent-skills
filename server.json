@@ -10,24 +10,13 @@
   },
   "packages": [
     {
-      "registryType": "npm",
-      "identifier": "@safe-global/cli",
+      "registryType": "mcpb",
+      "identifier": "https://github.com/safe-global/safe-agent-skills/releases/download/v1.1.0/safe-cli.mcpb",
       "version": "1.1.0",
+      "fileSha256": "2bee1dcac02eb7983c473b2341410276fd87819c5d3495a06680276c7df0c0af",
       "transport": {
         "type": "stdio"
-      },
-      "packageArguments": [
-        { "type": "positional", "value": "mcp" },
-        { "type": "named", "name": "--allow-writes" }
-      ],
-      "environmentVariables": [
-        {
-          "name": "SAFE_API_KEY",
-          "description": "Optional Safe developer API key from https://developer.safe.global (or configure in chat via safe_onboard).",
-          "isRequired": false,
-          "isSecret": true
-        }
-      ]
+      }
     }
   ]
 }

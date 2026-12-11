@@ -1,11 +1,31 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { buildMcpb } from '../scripts/mcpb.ts';
 import { VERSION } from '../src/version.ts';
+
+function assertGeneratedRegistry(dir: string, mcpbPath: string): void {
+  const expectedSha = createHash('sha256').update(readFileSync(mcpbPath)).digest('hex');
+  const genSrv = JSON.parse(readFileSync(join(dir, 'server.json'), 'utf8')) as {
+    name: string; version: string;
+    packages: { registryType: string; identifier: string; fileSha256: string;
+      transport: { type: string } }[];
+  };
+  assert.equal(genSrv.name, 'io.github.safe-global/safe-cli');
+  assert.equal(genSrv.version, VERSION);
+  const entry = genSrv.packages[0];
+  assert.ok(entry !== undefined, 'missing packages[0]');
+  assert.equal(entry.registryType, 'mcpb');
+  assert.equal(entry.fileSha256, expectedSha);
+  assert.equal(entry.transport.type, 'stdio');
+  const sums = readFileSync(join(dir, 'SHA256SUMS'), 'utf8');
+  assert.ok(sums.includes('  safe.mjs\n'), 'SHA256SUMS must list safe.mjs');
+  assert.ok(sums.includes(`${expectedSha}  b.mcpb\n`), 'SHA256SUMS must list mcpb digest');
+}
 
 test('buildMcpb produces a valid, reproducible .mcpb Claude Desktop extension', () => {
   const dir = mkdtempSync(join(tmpdir(), 'safe-mcpb-'));
@@ -68,6 +88,7 @@ test('buildMcpb produces a valid, reproducible .mcpb Claude Desktop extension', 
     });
     const toolNames = lines[1]?.result?.tools?.map((t) => t.name) ?? [];
     assert.ok(toolNames.includes('safe_onboard'), 'safe_onboard tool must be exposed');
+    assertGeneratedRegistry(dir, a);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -88,23 +109,26 @@ test('.claude-plugin/plugin.json configures the local MCP server via CLAUDE_PLUG
   assert.ok(safeSrv.args?.includes('mcp'));
 });
 
-test('server.json MCP Registry manifest matches package.json npm metadata', () => {
+test('server.json MCP Registry manifest targets GitHub Release mcpb with sha256', () => {
   const root = new URL('../', import.meta.url);
   const pkg = JSON.parse(readFileSync(new URL('package.json', root), 'utf8')) as {
-    name: string; version: string; mcpName: string;
+    version: string; mcpName: string;
   };
   const srv = JSON.parse(readFileSync(new URL('server.json', root), 'utf8')) as {
     name: string; version: string;
-    packages: { registryType: string; identifier: string; version: string;
+    packages: { registryType: string; identifier: string; version: string; fileSha256: string;
       transport: { type: string } }[];
   };
   assert.equal(srv.name, pkg.mcpName);
   assert.equal(srv.name, 'io.github.safe-global/safe-cli');
   assert.equal(srv.version, pkg.version);
-  const npmPkg = srv.packages[0];
-  assert.ok(npmPkg !== undefined, 'missing packages[0] in server.json');
-  assert.equal(npmPkg.registryType, 'npm');
-  assert.equal(npmPkg.identifier, pkg.name);
-  assert.equal(npmPkg.version, pkg.version);
-  assert.equal(npmPkg.transport.type, 'stdio');
+  const mcpbPkg = srv.packages[0];
+  assert.ok(mcpbPkg !== undefined, 'missing packages[0] in server.json');
+  assert.equal(mcpbPkg.registryType, 'mcpb');
+  assert.equal(mcpbPkg.identifier,
+    'https://github.com/safe-global/safe-agent-skills/releases/download/' +
+      `v${pkg.version}/safe-cli.mcpb`);
+  assert.equal(mcpbPkg.version, pkg.version);
+  assert.match(mcpbPkg.fileSha256, /^[0-9a-f]{64}$/);
+  assert.equal(mcpbPkg.transport.type, 'stdio');
 });
