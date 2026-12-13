@@ -1,13 +1,13 @@
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import type { Address } from 'viem';
 import { currentAuthStatus } from './auth.ts';
 import type { Command, Option, Result, Values } from './cli.ts';
+import { configPath } from './config.ts';
 import { CliError } from './errors.ts';
 import { readRegularFileSync, writeFileAtomicSync } from './fs-safe.ts';
 import { call } from './http.ts';
 import { lookup } from './lookup.ts';
 import type { ChainState } from './lookup.ts';
-import { defaultPorts } from './runtime.ts';
 import { isObject } from './rpc.ts';
 import { address } from './simulate.ts';
 import { readQuota } from './status.ts';
@@ -282,15 +282,15 @@ async function resolveQuota(
 }
 
 async function brief(values: Values): Promise<Result> {
-  const ports = defaultPorts();
+  const configDir = dirname(configPath());
   const safe = address(values, 'safe');
   const limit = parseLimit(values.limit);
   const explicitSlugs = resolveSlugs(values);
-  const slugs = pickSlugs(explicitSlugs, ports.configDir, safe, ports.clock());
+  const slugs = pickSlugs(explicitSlugs, configDir, safe, Date.now());
   const states = await lookup(safe, slugs);
   const deployed = states.filter((c) => c.status === 'deployed').slice(0, MAX_BRIEF_CHAINS);
   if (explicitSlugs === undefined || explicitSlugs[0] === 'all') {
-    writeCachedChains(ports.configDir, safe, deployed.map((d) => d.chain), ports.clock());
+    writeCachedChains(configDir, safe, deployed.map((d) => d.chain), Date.now());
   }
   const signal = AbortSignal.timeout(DEADLINE_MS);
   const fetched = await Promise.all(
@@ -299,7 +299,7 @@ async function brief(values: Values): Promise<Result> {
   const snapshots = fetched.map((f) => f.snapshot);
   const quotaRemaining = await resolveQuota(fetched, deployed[0]?.chain, signal);
   const envelope = buildBriefEnvelope({
-    safe, timestampMs: ports.clock(), authSource: currentAuthStatus().source,
+    safe, timestampMs: Date.now(), authSource: currentAuthStatus().source,
     quotaRemaining, snapshots, simulateHint: values.simulate === true,
   });
   const lines = [

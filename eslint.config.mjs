@@ -130,7 +130,7 @@ export default defineConfig(
   },
   {
     files: ['src/**/*.ts'],
-    ignores: ['src/net.ts', 'src/runtime.ts'],
+    ignores: ['src/net.ts'],
     rules: {
       'no-restricted-globals': ['error', {
         name: 'fetch',

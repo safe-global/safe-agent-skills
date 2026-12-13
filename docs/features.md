@@ -44,7 +44,7 @@
 - **Compile-Time Trust Boundary & Prompt-Injection Scanner (`src/trust.ts`)**:
   - Branded `Untrusted<T>` taint tracking and trust-partitioned `{ trusted, untrusted, securitySignals }` envelopes.
   - Deterministic scanner flagging prompt-injection payloads in external API/onchain strings (`notes`, token symbols, contract names, `originName`, revert strings).
-- **Core Runtime Architecture**: explicit `Ports` struct, `DomainResult<T, E>`, concurrent-safe config reloads for long-lived MCP servers, and machine-actionable `CliError` metadata (`retryable`, `fixCommand`).
+- **Core Runtime Architecture**: single-owner bounded file I/O (`src/fs-safe.ts`) and hardened outbound HTTP (`src/net.ts`), `AsyncLocalStorage`-isolated request metadata (`src/identity.ts`), concurrent-safe config reloads for long-lived MCP servers, and machine-actionable `CliError` metadata (`retryable`, `fixCommand`).
 
 ---
 

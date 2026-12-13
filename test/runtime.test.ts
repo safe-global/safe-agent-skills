@@ -7,32 +7,6 @@ import { main } from '../src/cli.ts';
 import type { Command, Io } from '../src/cli.ts';
 import { config, saveConfig } from '../src/config.ts';
 import { CliError } from '../src/errors.ts';
-import { defaultPorts, err, ok, unwrapResult } from '../src/runtime.ts';
-import type { Ports } from '../src/runtime.ts';
-
-test('DomainResult helpers ok, err, unwrapResult and defaultPorts work deterministically', () => {
-  const good = ok(42);
-  assert.equal(unwrapResult(good), 42);
-  const bad = err(new CliError('usage', 'bad input', {
-    retryable: false, fixCommand: 'safe init',
-  }));
-  assert.throws(() => unwrapResult(bad), (e: unknown) =>
-    e instanceof CliError && e.retryable === false && e.fixCommand === 'safe init');
-
-  const prod = defaultPorts();
-  assert.equal(typeof prod.clock(), 'number');
-  assert.equal(typeof prod.configDir, 'string');
-  assert.equal(typeof prod.fetch, 'function');
-
-  const fakePorts: Ports = {
-    clock: () => 1_700_000_000_000,
-    env: { SAFE_PROFILE: 'treasury' },
-    configDir: '/tmp/fake-safe-cli',
-    fetch: () => Promise.resolve(new Response('{}')),
-  };
-  assert.equal(fakePorts.clock(), 1_700_000_000_000);
-  assert.equal(fakePorts.env.SAFE_PROFILE, 'treasury');
-});
 
 test('config() refreshes when XDG_CONFIG_HOME changes across long-lived MCP calls', () => {
   const prev = process.env.XDG_CONFIG_HOME;
