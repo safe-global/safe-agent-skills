@@ -8,11 +8,6 @@ on:
   release:
     types: [published]
   workflow_dispatch:
-    inputs:
-      dry_run:
-        description: Run npm publish --dry-run without publishing to npm
-        type: boolean
-        default: true
 
 permissions: {}
 
@@ -56,7 +51,6 @@ jobs:
       - name: Publish @safe-global/cli
         env:
           EVENT_NAME: ${{ github.event_name }}
-          DRY_RUN: ${{ inputs.dry_run }}
         run: |
           pkg_version="$(node -p "JSON.parse(fs.readFileSync('package.json', 'utf8')).version")"
           dist_tag="latest"
