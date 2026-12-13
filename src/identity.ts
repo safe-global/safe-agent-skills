@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { VERSION } from './version.ts';
 
 export type App = 'cli' | 'skill';
@@ -21,13 +22,13 @@ const MCP_CLIENT_PATTERNS: readonly [RegExp, McpClient][] = [
   [/windsurf|codeium/i, 'windsurf'],
 ];
 // Safe counts the runs of a command by this comment of the User-Agent, as `export`.
-let runComment: 'export' | null = null;
+const runCommentStore = new AsyncLocalStorage<'export' | null>();
 let mcpActive = false;
 let mcpClient: McpClient | null = null;
 
-/** Sets the comment of the User-Agent of every later request of this process; null: none. */
-export function setRunComment(comment: 'export' | null): void {
-  runComment = comment;
+/** Runs fn with a User-Agent comment scoped to its async call tree (safe for concurrent MCP). */
+export function withRunComment<T>(comment: 'export' | null, fn: () => T): T {
+  return runCommentStore.run(comment, fn);
 }
 
 /** Maps an MCP initialize clientInfo.name to an allowlisted host family (never raw text). */
@@ -42,16 +43,21 @@ export function setMcpContext(active: boolean, client: McpClient | null = null):
   mcpClient = active ? client : null;
 }
 
+function agentComments(test: boolean): string[] {
+  const comment = runCommentStore.getStore();
+  return [
+    ...(mcpActive ? ['mcp'] : []),
+    ...(mcpActive && mcpClient !== null ? [mcpClient] : []),
+    ...(comment ? [comment] : []),
+    ...(test ? ['test'] : []),
+  ];
+}
+
 /** Who calls: the User-Agent of each request and the origin fields of a proposal. */
 export function identity(app: App, test: boolean): Identity {
   const name = NAMES[app];
   const appName = test ? `${name}-test` : name;
-  const parts = [
-    ...(mcpActive ? ['mcp'] : []),
-    ...(mcpActive && mcpClient !== null ? [mcpClient] : []),
-    ...(runComment === null ? [] : [runComment]),
-    ...(test ? ['test'] : []),
-  ];
+  const parts = agentComments(test);
   const suffix = parts.length === 0 ? '' : `; ${parts.join('; ')}`;
   return {
     userAgent: `${name} (+${REPO_URL}${suffix})`,

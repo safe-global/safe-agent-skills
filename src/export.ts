@@ -8,7 +8,7 @@ import type { Command, Context, Io, Result, Values } from './cli.ts';
 import { readSingleton, slotAddress } from './deployments.ts';
 import { CliError } from './errors.ts';
 import { writeFileExclusiveSync } from './fs-safe.ts';
-import { setRunComment } from './identity.ts';
+import { withRunComment } from './identity.ts';
 import { ABI, GUARD_SLOT, SENTINEL, lookupAt, pool, readModules, view, viaApi }
   from './lookup.ts';
 import type { ChainRead, ChainState, Reader, State } from './lookup.ts';
@@ -444,12 +444,7 @@ async function exportSetup(values: Values, ctx: Context): Promise<Result> {
   const slugs = chains === 'all' ? Object.keys(CHAINS) :
     [...new Set(chains.split(',').map((slug) => slug.trim()))];
   const scope = { slugs, read: chains === 'all' ? 'all' : slugs.toSorted() };
-  setRunComment('export');
-  try {
-    return await exportRun(safe, scope, file, ctx);
-  } finally {
-    setRunComment(null);
-  }
+  return withRunComment('export', () => exportRun(safe, scope, file, ctx));
 }
 
 export const EXPORT_SETUP: Command = {
