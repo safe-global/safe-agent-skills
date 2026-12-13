@@ -79,12 +79,16 @@ test('MCP command registries and UI_TOOLS stay in sync with registered CLI comma
       assert.ok(commandNames.has(name), `MCP_COMMAND_SETS.${group} names unknown CLI "${name}"`);
     }
   }
-  const allToolNames = new Set(mcpTools(COMMANDS, true, true).map((t) => t.name));
+  const allTools = mcpTools(COMMANDS, true, true);
+  const allToolNames = new Set(allTools.map((t) => t.name));
   for (const tool of UI_TOOLS) {
     assert.ok(allToolNames.has(tool), `UI_TOOLS names unknown MCP tool "${tool}"`);
   }
-  const exportTool = mcpTools(COMMANDS, true, true).find((t) => t.name === 'safe_export_setup');
-  assert.ok(exportTool !== undefined);
-  assert.equal('out' in exportTool.inputSchema.properties, false,
-    'safe_export_setup must not expose --out');
+  for (const excluded of ['safe_proposer_new_key', 'safe_proposer_key_migrate']) {
+    assert.equal(allToolNames.has(excluded), false, `${excluded} must not be exposed in MCP`);
+  }
+  for (const tool of allTools) {
+    assert.equal('out' in tool.inputSchema.properties, false,
+      `${tool.name} must not expose --out in MCP`);
+  }
 });

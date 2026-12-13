@@ -14,7 +14,7 @@ Mechanical checks enforce the rules below locally (`.githooks/pre-commit`, `npm 
 | Functions <= 70 lines, complexity <= 8, depth <= 3 in `src/` | `eslint.config.mjs`, `test/sarto-rules.test.ts` |
 | Line-scoped `eslint-disable` comments require ` -- <reason>` | ESLint `local/disable-reason`, `test/sarto-rules.test.ts` |
 | Strict TypeScript, zero warnings, zero dead code/exports | `tsconfig.json`, `npm run typecheck`, `npm run lint` (`eslint`, `shellcheck`, `knip`) |
-| MCP tool registries match live CLI `COMMANDS` (no `--out` on `export setup`) | `src/mcp.ts` (`MCP_COMMAND_SETS`), `test/sarto-rules.test.ts`, `test/mcp.test.ts` |
+| MCP tool registries match live CLI `COMMANDS` (no `--out` or local key-file/shred tools in MCP) | `src/mcp.ts` (`MCP_COMMAND_SETS`), `test/sarto-rules.test.ts`, `test/mcp.test.ts` |
 | `docs/cli-reference.md` and `skills/*` match the CLI (no committed bundles) | `scripts/docs.ts --check`, `test/docs.test.ts`, `test/skills.test.ts`, `test/bundle.test.ts`, `test/mcpb.test.ts` |
 | Conventional commits <= 72 chars | `.githooks/commit-msg` |
 

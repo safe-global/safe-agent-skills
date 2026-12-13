@@ -48,7 +48,8 @@ const MCP_INSTRUCTIONS = [
     'triggers, or securitySignals flags untrusted input.',
 ].join(' ');
 const HASH_RE = /^0x[0-9a-fA-F]{64}$/;
-const EXCLUDED = new Set(['mcp', 'init']);
+const EXCLUDED = new Set(['mcp', 'init', 'proposer new-key', 'proposer key-migrate']);
+const BLOCKED_MCP_OPTIONS = new Set(['out']);
 const PRIMARY_COMMANDS = new Set([
   'manifest', 'auth status', 'status', 'brief', 'queue', 'balances',
   'owner safes', 'tx verify', 'tx propose', 'tx swap',
@@ -149,7 +150,7 @@ function commandTool(c: Command): McpTool {
   const properties: Record<string, unknown> = {};
   const required: string[] = [];
   for (const [name, opt] of Object.entries(c.options)) {
-    if (c.name === 'export setup' && name === 'out') continue;
+    if (BLOCKED_MCP_OPTIONS.has(name)) continue;
     properties[name] = optionSchema(opt);
     if (opt.required === true) required.push(name);
   }
@@ -410,8 +411,7 @@ async function callTool(id: unknown, params: Record<string, unknown>, opts: McpO
   if (cmd === undefined) {
     return jsonRpcError(id, -32602, `unknown or disallowed MCP tool: "${name}"`);
   }
-  const blocked = cmd.name === 'export setup' ? new Set(['out']) : undefined;
-  const bad = validateArgs(rawArgs, cmd.options, cmd.writes, blocked);
+  const bad = validateArgs(rawArgs, cmd.options, cmd.writes, BLOCKED_MCP_OPTIONS);
   if (bad !== null) return jsonRpcError(id, -32602, bad);
   return runMcpArgv(id, argsToArgv(cmd, rawArgs), opts.runner);
 }

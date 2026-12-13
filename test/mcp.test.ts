@@ -326,6 +326,24 @@ test('MCP enforces _appToken on app-only tools and blocks flag injection and exp
       },
     }, COMMANDS, false, runner, { allTools: true, appToken: token });
     assert.equal((exportOut?.error as { code: number }).code, -32602);
+
+    const transferOut = await handleMcpMessage({
+      jsonrpc: '2.0', id: 304, method: 'tools/call',
+      params: {
+        name: 'safe_tx_transfer',
+        arguments: {
+          chain: 'sep', safe: '0x0000000000000000000000000000000000000001',
+          to: '0x0000000000000000000000000000000000000002', amount: '1', out: '/tmp/x',
+        },
+      },
+    }, COMMANDS, true, runner, { allTools: true, appToken: token });
+    assert.equal((transferOut?.error as { code: number }).code, -32602);
+
+    const keyMigrate = await handleMcpMessage({
+      jsonrpc: '2.0', id: 305, method: 'tools/call',
+      params: { name: 'safe_proposer_key_migrate', arguments: {} },
+    }, COMMANDS, true, runner, { allTools: true, appToken: token });
+    assert.equal((keyMigrate?.error as { code: number }).code, -32602);
   });
 
 test('safe_review_dashboard rejects unknown, partial, and bad-checksum arguments', async () => {
