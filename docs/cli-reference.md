@@ -27,6 +27,7 @@
 | [`safe balances`](#safe-balances) | Show native and ERC-20 token balances of a Safe on one or more chains. Read only. | no |
 | [`safe owner safes`](#safe-owner-safes) | List the Safes of an owner address on one or more chains. Read only. | no |
 | [`safe export setup`](#safe-export-setup) | Write the onchain setup of a Safe on each chain, and where the chains differ, as YAML. | no |
+| [`safe mcp`](#safe-mcp) | Run a stdio Model Context Protocol (MCP) server exposing safe CLI commands as typed tools. | no |
 
 | Exit code | Meaning |
 |---|---|
@@ -535,6 +536,23 @@ Options:
   --safe <value>    The Safe address. (required)
   --chains <value>  The chain slugs to read, separated by commas, or all (default: all).
   --out <value>     Write the YAML to this new file, not to stdout. An existing file is refused.
+
+Global options:
+  --json  Print exactly one JSON object on stdout.
+  --yes   Let a command that writes run with --json or without a terminal.
+  --help  Print the help (short form: -h).
+```
+
+## `safe mcp`
+
+```text
+usage: safe mcp [options]
+
+Run a stdio Model Context Protocol (MCP) server exposing safe CLI commands as typed tools.
+
+Options:
+  --allow-writes  Also expose write commands (tx propose, proposer add/remove). Default: read-only tools only.
+  --all-tools     Expose all CLI subcommands instead of only the primary agent workflow tools.
 
 Global options:
   --json  Print exactly one JSON object on stdout.

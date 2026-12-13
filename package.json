@@ -1,6 +1,7 @@
 {
   "name": "safe-agent-skills",
   "version": "1.1.0",
+  "mcpName": "io.github.safe-global/safe-cli",
   "description": "Agent skills to read Safe state and propose transactions through the Safe Transaction Service API",
   "license": "MIT",
   "private": true,
@@ -17,6 +18,7 @@
   "scripts": {
     "docs": "node scripts/docs.ts",
     "build": "node scripts/build.ts",
+    "mcpb": "node scripts/mcpb.ts",
     "prepack": "npm run build",
     "prepare": "sh scripts/hooks.sh",
     "test": "node --test test/*.test.ts",

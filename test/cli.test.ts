@@ -480,6 +480,8 @@ function expectedReadAndOpsCommands() {
       opt('owner', 'string', true), opt('chain', 'string'), opt('chains', 'string')] },
     { name: 'export setup', summary: 'string', writes: false, preview: null, options: [
       opt('safe', 'string', true), opt('chains', 'string'), opt('out', 'string')] },
+    { name: 'mcp', summary: 'string', writes: false, preview: null, options: [
+      opt('allow-writes', 'boolean'), opt('all-tools', 'boolean')] },
   ];
 }
 
@@ -562,7 +564,8 @@ test('safe manifest describes the commands, options and codes', async () => {
   const r = await call(['manifest'], false, COMMANDS);
   assert.deepEqual([r.code, r.stderr], [0, '']);
   assert.equal(r.stdout, `${JSON.stringify(manifest(COMMANDS), null, 2)}\n`);
-  const option = opt;
+  const option = (name: string, type: string, required = false, multiple = false) =>
+    ({ name, type, required, multiple, description: 'string' });
   assert.deepEqual(contract(r.stdout), { ...HEAD, commands: expectedCommands() });
   const j = await call(['manifest', '--json'], false, COMMANDS);
   assert.deepEqual(JSON.parse(j.stdout), { ok: true, data: manifest(COMMANDS) });
@@ -602,7 +605,7 @@ test('node src/cli.ts sets the exit code and prints one JSON line', () => {
     '"message":"unknown command: \\"nope\\". Known commands: manifest, init, auth status, ' +
     'tx propose, proposer new-key, proposer key-migrate, proposer typed-data, proposer add, ' +
     'proposer list, proposer remove, tx build, tx owner, tx simulate, tx decode, tx verify, ' +
-    'tx transfer, tx swap, status, brief, queue, balances, owner safes, export setup."}}\n');
+    'tx transfer, tx swap, status, brief, queue, balances, owner safes, export setup, mcp."}}\n');
   assert.equal(bad.status, 2);
 });
 

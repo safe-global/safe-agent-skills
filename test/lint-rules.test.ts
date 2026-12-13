@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ESLint } from 'eslint';
+import { COMMANDS } from '../src/cli.ts';
+import { MCP_COMMAND_SETS, mcpTools } from '../src/mcp.ts';
+import { UI_TOOLS } from '../src/mcp-ui.ts';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const PROBE_FILE = join(ROOT, 'src', 'status.ts');
@@ -67,4 +70,25 @@ test('ESLint enforces <= 70 lines per function in src/ and disable reasons', asy
   const noReason = await lintProbe(`${directive}\nexport const a = 1;\n`);
   assert.ok(noReason.some((m) => m.ruleId === 'local/disable-reason'),
     `expected local/disable-reason, got: ${JSON.stringify(noReason)}`);
+});
+
+test('MCP command registries and UI_TOOLS stay in sync with registered CLI commands', () => {
+  const commandNames = new Set(COMMANDS.map((c) => c.name));
+  for (const [group, names] of Object.entries(MCP_COMMAND_SETS)) {
+    for (const name of names) {
+      assert.ok(commandNames.has(name), `MCP_COMMAND_SETS.${group} names unknown CLI "${name}"`);
+    }
+  }
+  const allTools = mcpTools(COMMANDS, true, true);
+  const allToolNames = new Set(allTools.map((t) => t.name));
+  for (const tool of UI_TOOLS) {
+    assert.ok(allToolNames.has(tool), `UI_TOOLS names unknown MCP tool "${tool}"`);
+  }
+  for (const excluded of ['safe_proposer_new_key', 'safe_proposer_key_migrate']) {
+    assert.equal(allToolNames.has(excluded), false, `${excluded} must not be exposed in MCP`);
+  }
+  for (const tool of allTools) {
+    assert.equal('out' in tool.inputSchema.properties, false,
+      `${tool.name} must not expose --out in MCP`);
+  }
 });

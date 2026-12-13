@@ -12,6 +12,7 @@ import { BRIEF } from './brief.ts';
 import { BUILD } from './build.ts';
 import { EXPORT_SETUP } from './export.ts';
 import { INIT } from './init.ts';
+import { createMcpCommand } from './mcp.ts';
 import { OWNER_SAFES } from './owner-safes.ts';
 import { OWNER } from './owner.ts';
 import { TX_PROPOSE } from './propose.ts';
@@ -311,6 +312,19 @@ export async function main(argv: string[], commands: Command[], io: Io): Promise
   }
 }
 
+async function runForMcp(argv: string[], commands: Command[]) {
+  let stdout = '';
+  let stderr = '';
+  const io: Io = {
+    out: (t) => { stdout += t; },
+    err: (t) => { stderr += t; },
+    isTTY: false,
+    confirm: () => Promise.resolve(false),
+  };
+  const code = await main(argv, commands, io);
+  return { code, stdout, stderr };
+}
+
 export const COMMANDS: Command[] = [{
   name: 'manifest', writes: false, options: {},
   summary: 'Print the commands, options, exit codes and error codes as JSON.',
@@ -319,7 +333,8 @@ export const COMMANDS: Command[] = [{
     return Promise.resolve({ data, text: JSON.stringify(data, null, 2).split('\n') });
   },
 }, INIT, AUTH_STATUS, TX_PROPOSE, ...PROPOSER_COMMANDS, BUILD, OWNER, SIMULATE, TX_DECODE,
-TX_VERIFY, TX_TRANSFER, TX_SWAP, STATUS, BRIEF, QUEUE, BALANCES, OWNER_SAFES, EXPORT_SETUP];
+TX_VERIFY, TX_TRANSFER, TX_SWAP, STATUS, BRIEF, QUEUE, BALANCES, OWNER_SAFES, EXPORT_SETUP,
+createMcpCommand(() => COMMANDS, runForMcp)];
 
 /** Asks on output and reads one line; hidden: the typed text is not echoed. The end of the
  * input and Ctrl-C give null. */
