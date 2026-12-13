@@ -222,14 +222,23 @@ export function readOnePassword(ref: string, exec: ExecRunner = defaultExec): He
   return key as Hex;
 }
 
+/** Parses a 1Password "<vault>/<title>" target without path traversal segments. */
+export function parseOnePasswordSpec(
+  spec: string, label: string,
+): { vault: string; title: string } {
+  const m = OP_SPEC_RE.exec(spec);
+  const vault = m?.[1];
+  const title = m?.[2];
+  if (vault === undefined || title === undefined || spec.includes('..')) {
+    throw usage(`${label} must have the form <vault>/<title>`);
+  }
+  return { vault, title };
+}
+
 /** Stores a proposer private key in 1Password via stdin JSON template (secret never in argv). */
 export function writeOnePassword(spec: string, key: Hex, address: Address,
   exec: ExecRunner = defaultExec): string {
-  const m = OP_SPEC_RE.exec(spec);
-  if (m === null || spec.includes('..')) {
-    throw usage('--onepassword / --to-onepassword must have the form <vault>/<title>');
-  }
-  const [, vault, title] = m as unknown as [string, string, string];
+  const { vault, title } = parseOnePasswordSpec(spec, '--onepassword / --to-onepassword');
   const template = JSON.stringify({
     title, category: 'PASSWORD',
     fields: [

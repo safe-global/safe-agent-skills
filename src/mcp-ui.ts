@@ -638,7 +638,7 @@ function renderAppScriptMain(): string {
     '    render(p && p.data ? p.data : p);',
     '  }',
     '});',
-    'callRpc("ui/initialize", { appInfo: { name: "safe-cli-review", version: "1.1.0" },',
+    `callRpc("ui/initialize", { appInfo: { name: "safe-cli-review", version: "${VERSION}" },`,
     '  appCapabilities: {}, protocolVersion: "2026-01-26" });',
   ].join('\n');
 }
@@ -737,19 +737,20 @@ function loadReviewHtml(appToken = ''): string {
   return renderReviewAppHtml(appToken);
 }
 
+function parseSafeUri(uri: string): { chain: string; safe: string; kind: string } | null {
+  const m = SAFE_URI_RE.exec(uri);
+  if (m === null) return null;
+  const [, chain = '', rawSafe = '', kind = ''] = m;
+  if (!CHAIN_RE.test(chain) || !isAddress(rawSafe, { strict: false }) || kind === '') return null;
+  return { chain, safe: getAddress(rawSafe), kind };
+}
+
 async function readSafeTemplateResource(
   uri: string, runner: McpRunner,
 ): Promise<{ contents: { uri: string; mimeType: string; text: string }[] } | { error: string }> {
-  const m = SAFE_URI_RE.exec(uri);
-  if (m === null) return { error: `unknown resource URI: "${uri}"` };
-  const [, chain, rawSafe, kind] = m as unknown as [
-    string, string, string, 'brief' | 'queue' | 'balances',
-  ];
-  if (!CHAIN_RE.test(chain) || !isAddress(rawSafe, { strict: false })) {
-    return { error: `invalid chain or Safe address in URI: "${uri}"` };
-  }
-  const safe = getAddress(rawSafe);
-  const res = await runner([kind, '--chain', chain, '--safe', safe, '--json']);
+  const parsed = parseSafeUri(uri);
+  if (parsed === null) return { error: `unknown or invalid resource URI: "${uri}"` };
+  const res = await runner([parsed.kind, '--chain', parsed.chain, '--safe', parsed.safe, '--json']);
   const text = res.stdout.trim() || res.stderr.trim() || '{"ok":false}';
   return { contents: [{ uri, mimeType: 'application/json', text }] };
 }

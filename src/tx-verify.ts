@@ -40,15 +40,20 @@ const OPTIONS = {
 
 const usage = (msg: string) => new CliError('usage', msg);
 
+function matchPair(re: RegExp, raw: string | null): [string, string] | null {
+  const m = re.exec(raw ?? '');
+  return m?.[1] !== undefined && m[2] !== undefined ? [m[1], m[2]] : null;
+}
+
 function extractUrlParams(url: URL): { chain: string; safeA: Address; safeB: Address; hash: Hex } {
-  const safeMatch = SAFE_PARAM_RE.exec(url.searchParams.get('safe') ?? '');
-  const idMatch = ID_PARAM_RE.exec(url.searchParams.get('id') ?? '');
-  if (safeMatch === null || idMatch === null) {
+  const safePair = matchPair(SAFE_PARAM_RE, url.searchParams.get('safe'));
+  const idPair = matchPair(ID_PARAM_RE, url.searchParams.get('id'));
+  if (safePair === null || idPair === null) {
     throw usage('--url must include safe=<chain>:<address> and id=multisig_<address>_<hash>');
   }
-  const [, chain, rawA] = safeMatch as unknown as [string, string, string];
-  const [, rawB, hash] = idMatch as unknown as [string, string, Hex];
-  return { chain, safeA: getAddress(rawA), safeB: getAddress(rawB), hash };
+  const [chain, rawA] = safePair;
+  const [rawB, rawHash] = idPair;
+  return { chain, safeA: getAddress(rawA), safeB: getAddress(rawB), hash: rawHash as Hex };
 }
 
 /** Parses a Safe{Wallet} transaction URL into chain shortName/slug, safe address, and hash. */

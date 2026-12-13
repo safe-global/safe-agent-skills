@@ -26,6 +26,22 @@ const disableReason = {
   },
 };
 
+const VIEM_CHAINS_IMPORT_BAN = {
+  name: 'viem/chains',
+  message: 'Never import viem/chains (bloats dist/safe.mjs by >1 MB); use CHAINS and ' +
+    'FALLBACK_RPCS in src/chains.ts instead.',
+};
+const DOUBLE_CAST_SYNTAX_BAN = {
+  selector: 'TSAsExpression > TSAsExpression',
+  message: 'Avoid double casts (as unknown as T); narrow with a type guard or runtime check.',
+};
+const UNBOUNDED_BODY_SYNTAX_BAN = {
+  selector: 'CallExpression[arguments.length=0]' +
+    '[callee.property.name=/^(text|json|arrayBuffer|bytes)$/]',
+  message: 'Use bounded readText(response.body, maxBytes) from ./rpc.ts instead of ' +
+    'unbounded response body readers.',
+};
+
 export default defineConfig(
   // dist/ holds builds; skills/*/safe.mjs is a bundle that npm run skills writes.
   { ignores: ['dist/', 'skills/'] },
@@ -80,11 +96,18 @@ export default defineConfig(
     rules: { 'local/disable-reason': 'error' },
   },
   {
+    files: ['src/**/*.ts', 'scripts/**/*.ts'],
+    rules: {
+      'no-restricted-imports': ['error', { paths: [VIEM_CHAINS_IMPORT_BAN] }],
+    },
+  },
+  {
     files: ['src/**/*.ts'],
     ignores: ['src/fs-safe.ts', 'src/version.ts'],
     rules: {
       'no-restricted-imports': ['error', {
         paths: [
+          VIEM_CHAINS_IMPORT_BAN,
           {
             name: 'node:fs',
             importNames: ['readFileSync', 'writeFileSync', 'appendFileSync'],
@@ -101,6 +124,12 @@ export default defineConfig(
   },
   {
     files: ['src/**/*.ts'],
+    rules: {
+      'no-restricted-syntax': ['error', DOUBLE_CAST_SYNTAX_BAN],
+    },
+  },
+  {
+    files: ['src/**/*.ts'],
     ignores: ['src/net.ts', 'src/runtime.ts'],
     rules: {
       'no-restricted-globals': ['error', {
@@ -108,16 +137,12 @@ export default defineConfig(
         message: 'Use safeFetch from ./net.ts (enforces redirect: "manual" and explicit signal).',
       }],
       'no-restricted-syntax': ['error',
+        DOUBLE_CAST_SYNTAX_BAN,
         {
           selector: "MemberExpression[object.name='globalThis'][property.name='fetch']",
           message: 'Use safeFetch from ./net.ts instead of globalThis.fetch.',
         },
-        {
-          selector: 'CallExpression[arguments.length=0]' +
-            '[callee.property.name=/^(text|json|arrayBuffer|bytes)$/]',
-          message: 'Use bounded readText(response.body, maxBytes) from ./rpc.ts instead of ' +
-            'unbounded response body readers.',
-        },
+        UNBOUNDED_BODY_SYNTAX_BAN,
       ],
     },
   },

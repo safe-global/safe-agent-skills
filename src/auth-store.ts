@@ -7,7 +7,7 @@ import { TOKEN_RE, configForInit, configPath, saveConfig } from './config.ts';
 import { CliError } from './errors.ts';
 import { readRegularFileSync, writeFileAtomicSync } from './fs-safe.ts';
 import { APP, identity } from './identity.ts';
-import { validateKeychainName, validateOpRef } from './key-vault.ts';
+import { parseOnePasswordSpec, validateKeychainName, validateOpRef } from './key-vault.ts';
 import type { ExecRunner } from './key-vault.ts';
 import { safeFetch } from './net.ts';
 import { isObject } from './rpc.ts';
@@ -38,7 +38,6 @@ const EXEC_MAX_BYTES = 8192;
 const KEY_CACHE_TTL_MS = 5 * 60_000;
 const API_KEY_KEYCHAIN_SERVICE = 'safe-cli-api-key';
 const DEFAULT_VERIFY_URL = 'https://api.safe.global/tx-service/eth/api/v1/about/';
-const OP_SPEC_RE = /^([A-Za-z0-9._-]+)\/([A-Za-z0-9._ -]+)$/;
 const DIGITS_RE = /^[0-9]{1,15}$/;
 const SOURCE_MAX_BYTES = 4096;
 const DIR_MODE = 0o700;
@@ -229,11 +228,7 @@ function storeInKeychain(key: string, account: string, exec: ExecRunner, platfor
 }
 
 function storeInOnePassword(key: string, spec: string, exec: ExecRunner): string {
-  const m = OP_SPEC_RE.exec(spec);
-  if (m === null || spec.includes('..')) {
-    throw usage('1Password target must have the form <vault>/<title>');
-  }
-  const [, vault, title] = m as unknown as [string, string, string];
+  const { vault, title } = parseOnePasswordSpec(spec, '1Password target');
   const template = JSON.stringify({
     title, category: 'API_CREDENTIAL',
     fields: [{ id: 'api_key', label: 'api_key', type: 'CONCEALED', value: key }],
