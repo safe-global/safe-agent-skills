@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { Script } from 'node:vm';
 import { COMMANDS, main } from '../src/cli.ts';
 import type { Io } from '../src/cli.ts';
 import { handleMcpMessage, mcpTools } from '../src/mcp.ts';
@@ -359,11 +360,17 @@ test('MCP rejects bad EIP-55 checksums on safe:// and onboard, and bounds UI cal
     },
   }, COMMANDS, false, runner);
   assert.equal((badSave?.result as { isError: boolean }).isError, true);
-
-  const uiRead = await handleMcpMessage({
-    jsonrpc: '2.0', id: 404, method: 'resources/read',
-    params: { uri: 'ui://safe/tx-review' },
-  }, COMMANDS, false, runner);
-  const html = (uiRead?.result as { contents: { text: string }[] }).contents[0]?.text ?? '';
-  assert.ok(html.includes('RPC_TIMEOUT_MS') && html.includes('clearTimeout'));
 });
+
+test('ui://safe/tx-review inline <script> parses cleanly as valid JavaScript with RPC timeout',
+  async () => {
+    const uiRead = await handleMcpMessage({
+      jsonrpc: '2.0', id: 404, method: 'resources/read',
+      params: { uri: 'ui://safe/tx-review' },
+    }, COMMANDS, false, runner);
+    const html = (uiRead?.result as { contents: { text: string }[] }).contents[0]?.text ?? '';
+    assert.ok(html.includes('RPC_TIMEOUT_MS') && html.includes('clearTimeout'));
+    const scriptBody = /<script>([\s\S]*)<\/script>/.exec(html)?.[1] ?? '';
+    assert.ok(scriptBody.length > 0, 'missing inline <script> in ui://safe/tx-review');
+    assert.doesNotThrow(() => new Script(scriptBody));
+  });

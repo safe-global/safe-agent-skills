@@ -267,7 +267,7 @@ function renderAppScriptBrief(): string {
     '      `${esc(c.threshold)}/${esc(c.ownerCount)} owners · nonce ${esc(c.nonce)}</span></div>`+',
     '      `<div class="meta">Guard: ${esc(c.guard||"none")} · Modules: ${esc(c.moduleCount)}`+',
     '      ` · Pending: ${esc(c.pendingCount ?? "n/a")} · Proposers: ` +',
-    '      `${esc(c.proposerCount ?? "n/a"}</div>` +',
+    '      `${esc(c.proposerCount ?? "n/a")}</div>` +',
     '      `<div class="meta">Balances (untrusted): ${bals}</div>` +',
     '      `<div class="acts">` +',
     '      `<button data-qchain="${esc(c.chain)}" data-qsafe="${esc(safe)}">Queue</button>` +',
