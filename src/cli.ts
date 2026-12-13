@@ -6,6 +6,7 @@ import { isEntry } from './lib.ts';
 import { config, configPath } from './config.ts';
 import { CliError, EXIT } from './errors.ts';
 import { escapeLine, escapeUnsafe } from './escape.ts';
+import { AUTH_STATUS } from './auth.ts';
 import { BUILD } from './build.ts';
 import { EXPORT_SETUP } from './export.ts';
 import { INIT } from './init.ts';
@@ -202,7 +203,7 @@ function topLevel(argv: string[], commands: Command[]): Result {
   throw new CliError('usage', ['missing command', '', ...help(commands).split('\n')]);
 }
 
-/** A command that needs --safe and does not write takes the default Safe of the config. */
+/** A command that needs --safe and does not write takes the default Safe of safe init. */
 function defaultSafe(command: Command, values: Values, io: Io): void {
   const missing = command.options.safe?.required === true && values.safe === undefined;
   if (!missing || command.writes) return;
@@ -290,7 +291,13 @@ export async function main(argv: string[], commands: Command[], io: Io): Promise
     return 0;
   } catch (error) {
     const e = asCliError(error);
-    const failed = { ok: false, error: { code: e.code, message: e.message }, data: e.data };
+    const errObj = {
+      code: e.code,
+      message: e.message,
+      ...(e.retryable === undefined ? {} : { retryable: e.retryable }),
+      ...(e.fixCommand === undefined ? {} : { fixCommand: e.fixCommand }),
+    };
+    const failed = { ok: false, error: errObj, data: e.data };
     if (json) io.out(`${stringify(failed)}\n`);
     else io.err(`safe: ${e.lines.map(escapeLine).join('\n')}\n`);
     return e.exit;
@@ -304,7 +311,8 @@ export const COMMANDS: Command[] = [{
     const data = manifest(COMMANDS);
     return Promise.resolve({ data, text: JSON.stringify(data, null, 2).split('\n') });
   },
-}, INIT, TX_PROPOSE, ...PROPOSER_COMMANDS, BUILD, OWNER, SIMULATE, STATUS, QUEUE, EXPORT_SETUP];
+}, INIT, AUTH_STATUS, TX_PROPOSE, ...PROPOSER_COMMANDS, BUILD, OWNER, SIMULATE, STATUS, QUEUE,
+EXPORT_SETUP];
 
 /** Asks on output and reads one line; hidden: the typed text is not echoed. The end of the
  * input and Ctrl-C give null. */

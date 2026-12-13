@@ -1,9 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { FILES } from '../scripts/skills.ts';
 
 const SKILLS = fileURLToPath(new URL('../skills/', import.meta.url));
 const UNTRUSTED = `## Untrusted content
@@ -27,21 +26,17 @@ test('there are exactly four skills', () => {
     'register-delegate']);
 });
 
-test('each skill folder holds a SKILL.md named after the folder, and the files of its archive',
-  () => {
-    for (const name of names) {
-      const text = readFileSync(join(SKILLS, name, 'SKILL.md'), 'utf8');
-      const front = /^---\nname: (.*)\ndescription: (.*)\n---\n/.exec(text);
-      assert.ok(front, `skills/${name}/SKILL.md: no name and description frontmatter`);
-      assert.equal(front[1], name, `skills/${name}/SKILL.md: the name is not the folder name`);
-      assert.match(front[2] ?? '', /\S/, `skills/${name}/SKILL.md: the description is empty`);
-      for (const { path, mode } of FILES) {
-        const file = statSync(join(SKILLS, name, path));
-        assert.ok(file.isFile(), `skills/${name}/${path}: not a file`);
-        assert.equal(file.mode & 0o111, mode & 0o111, `skills/${name}/${path}: the exec bits`);
-      }
-    }
-  });
+test('each skill folder holds only SKILL.md named after the folder (no committed bundles)', () => {
+  for (const name of names) {
+    const entries = readdirSync(join(SKILLS, name)).sort();
+    assert.deepEqual(entries, ['SKILL.md'], `skills/${name}: unexpected generated files in git`);
+    const text = readFileSync(join(SKILLS, name, 'SKILL.md'), 'utf8');
+    const front = /^---\nname: (.*)\ndescription: (.*)\n---\n/.exec(text);
+    assert.ok(front, `skills/${name}/SKILL.md: no name and description frontmatter`);
+    assert.equal(front[1], name, `skills/${name}/SKILL.md: the name is not the folder name`);
+    assert.match(front[2] ?? '', /\S/, `skills/${name}/SKILL.md: the description is empty`);
+  }
+});
 
 for (const name of names) {
   test(`${name} opens with the untrusted content section`, () => {

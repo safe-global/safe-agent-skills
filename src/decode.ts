@@ -3,7 +3,7 @@ import { decodeAbiParameters, decodeFunctionData, encodeAbiParameters, formatUni
 import type { AbiParameter, Address, Hex } from 'viem';
 import { BATCH_CONTRACTS } from './deployments.ts';
 import { CliError, EXIT } from './errors.ts';
-import { decodeBatch, risks, safeChanges } from './guard.ts';
+import { adminRisks, decodeBatch, risks, safeChanges } from './guard.ts';
 import type { BatchCall, Trusted, Tx } from './guard.ts';
 import { call, failure } from './http.ts';
 import type { Method, Reply } from './http.ts';
@@ -63,6 +63,7 @@ const NESTED_DEPTH_MAX = 3;
 const BATCH_DEPTH_MAX = 3;
 const TREE_CALLS_MAX = 2000;
 const ABI_DEPTH_MAX = 8;
+const ABI_NODES_MAX = 10_000;
 const LIMIT = `not read: DECODE_REQUESTS_MAX = ${DECODE_REQUESTS_MAX} requests were made`;
 const UNKNOWN = 'unknown method';
 export const MISMATCH = 'the decoder splits a batch otherwise; the exact local split is shown';
@@ -172,17 +173,21 @@ function listOf(value: unknown): unknown[] {
 }
 
 /** The decoder value as viem encodes it for this type; throws when it does not fit. The value
- * comes from the service, so the depth is bounded. */
-function valueFor(p: Shape, value: unknown, depth: number): unknown {
+ * comes from the service, so both depth and visited node count are bounded. */
+function valueFor(
+  p: Shape, value: unknown, depth: number, budget: { left: number },
+): unknown {
   if (depth > ABI_DEPTH_MAX) throw new Error(`deeper than ABI_DEPTH_MAX = ${ABI_DEPTH_MAX}`);
+  if (budget.left <= 0) throw new Error(`more than ABI_NODES_MAX = ${ABI_NODES_MAX} ABI nodes`);
+  budget.left -= 1;
   if (p.type.endsWith(']')) {
     const item = { ...p, type: p.type.slice(0, p.type.lastIndexOf('[')) };
-    return listOf(value).map((v) => valueFor(item, v, depth + 1));
+    return listOf(value).map((v) => valueFor(item, v, depth + 1, budget));
   }
   if (p.components !== undefined) {
     const list = listOf(value);
     if (list.length !== p.components.length) throw new Error('a tuple of another size');
-    return p.components.map((c, i) => valueFor(c, list[i], depth + 1));
+    return p.components.map((c, i) => valueFor(c, list[i], depth + 1, budget));
   }
   const scalar = SCALARS.find(([re]) => re.test(p.type));
   return scalar === undefined ? value : scalar[1](value);
@@ -207,7 +212,8 @@ function selectorOf(name: string, inputs: readonly AbiParameter[]): string | nul
 
 function argsOf(params: readonly AbiParameter[], a: Answer): string | null {
   try {
-    const values = params.map((p, i) => valueFor(p, a.parameters[i]?.value, 0));
+    const budget = { left: ABI_NODES_MAX };
+    const values = params.map((p, i) => valueFor(p, a.parameters[i]?.value, 0, budget));
     return encodeAbiParameters(params, values).toLowerCase();
   } catch {
     return null; // a value that does not fit its type: it cannot be compared with the data
@@ -308,7 +314,7 @@ function batchOf(w: Work, found: Found): { calls: BatchCall[] } | { error: strin
 function check(found: Found, path: string, tx: Tx, as: As): void {
   const at = (text: string) => `${path}: ${text}`;
   found.safeChanges.push(...safeChanges(tx, as.safe, as.trusted).map(at));
-  found.risks.push(...risks(tx).map(at));
+  found.risks.push(...risks(tx).map(at), ...adminRisks(tx).map(at));
 }
 
 /** The exact local split of a batch that runs as the Safe through an official batch contract; the

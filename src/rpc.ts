@@ -3,9 +3,11 @@ import { CliError } from './errors.ts';
 import type { ErrorCode } from './errors.ts';
 import { escapeUnsafe } from './escape.ts';
 import { APP, identity } from './identity.ts';
+import { safeFetch } from './net.ts';
 
 /** url: what fetch gets; host: the only part of it that a message prints. */
 export type RpcEndpoint = { url: string; host: string };
+export type RpcCall = { method: string; params: unknown[] };
 type RpcError = { code: number; message: string; data: unknown };
 export type RpcAnswer = { result: unknown } | { error: RpcError };
 /** rpc: the public RPC of a chain or why there is none; shortName: its chain prefix, as `eth` in
@@ -65,14 +67,16 @@ export const quote = (text: string) => cut(text, JSON.stringify);
 const isRevert = (error: RpcError) => error.code === 3 ||
   typeof error.data === 'string' || REVERT_RE.test(error.message);
 
-/** The body as text, or null when it has more than MAX_BODY_BYTES (the rest is not read). */
-async function readText(body: Response['body']): Promise<string | null> {
+/** The body as text, or null when it has more than maxBytes (the rest is not read). */
+export async function readText(
+  body: Response['body'], maxBytes = MAX_BODY_BYTES,
+): Promise<string | null> {
   const decoder = new TextDecoder();
   let text = '';
   let size = 0;
   for await (const chunk of body ?? []) {
     size += chunk.byteLength;
-    if (size > MAX_BODY_BYTES) return null;
+    if (size > maxBytes) return null;
     text += decoder.decode(chunk, { stream: true });
   }
   return text + decoder.decode();
@@ -95,8 +99,8 @@ async function fetchJson(url: string, body?: string, signal?: AbortSignal): Prom
   try {
     // ponytail: TIMEOUT_MS bounds connect, send and read together; fetch has no connect limit.
     const timeout = AbortSignal.timeout(TIMEOUT_MS);
-    const response = await fetch(url, { method: body === undefined ? 'GET' : 'POST', headers,
-      body, redirect: 'manual', signal: signal ? AbortSignal.any([timeout, signal]) : timeout });
+    const response = await safeFetch(url, { method: body === undefined ? 'GET' : 'POST', headers,
+      body, signal: signal ? AbortSignal.any([timeout, signal]) : timeout });
     const text = await readText(response.body);
     if (text !== null) {
       return { status: response.status, headers: response.headers, body: parseJson(text) };
@@ -197,6 +201,19 @@ export function raceAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<
 
 const lanes = new Map<string, Promise<unknown>>();
 
+function enqueue<T>(host: string, deadline: AbortSignal, work: () => Promise<T>): Promise<T> {
+  const turn = (lanes.get(host) ?? Promise.resolve()).then(() => {
+    deadline.throwIfAborted();
+    return work();
+  });
+  const next = turn.catch(() => undefined);
+  lanes.set(host, next);
+  void next.finally(() => {
+    if (lanes.get(host) === next) lanes.delete(host);
+  });
+  return raceAbort(turn, deadline);
+}
+
 /** One JSON-RPC call: its result or its revert. Retries a rate limit up to MAX_ATTEMPTS times,
  * then throws 'rate_limited'; retries "block not found" (a node behind the others) the same
  * way, then throws 'server_error'. Messages name the host of the endpoint only. With a
@@ -205,12 +222,57 @@ const lanes = new Map<string, Promise<unknown>>();
 export function rpc(ep: RpcEndpoint, method: string, params: unknown[],
   deadline?: AbortSignal): Promise<RpcAnswer> {
   if (deadline === undefined) return attempts(ep, method, params);
-  const turn = (lanes.get(ep.host) ?? Promise.resolve()).then(() => {
-    deadline.throwIfAborted();
-    return attempts(ep, method, params, deadline);
-  });
-  lanes.set(ep.host, turn.catch(() => undefined));
-  return raceAbort(turn, deadline);
+  return enqueue(ep.host, deadline, () => attempts(ep, method, params, deadline));
+}
+
+function parseBatchItem(item: unknown): [number, RpcAnswer] | null {
+  if (!isObject(item) || typeof item.id !== 'number') return null;
+  const answer = asAnswer(item);
+  if (answer === null || ('error' in answer && !isRevert(answer.error))) return null;
+  return [item.id, answer];
+}
+
+function batchAnswers(body: unknown, count: number): RpcAnswer[] | null {
+  if (!Array.isArray(body) || body.length !== count) return null;
+  const byId = new Map<number, RpcAnswer>();
+  for (const item of body) {
+    const parsed = parseBatchItem(item);
+    if (parsed === null) return null;
+    byId.set(parsed[0], parsed[1]);
+  }
+  const out: RpcAnswer[] = [];
+  for (let i = 1; i <= count; i++) {
+    const answer = byId.get(i);
+    if (answer === undefined) return null;
+    out.push(answer);
+  }
+  return out;
+}
+
+async function tryBatch(
+  ep: RpcEndpoint, calls: readonly RpcCall[], deadline?: AbortSignal,
+): Promise<RpcAnswer[] | null> {
+  const payload = JSON.stringify(calls.map((c, i) => ({
+    jsonrpc: '2.0', id: i + 1, method: c.method, params: c.params,
+  })));
+  const got = await fetchJson(ep.url, payload, deadline);
+  if ('why' in got || got.status !== 200) return null;
+  return batchAnswers(got.body, calls.length);
+}
+
+/** Sends a JSON-RPC batch in one HTTP round-trip, falling back to single rpc() calls if the
+ * node rejects or fails batching. */
+export async function rpcBatch(
+  ep: RpcEndpoint, calls: readonly RpcCall[], deadline?: AbortSignal,
+): Promise<RpcAnswer[]> {
+  if (calls.length <= 1) {
+    return Promise.all(calls.map((c) => rpc(ep, c.method, c.params, deadline)));
+  }
+  const batch = deadline === undefined
+    ? await tryBatch(ep, calls)
+    : await enqueue(ep.host, deadline, () => tryBatch(ep, calls, deadline));
+  if (batch !== null) return batch;
+  return Promise.all(calls.map((c) => rpc(ep, c.method, c.params, deadline)));
 }
 
 /** The publicRpcUri of a chain of the Safe Config Service when it needs no authentication,

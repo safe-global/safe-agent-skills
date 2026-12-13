@@ -1,3 +1,4 @@
+import { parseChainSlugs } from './chains.ts';
 import type { Command, Result, Values } from './cli.ts';
 import { configPath } from './config.ts';
 import { CliError } from './errors.ts';
@@ -71,8 +72,7 @@ export function quotaLine(read: QuotaRead): string {
 /** Runs the command. Exit 5 only when every chain fails. */
 async function status(values: Values): Promise<Result> {
   const safe = address(values, 'safe');
-  const slugs = typeof values.chains === 'string' ?
-    [...new Set(values.chains.split(',').map((slug) => slug.trim()))] : undefined;
+  const slugs = typeof values.chains === 'string' ? parseChainSlugs(values.chains) : undefined;
   const chains = await lookup(safe, slugs);
   const errors = chains.flatMap((c) => (c.status === 'error' ? [`${c.chain}: ${c.error}`] : []));
   if (errors.length === chains.length) {
@@ -82,9 +82,11 @@ async function status(values: Values): Promise<Result> {
   const absent = chains.filter((c) => c.status === 'absent').map((c) => c.chain);
   const deployedOn = deployed.map((c) => c.chain);
   const read = await readQuota(deployedOn[0]);
+  const head = `Safe ${safe}: deployed on ${deployed.length} ` +
+    `of ${chains.length} chains.`;
   return {
     data: { safe, chains, deployedOn, quota: read.quota },
-    text: [`Safe ${safe}: deployed on ${deployed.length} of ${chains.length} chains.`,
+    text: [head,
       ...deployed.map(chainLine), ...(absent.length > 0 ? [`Absent: ${absent.join(', ')}`] : []),
       ...errors.map((line) => `Error on ${line}`), quotaLine(read)],
   };

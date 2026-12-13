@@ -1,14 +1,14 @@
 import { randomUUID } from 'node:crypto';
-import { closeSync, fchmodSync, fsyncSync, linkSync, lstatSync, openSync, rmSync, statSync,
-  writeFileSync } from 'node:fs';
-import { basename, dirname, join, resolve } from 'node:path';
+import { linkSync, rmSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
 import { decodeFunctionResult, zeroAddress } from 'viem';
 import type { Address, Hex } from 'viem';
-import { CHAINS } from './chains.ts';
+import { parseChainSlugs } from './chains.ts';
 import type { Command, Context, Io, Result, Values } from './cli.ts';
 import { readSingleton, slotAddress } from './deployments.ts';
 import { CliError } from './errors.ts';
-import { setRunComment } from './identity.ts';
+import { resolveNewOutPath, writeFileExclusiveSync } from './fs-safe.ts';
+import { withRunComment } from './identity.ts';
 import { ABI, GUARD_SLOT, SENTINEL, lookupAt, pool, readModules, view, viaApi }
   from './lookup.ts';
 import type { ChainRead, ChainState, Reader, State } from './lookup.ts';
@@ -31,8 +31,8 @@ type Item = { safe: Address; depth: number; version: string; owners: readonly Ad
 type Setup = { version: string; singleton: Address; threshold: number;
   owners: Record<string, Kind>; modules: Address[]; guard: Address | null;
   moduleGuard?: Address | null; fallbackHandler: Address | null };
-type ChainSetup = { chain: string; chainId: number; block: bigint; setup: Setup;
-  nested: Record<string, Setup> };
+export type ChainSetup = { chain: string; chainId: number; block: bigint; setup: Setup;
+  nested: Record<string, Setup>; orderedOwners?: Address[]; orderedModules?: Address[] };
 /** slugs: the chains to read; read: what the file says of them, all or the sorted slugs. */
 type Scope = { slugs: string[]; read: string | string[] };
 type Scalar = string | number | null;
@@ -46,6 +46,8 @@ type YamlMap = { [key: string]: Yaml | undefined };
 const FALLBACK_SLOT = '0x6c9a6c4a39284e37ed1cf53d337577d14212a4870fb976a4366c693b939918d5';
 const MODULE_GUARD_SLOT = '0xb104e0b93118902c651344349b610029d694cfdec91c589c91ebafbcd0289947';
 const MODULES_MAX = 100;
+const MAX_MODULE_PAGES = 20;
+const MAX_YAML_DEPTH = 16;
 const OWNERS_MAX = 100;
 const NESTED_DEPTH_MAX = 3;
 const NESTED_SAFES_MAX = 20;
@@ -92,7 +94,8 @@ async function slotOrNull(r: Reader, slot: Hex): Promise<Address | null> {
  * before Safe 1.4.0, next is the first module of the next page, and a start there skips it. */
 async function readAllModules(r: Reader, version: string): Promise<Address[]> {
   const modules: Address[] = [];
-  for (let start = SENTINEL; ;) {
+  let start: Address = SENTINEL;
+  for (let pageNo = 0; pageNo < MAX_MODULE_PAGES; pageNo++) {
     const [page, next] = await readModules(r, version, start);
     modules.push(...page);
     if (modules.length > MODULES_MAX) {
@@ -102,19 +105,31 @@ async function readAllModules(r: Reader, version: string): Promise<Address[]> {
     if (next === SENTINEL || next === zeroAddress || last === undefined) return modules;
     start = last;
   }
+  throw new CliError('refused',
+    `${r.safe} exceeded MAX_MODULE_PAGES = ${MAX_MODULE_PAGES} module pages`);
 }
 
-async function readSetup(r: Reader, item: Item, owners: Record<string, Kind>): Promise<Setup> {
+type Prefetched = { guard: Address | null; modules: readonly Address[]; moreModules: boolean };
+
+async function readSetup(
+  r: Reader, item: Item, owners: Record<string, Kind>, prefetched?: Prefetched,
+) {
   const at = { ...r, safe: item.safe };
-  const [singleton, modules, guard, moduleGuard, fallbackHandler] = await Promise.all([
-    readSingleton(at.ep, at.safe, at), readAllModules(at, item.version),
-    slotOrNull(at, GUARD_SLOT),
+  const modulesRead = prefetched !== undefined && !prefetched.moreModules
+    ? Promise.resolve([...prefetched.modules])
+    : readAllModules(at, item.version);
+  const guardRead = prefetched !== undefined
+    ? Promise.resolve(prefetched.guard)
+    : slotOrNull(at, GUARD_SLOT);
+  const [singleton, orderedModules, guard, moduleGuard, fallbackHandler] = await Promise.all([
+    readSingleton(at.ep, at.safe, at), modulesRead, guardRead,
     from1(item.version, 5) ? slotOrNull(at, MODULE_GUARD_SLOT) : undefined,
     slotOrNull(at, FALLBACK_SLOT)])
     .catch(item.depth > 0 ? naming(`the nested Safe ${item.safe}`) : undefined);
-  return { version: item.version, singleton, threshold: Number(item.threshold), owners,
-    modules: modules.toSorted(byAddress), guard,
+  const setup: Setup = { version: item.version, singleton, threshold: Number(item.threshold),
+    owners, modules: orderedModules.toSorted(byAddress), guard,
     ...(moduleGuard === undefined ? {} : { moduleGuard }), fallbackHandler };
+  return { setup, orderedModules };
 }
 
 /** An owner at the block: no code; a Safe: code, a Safe VERSION(), and getOwners() and
@@ -173,7 +188,7 @@ async function readChain(at: OnRpc, safe: Address, signal: AbortSignal): Promise
   const probes = new Map<Address, Probe>();
   const list: Item[] = [{ safe, depth: 0, version: c.version, owners: c.owners,
     threshold: c.threshold }];
-  const read: [Address, Setup][] = [];
+  const read: [Address, Setup, Address[]][] = [];
   for (const item of list) {
     const owners: Record<string, Kind> = {};
     for (const owner of ownersOf(item)) {
@@ -185,12 +200,17 @@ async function readChain(at: OnRpc, safe: Address, signal: AbortSignal): Promise
         list.push(nestedItem(owner, found, item.depth + 1, list.length));
       }
     }
-    read.push([item.safe, await readSetup(r, item, owners)]);
+    const prefetched = item.depth === 0
+      ? { guard: c.guard, modules: c.modules, moreModules: c.moreModules } : undefined;
+    const { setup, orderedModules } = await readSetup(r, item, owners, prefetched);
+    read.push([item.safe, setup, orderedModules]);
   }
   const [first, ...nested] = read;
   if (first === undefined) throw new Error('readChain: no Safe was read');
   return { chain: c.chain, chainId: c.chainId, block: BigInt(r.tag), setup: first[1],
-    nested: Object.fromEntries(nested.toSorted(([a], [b]) => byAddress(a, b))) };
+    nested: Object.fromEntries(nested.map(([addr, s]) => [addr, s] as const)
+      .toSorted(([a], [b]) => byAddress(a, b))),
+    orderedOwners: [...c.owners], orderedModules: first[2] };
 }
 
 /** Reads the chains in parallel. The first failure aborts the reads of the other chains, so
@@ -281,8 +301,9 @@ const keyOf = (key: string) =>
   (PLAIN_KEY_RE.test(key) && !RESERVED_RE.test(key) ? key : quoted(key));
 const scalar = (value: Scalar) => (typeof value === 'string' ? quoted(value) : String(value));
 
-/** The block lines of a map; its depth is the fixed depth of the document. */
-function emit(map: YamlMap, indent: string): string[] {
+/** The block lines of a map; its depth is bounded by MAX_YAML_DEPTH. */
+function emit(map: YamlMap, indent: string, depth = 0): string[] {
+  if (depth > MAX_YAML_DEPTH) throw new CliError('internal', 'YAML depth exceeded MAX_YAML_DEPTH');
   return Object.entries(map).flatMap(([key, value]) => {
     const head = `${indent}${keyOf(key)}:`;
     if (value === undefined) return [];
@@ -292,7 +313,7 @@ function emit(map: YamlMap, indent: string): string[] {
     }
     if (value === null || typeof value !== 'object') return [`${head} ${scalar(value)}`];
     if (Object.keys(value).length === 0) return [`${head} {}`];
-    return [head, ...emit(value, `${indent}  `)];
+    return [head, ...emit(value, `${indent}  `, depth + 1)];
   });
 }
 
@@ -301,14 +322,7 @@ function emit(map: YamlMap, indent: string): string[] {
 function writeNew(path: string, text: string): void {
   const temp = join(dirname(path), `.${basename(path)}.${randomUUID()}.tmp`);
   try {
-    const fd = openSync(temp, 'wx', FILE_MODE);
-    try {
-      writeFileSync(fd, text);
-      fchmodSync(fd, FILE_MODE);
-      fsyncSync(fd);
-    } finally {
-      closeSync(fd);
-    }
+    writeFileExclusiveSync(temp, text, FILE_MODE);
     linkSync(temp, path);
   } catch (error) {
     if (error instanceof Error && 'code' in error && error.code === 'EEXIST') throw exists(path);
@@ -317,21 +331,6 @@ function writeNew(path: string, text: string): void {
   } finally {
     rmSync(temp, { force: true });
   }
-}
-
-/** The path of --out: a new file in a directory that exists. */
-function outPath(value: string | undefined): string | null {
-  if (value === undefined) return null;
-  const path = resolve(value);
-  try {
-    if (lstatSync(path, { throwIfNoEntry: false }) !== undefined) throw exists(path);
-    if (statSync(dirname(path), { throwIfNoEntry: false })?.isDirectory() === true) return path;
-  } catch (error) {
-    if (error instanceof CliError) throw error;
-    throw new CliError('usage', `--out: cannot use ${path}: ${
-      error instanceof Error ? error.message : String(error)}`);
-  }
-  throw new CliError('usage', `--out: ${dirname(path)} is not a directory`);
 }
 
 /** Why the run is not counted, or null when the hosted API counts it. */
@@ -425,17 +424,11 @@ async function exportRun(safe: Address, scope: Scope, file: string | null,
 /** Runs the command: every request of the run carries the export comment. */
 async function exportSetup(values: Values, ctx: Context): Promise<Result> {
   const safe = address(values, 'safe');
-  const file = outPath(option(values, 'out'));
+  const file = resolveNewOutPath(option(values, 'out'), 'an export never replaces a file');
   const chains = option(values, 'chains') ?? 'all';
-  const slugs = chains === 'all' ? Object.keys(CHAINS) :
-    [...new Set(chains.split(',').map((slug) => slug.trim()))];
+  const slugs = parseChainSlugs(chains, { allowAll: true });
   const scope = { slugs, read: chains === 'all' ? 'all' : slugs.toSorted() };
-  setRunComment('export');
-  try {
-    return await exportRun(safe, scope, file, ctx);
-  } finally {
-    setRunComment(null);
-  }
+  return withRunComment('export', () => exportRun(safe, scope, file, ctx));
 }
 
 export const EXPORT_SETUP: Command = {

@@ -1,10 +1,13 @@
+import { execFileSync } from 'node:child_process';
 import { addAbortSignal } from 'node:stream';
 import { getAddress, isAddress } from 'viem';
 import type { Address } from 'viem';
+import { clearApiKeySource, saveAuthPointer, verifyApiKey } from './auth-store.ts';
 import type { Command, Context, Io, Result, Values } from './cli.ts';
 import { TOKEN_RE, configForInit, configPath, saveConfig } from './config.ts';
 import type { Config, Saved } from './config.ts';
 import { CliError } from './errors.ts';
+import { validateKeychainName, validateOpRef } from './key-vault.ts';
 import { quotaLine, readQuota } from './status.ts';
 
 const KEY_STDIN_MAX_BYTES = 4096;
@@ -149,7 +152,14 @@ async function showQuota(io: Io): Promise<void> {
     `safe: ${quotaLine(read)} ${UNPROVEN}\n`);
 }
 
-async function init(values: Values, ctx: Context): Promise<Result> {
+function writeSummaryLines(ctx: Context, path: string, lines: string[]): void {
+  for (const line of [`Saved: ${path}`, ...lines]) {
+    if (ctx.json) ctx.io.err(`safe: ${line}\n`);
+    else ctx.io.out(`${line}\n`);
+  }
+}
+
+async function initLocal(values: Values, ctx: Context): Promise<Result> {
   const path = configPath();
   const saved = configForInit();
   const set = await given(values, ctx, saved.config);
@@ -158,13 +168,102 @@ async function init(values: Values, ctx: Context): Promise<Result> {
   const lines = summary(saved, next);
   await confirm(saved, lines, ctx, path);
   saveConfig(next);
-  for (const line of [`Saved: ${path}`, ...lines]) {
-    if (ctx.json) ctx.io.err(`safe: ${line}\n`);
-    else ctx.io.out(`${line}\n`);
-  }
+  if (set.apiKey !== undefined) clearApiKeySource();
+  writeSummaryLines(ctx, path, lines);
   await showQuota(ctx.io);
   return { data: { path, apiKey: next.apiKey === undefined ? 'not set' : 'set',
     safe: next.safe ?? null }, text: [] };
+}
+
+function clearOsClipboard(isDarwin: boolean): boolean {
+  try {
+    if (isDarwin) {
+      execFileSync('/usr/bin/pbcopy', [], {
+        input: '', timeout: 5000, stdio: ['pipe', 'ignore', 'ignore'],
+      });
+    } else {
+      execFileSync('/usr/bin/xclip', ['-i', '-selection', 'clipboard'], {
+        input: '', timeout: 5000, stdio: ['pipe', 'ignore', 'ignore'],
+      });
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const CLIPBOARD_MAX_BYTES = 8192;
+
+async function initClipboard(values: Values, ctx: Context): Promise<Result> {
+  const isDarwin = process.platform === 'darwin';
+  const [readCmd, readArgs] = isDarwin
+    ? ['/usr/bin/pbpaste', []] : ['/usr/bin/xclip', ['-o', '-selection', 'clipboard']];
+  let raw: string;
+  try {
+    raw = execFileSync(readCmd, readArgs, {
+      encoding: 'utf8', timeout: 5000, maxBuffer: CLIPBOARD_MAX_BYTES,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    }).trim();
+  } catch {
+    throw usage(`could not read OS clipboard via ${readCmd}`);
+  }
+  let cleared = false;
+  try {
+    const key = checkKey(raw);
+    const check = await verifyApiKey(key);
+    if (!check.ok) throw new CliError('refused', `${check.error} ${NOTHING}`);
+    const saved = configForInit();
+    const safe = typeof values.safe === 'string'
+      ? safeOf(values.safe, '--safe') : saved.config.safe;
+    const next: Config = { apiKey: key, safe };
+    await confirm(saved, summary(saved, next), ctx, configPath());
+    saveConfig(next);
+    clearApiKeySource();
+    cleared = clearOsClipboard(isDarwin);
+    const clipNote = cleared ? 'clipboard cleared' : 'warning: could not clear clipboard';
+    return {
+      data: { verified: true, backend: 'config', safe: safe ?? null, quota: check.quota,
+        clipboardCleared: cleared },
+      text: [`API key verified from clipboard, saved to 0600 config (${clipNote}).`],
+    };
+  } finally {
+    if (!cleared) clearOsClipboard(isDarwin);
+  }
+}
+
+const strOpt = (values: Values, key: string) =>
+  (typeof values[key] === 'string' ? values[key] : undefined);
+
+function resolveAuthPointer(values: Values) {
+  const ref = strOpt(values, 'api-key-ref');
+  const kc = strOpt(values, 'api-key-keychain');
+  if (ref !== undefined && kc !== undefined) {
+    throw usage('give at most one of --api-key-ref or --api-key-keychain');
+  }
+  return ref !== undefined
+    ? { backend: 'onepassword' as const, ref: validateOpRef(ref) }
+    : { backend: 'keychain' as const, account: validateKeychainName(kc ?? '') };
+}
+
+function initAuthPointer(values: Values): Result {
+  const ptr = resolveAuthPointer(values);
+  const existing = configForInit().config;
+  const safeFlag = strOpt(values, 'safe');
+  const safe = safeFlag === undefined ? existing.safe : safeOf(safeFlag, '--safe');
+  const authFile = saveAuthPointer(ptr);
+  if (existing.apiKey !== undefined || safeFlag !== undefined) saveConfig({ safe });
+  return {
+    data: { path: authFile, backend: ptr.backend, safe: safe ?? null },
+    text: [`Saved API key pointer (${ptr.backend}) to ${authFile}.`],
+  };
+}
+
+async function init(values: Values, ctx: Context): Promise<Result> {
+  if (values['from-clipboard'] === true) return initClipboard(values, ctx);
+  if (values['api-key-ref'] !== undefined || values['api-key-keychain'] !== undefined) {
+    return initAuthPointer(values);
+  }
+  return initLocal(values, ctx);
 }
 
 export const INIT: Command = {
@@ -177,5 +276,12 @@ export const INIT: Command = {
         'without --safe.' },
     safe: { type: 'string', description: 'The default Safe of the commands that do not write; ' +
       'ask nothing. Keeps the saved key without --api-key-stdin.' },
+    'from-clipboard': { type: 'boolean',
+      description: 'Read the API key from the OS clipboard, verify it live, save to 0600 ' +
+        'config, and clear the clipboard.' },
+    'api-key-ref': { type: 'string',
+      description: 'Store a 1Password op:// API key reference in auth.json (no secret on disk).' },
+    'api-key-keychain': { type: 'string',
+      description: 'Store a macOS Keychain API key account pointer in auth.json.' },
   },
 };

@@ -1,8 +1,10 @@
 import { getAddress, isAddress, zeroAddress } from 'viem';
 import type { Address, Hex } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
+import type { PrivateKeyAccount } from 'viem/accounts';
 import { batchPlan, readBatches } from './batch-propose.ts';
 import type { Batch } from './build.ts';
+import { CHAINS } from './chains.ts';
 import { CHAIN_LIST_DEADLINE_MS, checkOne, proposeChains } from './chains-propose.ts';
 import type { Executed } from './chains-propose.ts';
 import type { Command, Context, Io, Option, Result, Values } from './cli.ts';
@@ -13,7 +15,8 @@ import type { Trusted, Tx } from './guard.ts';
 import { call, failure } from './http.ts';
 import type { Reply } from './http.ts';
 import { APP, identity } from './identity.ts';
-import { addressArg, loadKey } from './lib.ts';
+import { KEY_SOURCE_OPTIONS, resolveProposerKey } from './key-vault.ts';
+import { addressArg } from './lib.ts';
 import { lookup } from './lookup.ts';
 import type { ChainState } from './lookup.ts';
 import { chainListOnce, ownerOptions, ownerPlan } from './owner-propose.ts';
@@ -67,8 +70,7 @@ const OPTIONS = {
   note: { type: 'string', required: true,
     description: 'The public one-line note: anyone who knows the Safe address can read it.' },
   nonce: { type: 'string', description: 'The nonce; a pending nonce proposes a replacement.' },
-  'key-file': { type: 'string',
-    description: 'A file with the delegate key, mode 0600 (default SAFE_DELEGATE_PRIVATE_KEY).' },
+  ...KEY_SOURCE_OPTIONS,
   delegatecall: { type: 'boolean',
     description: "Operation 1: the target runs with the Safe's storage and funds." },
   'allow-safe-changes': { type: 'boolean', description: 'Allow a transaction that can change ' +
@@ -157,6 +159,10 @@ export async function chainIdOf(chain: string): Promise<number> {
   const id = (await read<{ chain_id?: unknown } | null>(chain, '/api/v1/about/ethereum-rpc/'))
     ?.chain_id;
   if (typeof id !== 'number') throw new CliError('server_error', 'the service gave no chain_id');
+  if (!process.env.SAFE_TX_SERVICE_URL && Object.hasOwn(CHAINS, chain) && CHAINS[chain] !== id) {
+    throw new CliError('refused',
+      `the Transaction Service serves chain ${id}, not ${chain} (${String(CHAINS[chain])})`);
+  }
   return id;
 }
 
@@ -469,13 +475,53 @@ function onePlan(io: Io, d: Draft, s: { change: OwnerChange | null; batches: Bat
     ownerPlan(io, d, s.change, delegate, s.list);
 }
 
+async function loadDelegate(values: Values, ctx: Context): Promise<PrivateKeyAccount> {
+  let key: Hex;
+  try {
+    key = await resolveProposerKey(values, ctx);
+  } catch (error) {
+    if (error instanceof CliError) throw error;
+    throw new CliError('usage', messageOf(error));
+  }
+  return guard('usage', () => privateKeyToAccount(key), BAD_KEY);
+}
+
+/** Completes a prepared single-chain proposal (returns dry-run result or signs & posts). */
+async function completeSingleProposal(
+  prep: { plan: Plan; o: Input; delegate: PrivateKeyAccount; list: ChainListRead }, ctx: Context,
+): Promise<Result> {
+  const { plan, o, delegate, list } = prep;
+  if (o.dryRun) return dryRun(ctx.io, plan, o.allowSafeChanges);
+  const { t, hash, body } = plan;
+  const link = linkOf(shortNameOf(ctx.io, t.chainId, await list()), o.safe, hash);
+  const rerun = `--nonce ${plan.nonce} --expect-hash ${hash} in place of any --nonce or ` +
+    '--expect-hash';
+  const signature = await delegate.sign({ hash });
+  return send(ctx.io, t, hash, { ...body, signatures: [signature] }, { ...plan, rerun, link });
+}
+
+async function finalizeProposal(p: {
+  ctx: Context; plan: Plan; o: Input;
+  delegate: PrivateKeyAccount;
+  list: ChainListRead;
+}): Promise<Result> {
+  const { ctx, plan, o, delegate, list } = p;
+  checkExpectedHash(o.expectHash, plan.hash, plan.nonce);
+  if (o.dryRun) return dryRun(ctx.io, plan, o.allowSafeChanges);
+  checkSafeChanges(plan.changes, o.allowSafeChanges);
+  if (plan.status.kind === 'not-registered') throw new CliError('rejected', plan.status.message);
+  if (!ctx.yes && !(await ctx.io.confirm(QUESTION))) {
+    throw new CliError('refused', 'not confirmed; nothing was signed or sent');
+  }
+  return completeSingleProposal({ plan, o, delegate, list }, ctx);
+}
+
 async function propose(values: Values, ctx: Context): Promise<Result> {
   await checkMode(values);
   const batches = await readBatches(values);
   const change = batches === null ? ownerOptions(values) : null;
   const o = input(values);
-  const key = guard('usage', () => loadKey(given(values, 'key-file')));
-  const delegate = guard('usage', () => privateKeyToAccount(key), BAD_KEY);
+  const delegate = await loadDelegate(values, ctx);
   const tx: Tx = { to: o.to, value: o.value, data: o.data, operation: o.delegatecall ? 1 : 0 };
   if (values.chains !== undefined) {
     return proposeChains(values, ctx, { ...o, tx, change, batches, delegate });
@@ -483,20 +529,7 @@ async function propose(values: Values, ctx: Context): Promise<Result> {
   const list = chainListOnce(CHAIN_LIST_DEADLINE_MS);
   const plan = await checkOne(ctx.io, await onePlan(ctx.io, { ...o, tx },
     { change, batches, list }, delegate), change !== null, list);
-  const { t, hash, body, status } = plan;
-  checkExpectedHash(o.expectHash, hash, plan.nonce);
-  if (o.dryRun) return dryRun(ctx.io, plan, o.allowSafeChanges);
-  checkSafeChanges(plan.changes, o.allowSafeChanges);
-  if (status.kind === 'not-registered') throw new CliError('rejected', status.message);
-  if (!ctx.yes && !(await ctx.io.confirm(QUESTION))) {
-    throw new CliError('refused', 'not confirmed; nothing was signed or sent');
-  }
-  const link = linkOf(shortNameOf(ctx.io, t.chainId, await list()), o.safe, hash);
-  const rerun = `--nonce ${plan.nonce} --expect-hash ${hash} in place of any --nonce or ` +
-    '--expect-hash';
-  const signature = await delegate.sign({ hash });
-  return send(ctx.io, t, hash, { ...body, signatures: [signature] },
-    { ...plan, rerun, link });
+  return finalizeProposal({ ctx, plan, o, delegate, list });
 }
 
 export const TX_PROPOSE: Command = {

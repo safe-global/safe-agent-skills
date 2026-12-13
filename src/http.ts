@@ -1,10 +1,12 @@
 import { setTimeout as sleep } from 'node:timers/promises';
+import { readStoredApiKey } from './auth-store.ts';
 import { TOKEN_RE, config, configPath } from './config.ts';
 import { CliError } from './errors.ts';
 import type { ErrorCode } from './errors.ts';
 import { escapeUnsafe } from './escape.ts';
 import { APP, identity } from './identity.ts';
-import { raceAbort } from './rpc.ts';
+import { safeFetch } from './net.ts';
+import { raceAbort, readText } from './rpc.ts';
 
 export type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 /** keySent: the request carried the API key, so a quota body comes from the hosted API. */
@@ -17,8 +19,10 @@ const MAX_RETRY_AFTER_S = 30;
 const BACKOFF_BASE_MS = 1000;
 const MAX_JITTER_MS = 999;
 const MIN_GAP_MS = 200;
+const MAX_PACE_WAITS = 32;
 const TIMEOUT_MS = 60_000;
 const MAX_BODY_BYTES = 10 * 1024 * 1024;
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
 const METHODS = new Set<string>(['GET', 'POST', 'PUT', 'PATCH', 'DELETE']);
 const CHAIN_RE = /^[a-z0-9_-]+$/;
 const PATH_RE = /^(\/decoder|\/queue)?\/api\/v[0-9]+\/[^\s\p{Cc}]*$/u;
@@ -42,8 +46,14 @@ const missingKey = () => [
 const STILL_WORKS = 'Still works: Safe{Wallet}, where owners review, confirm and execute. ' +
   'Do not retry in a loop.';
 
-type Prepared = { line: string; method: Method; url: string; init: RequestInit; keySent: boolean;
-  signal?: AbortSignal };
+type Prepared = {
+  line: string;
+  method: Method;
+  url: string;
+  init: Omit<RequestInit, 'redirect' | 'signal'>;
+  keySent: boolean;
+  signal?: AbortSignal;
+};
 type Answer = { status: number; headers: Headers; body: unknown };
 /** error: no response arrived; fatal: the call ends at once with this error. */
 type Outcome = Answer | { error: unknown } | { fatal: CliError };
@@ -51,10 +61,17 @@ type Wait = { ms: number; text: string };
 type Rule = { code: ErrorCode; hint: string };
 
 const note = (line: string) => void process.stderr.write(`safe: ${escapeUnsafe(line, false)}\n`);
-/** The API key: SAFE_API_KEY when set and not empty, else the key of the config. */
-export function apiKey(): string | undefined {
+const UNEXPANDED_ENV_RE = /^\$\{user_config\.[^}]+\}$/;
+
+/** Returns SAFE_API_KEY when set to a real value (ignoring empty or unexpanded MCPB templates). */
+export function envApiKey(): string | undefined {
   const key = process.env.SAFE_API_KEY;
-  return key !== undefined && key !== '' ? key : config().apiKey;
+  return key !== undefined && key !== '' && !UNEXPANDED_ENV_RE.test(key) ? key : undefined;
+}
+
+/** The API key: SAFE_API_KEY when set, else config.json, else api-key-source.json vault. */
+export function apiKey(): string | undefined {
+  return envApiKey() ?? config().apiKey ?? readStoredApiKey();
 }
 const usage = (message: string | readonly string[]) => new CliError('usage', message);
 const aborted = (p: Prepared) =>
@@ -87,6 +104,9 @@ function serviceUrl(name: string, value: string): string {
   if (!SERVICE_URL_RE.test(value) || !url?.host || url.username || url.password) {
     throw usage(`${name} must be an http(s):// URL with a host and no user name, password, ` +
       'query, fragment, spaces or control characters');
+  }
+  if (url.protocol !== 'https:' && !LOOPBACK_HOSTS.has(url.hostname)) {
+    throw usage(`${name} must use https:// for non-loopback hosts`);
   }
   return value.replace(/\/$/, '');
 }
@@ -145,21 +165,8 @@ function prepare(chain: string, method: Method, path: string, body: unknown): Pr
     { 'User-Agent': identity(APP, test).userAgent, Accept: 'application/json' };
   if (payload !== undefined) headers['Content-Type'] = 'application/json';
   if (key !== null) headers.Authorization = `Bearer ${key}`;
-  const init: RequestInit = { method, headers, body: payload, redirect: 'manual' };
+  const init: Omit<RequestInit, 'redirect' | 'signal'> = { method, headers, body: payload };
   return { line: `${chain} ${method} ${path}`, method, url, init, keySent: key !== null };
-}
-
-/** The body as text, or null when it has more than MAX_BODY_BYTES (the rest is not read). */
-async function readText(body: Response['body']): Promise<string | null> {
-  const decoder = new TextDecoder();
-  let text = '';
-  let size = 0;
-  for await (const chunk of body ?? []) {
-    size += chunk.byteLength;
-    if (size > MAX_BODY_BYTES) return null;
-    text += decoder.decode(chunk, { stream: true });
-  }
-  return text + decoder.decode();
 }
 
 // fetch refuses the ports of the bad-port list of the Fetch standard before it connects.
@@ -181,8 +188,8 @@ async function send(p: Prepared): Promise<Outcome> {
     // A separate connect limit needs an undici Agent (connect.timeout).
     const timeout = AbortSignal.timeout(TIMEOUT_MS);
     const signal = p.signal ? AbortSignal.any([timeout, p.signal]) : timeout;
-    const response = await fetch(p.url, { ...p.init, signal });
-    const text = await readText(response.body);
+    const response = await safeFetch(p.url, { ...p.init, signal });
+    const text = await readText(response.body, MAX_BODY_BYTES);
     if (text === null) {
       noteStatus(p.line, response.status, response.headers);
       return { fatal: new CliError('server_error', `${p.line} -> ${response.status}: the ` +
@@ -198,18 +205,28 @@ async function send(p: Prepared): Promise<Outcome> {
 let lane: Promise<unknown> = Promise.resolve();
 let laneFreeAt = 0;
 
+async function waitForLane(signal?: AbortSignal): Promise<void> {
+  for (let i = 0; i < MAX_PACE_WAITS && performance.now() < laneFreeAt; i++) {
+    await sleep(Math.ceil(laneFreeAt - performance.now()), undefined, { signal });
+  }
+}
+
 /** One request at a time per process, each at least MIN_GAP_MS after the previous one ended.
  * A call aborted before it can send (in the queue or in the gap) sends nothing and moves no
  * gap. */
 function paced(p: Prepared): Promise<Outcome> {
   const turn = lane.then(async (): Promise<Outcome> => {
-    while (performance.now() < laneFreeAt) await sleep(Math.ceil(laneFreeAt - performance.now()));
+    try {
+      await waitForLane(p.signal);
+    } catch {
+      return { fatal: aborted(p) };
+    }
     if (p.signal?.aborted) return { fatal: aborted(p) };
     const outcome = await send(p);
     laneFreeAt = performance.now() + MIN_GAP_MS;
     return outcome;
   });
-  lane = turn;
+  lane = turn.catch(() => undefined);
   if (p.signal === undefined) return turn;
   return raceAbort(turn, p.signal).catch((): Outcome => ({ fatal: aborted(p) }));
 }
@@ -283,7 +300,7 @@ function settle(p: Prepared, outcome: Outcome, attempts: number): Reply {
 export async function call(chain: string, method: Method, path: string, body?: unknown,
   signal?: AbortSignal): Promise<Reply> {
   const p: Prepared = { ...prepare(chain, method, path, body), signal };
-  for (let attempt = 1; ; attempt++) {
+  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
     const outcome = await paced(p);
     const wait = nextWait(p, outcome, attempt);
     if (wait === null) return settle(p, outcome, attempt);
@@ -295,6 +312,7 @@ export async function call(chain: string, method: Method, path: string, body?: u
     }
     await sleep(wait.ms, undefined, { signal }).catch(() => Promise.reject(aborted(p)));
   }
+  throw new CliError('internal', `${p.line} -> exceeded MAX_ATTEMPTS`);
 }
 
 /** The UTC time `seconds` from now, rounded up to the second. */

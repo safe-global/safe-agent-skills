@@ -459,34 +459,46 @@ test('the Io of the process takes isTTY from stdin, not from stdout', () => {
   }
 });
 
-test('safe manifest describes the commands, options and codes', async () => {
-  const r = await call(['manifest'], false, COMMANDS);
-  assert.deepEqual([r.code, r.stderr], [0, '']);
-  assert.equal(r.stdout, `${JSON.stringify(manifest(COMMANDS), null, 2)}\n`);
-  const option = (name: string, type: string, required = false, multiple = false) =>
-    ({ name, type, required, multiple, description: 'string' });
+const opt = (name: string, type: string, required = false, multiple = false) =>
+  ({ name, type, required, multiple, description: 'string' });
+
+function expectedCommands() {
+  const option = opt;
   const propose = ['chain', 'chains', 'safe', 'to', 'value', 'data', 'swap-owner', 'add-owner',
-    'remove-owner', 'threshold', 'from-file', 'note', 'nonce', 'key-file', 'delegatecall',
-    'allow-safe-changes', 'dry-run', 'expect-hash', 'expect-plan'].map((name) =>
-    option(name, ['delegatecall', 'allow-safe-changes', 'dry-run'].includes(name) ? 'boolean'
+    'remove-owner', 'threshold', 'from-file', 'note', 'nonce', 'key-file', 'key-ref',
+    'key-keychain', 'passphrase-stdin', 'delegatecall', 'allow-safe-changes', 'dry-run',
+    'expect-hash', 'expect-plan'].map((name) =>
+    option(name, ['passphrase-stdin', 'delegatecall', 'allow-safe-changes', 'dry-run']
+      .includes(name) ? 'boolean'
       : 'string', ['safe', 'note'].includes(name), name === 'from-file'));
   const proposer = (name: string, writes: boolean, names: string[]) => ({ name: `proposer ${name}`,
     summary: 'string', writes, preview: null, options: names.map((o) => option(o,
-      o === 'all-chains' ? 'boolean' : 'string',
+      ['all-chains', 'passphrase-stdin'].includes(o) ? 'boolean' : 'string',
       ['chain', 'safe', 'delegator', 'signature'].includes(o))) });
   const scope = ['chain', 'safe'];
-  assert.deepEqual(contract(r.stdout), { ...HEAD, commands: [
+  const keySrc = ['key-file', 'key-ref', 'key-keychain', 'passphrase-stdin'];
+  return [
     { name: 'manifest', summary: 'string', writes: false, preview: null, options: [] },
     { name: 'init', summary: 'string', writes: false, preview: null,
-      options: [option('api-key-stdin', 'boolean'), option('safe', 'string')] },
+      options: [option('api-key-stdin', 'boolean'), option('safe', 'string'),
+        option('from-clipboard', 'boolean'), option('api-key-ref', 'string'),
+        option('api-key-keychain', 'string')] },
+    { name: 'auth status', summary: 'string', writes: false, preview: null,
+      options: [option('check-quota', 'boolean')] },
     { name: 'tx propose', summary: 'string', writes: true, preview: 'dry-run', options: propose },
-    { name: 'proposer new-key', summary: 'string', writes: false, preview: null,
-      options: [option('out', 'string', true)] },
-    proposer('typed-data', false, [...scope, 'key-file', 'delegate', 'all-chains']),
-    proposer('add', true, [...scope, 'key-file', 'delegate', 'all-chains', 'delegator',
+    { name: 'proposer new-key', summary: 'string', writes: false, preview: null, options: [
+      option('out', 'string'), option('encrypt', 'boolean'),
+      option('passphrase-stdin', 'boolean'), option('keychain', 'string'),
+      option('onepassword', 'string')] },
+    { name: 'proposer key-migrate', summary: 'string', writes: false, preview: null, options: [
+      option('from-file', 'string', true), option('to-encrypted', 'string'),
+      option('to-keychain', 'string'), option('to-onepassword', 'string'),
+      option('passphrase-stdin', 'boolean'), option('shred-source', 'boolean')] },
+    proposer('typed-data', false, [...scope, ...keySrc, 'delegate', 'all-chains']),
+    proposer('add', true, [...scope, ...keySrc, 'delegate', 'all-chains', 'delegator',
       'signature', 'label']),
     proposer('list', false, [...scope, 'delegate']),
-    proposer('remove', true, [...scope, 'key-file', 'all-chains', 'delegator']),
+    proposer('remove', true, [...scope, ...keySrc, 'all-chains', 'delegator']),
     { name: 'tx build', summary: 'string', writes: false, preview: null, options: [
       option('chain', 'string', true), option('safe', 'string', true),
       option('from-file', 'string', true), option('rpc-url', 'string')] },
@@ -505,7 +517,15 @@ test('safe manifest describes the commands, options and codes', async () => {
       option('hash', 'string')] },
     { name: 'export setup', summary: 'string', writes: false, preview: null, options: [
       option('safe', 'string', true), option('chains', 'string'), option('out', 'string')] },
-  ] });
+  ];
+}
+
+test('safe manifest describes the commands, options and codes', async () => {
+  const r = await call(['manifest'], false, COMMANDS);
+  assert.deepEqual([r.code, r.stderr], [0, '']);
+  assert.equal(r.stdout, `${JSON.stringify(manifest(COMMANDS), null, 2)}\n`);
+  const option = opt;
+  assert.deepEqual(contract(r.stdout), { ...HEAD, commands: expectedCommands() });
   const j = await call(['manifest', '--json'], false, COMMANDS);
   assert.deepEqual(JSON.parse(j.stdout), { ok: true, data: manifest(COMMANDS) });
   assert.deepEqual(contract(JSON.stringify(manifest(REGISTRY))), { ...HEAD, commands: [
@@ -541,9 +561,10 @@ test('node src/cli.ts sets the exit code and prints one JSON line', () => {
   assert.equal(ok.status, 0);
   const bad = run(['nope', '--json']);
   assert.equal(bad.stdout, '{"ok":false,"error":{"code":"usage",' +
-    '"message":"unknown command: \\"nope\\". Known commands: manifest, init, tx propose, ' +
-    'proposer new-key, proposer typed-data, proposer add, proposer list, proposer remove, ' +
-    'tx build, tx owner, tx simulate, status, queue, export setup."}}\n');
+    '"message":"unknown command: \\"nope\\". Known commands: manifest, init, auth status, ' +
+    'tx propose, proposer new-key, proposer key-migrate, proposer typed-data, proposer add, ' +
+    'proposer list, proposer remove, tx build, tx owner, tx simulate, status, queue, ' +
+    'export setup."}}\n');
   assert.equal(bad.status, 2);
 });
 
