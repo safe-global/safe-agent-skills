@@ -55,6 +55,14 @@ const PRIMARY_COMMANDS = new Set([
 const LOCAL_READ = new Set(['manifest', 'auth status']);
 const PROPOSE_COMMANDS = new Set(['tx propose', 'tx swap']);
 
+/** Exported for registry-drift tests: every entry must name a live CLI command. */
+export const MCP_COMMAND_SETS = {
+  excluded: EXCLUDED,
+  primary: PRIMARY_COMMANDS,
+  localRead: LOCAL_READ,
+  propose: PROPOSE_COMMANDS,
+} as const;
+
 const READ_ANNOT: McpToolAnnotations = {
   readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true,
 };

@@ -280,7 +280,7 @@ function renderAppScriptBrief(): string {
   ].join('\n');
 }
 
-function renderAppScriptOnboard(): string {
+function renderAppScriptOnboardSteps(): string {
   return [
     'function renderStep1(d) {',
     '  const a = (d && d.auth) || {}; const isMac = !d || d.platform === "darwin";',
@@ -320,6 +320,12 @@ function renderAppScriptOnboard(): string {
     '    `<button id="obDiscover">Discover by Owner</button>` +',
     '    `<button id="qLoad">Inspect Queue</button></div></div>`;',
     '}',
+  ].join('\n');
+}
+
+function renderAppScriptOnboard(): string {
+  return [
+    renderAppScriptOnboardSteps(),
     'function renderStep3(d) {',
     '  const isMac = !d || d.platform === "darwin";',
     '  const vOpts = (isMac ? `<option value="keychain">macOS Keychain</option>` : "") +',
@@ -354,13 +360,8 @@ function renderAppScriptOnboard(): string {
   ].join('\n');
 }
 
-function renderAppScriptOnboardWire(): string {
+function renderAppScriptOnboardAuthWire(): string {
   return [
-    'function setStatus(ok, text) { statusBanner = { ok, text };',
-    '  const st = document.getElementById("qStatus"); if (st) st.textContent = text; }',
-    'function unpackTool(r) { const sc = r && r.result && r.result.structuredContent;',
-    '  return sc || (r && r.error ? { ok: false, error: r.error.message } : { ok: false }); }',
-    'function wireOnboardDom(d) {',
     '  const editBtn = document.getElementById("obEditAuth");',
     '  if (editBtn) editBtn.addEventListener("click", () => { editAuth = true; render(d); });',
     '  const saveAuth = document.getElementById("obSaveAuth");',
@@ -388,36 +389,11 @@ function renderAppScriptOnboardWire(): string {
     '      render(res.fleet);',
     '    } else { setStatus(false, res.error || "Clipboard import failed."); render(d); }',
     '  });',
-    '  const discBtn = document.getElementById("obDiscover");',
-    '  if (discBtn) discBtn.addEventListener("click", async () => {',
-    '    const chain = (document.getElementById("qChain") || {}).value.trim();',
-    '    const owner = (document.getElementById("qSafe") || {}).value.trim();',
-    '    setStatus(true, "Discovering Safes for owner on " + chain + "...");',
-    '    const res = unpackTool(await callRpc("tools/call", {',
-    '      name: "safe_owner_safes", arguments: { chain, owner },',
-    '    }));',
-    '    const chains = (res && res.data && res.data.chains) || [];',
-    '    discoveredSafes = chains.flatMap((c) => c.safes || []);',
-    '    setStatus(discoveredSafes.length > 0, discoveredSafes.length',
-    '      ? ("Found " + discoveredSafes.length + " Safe(s). Click one to select.")',
-    '      : "No Safes found for that address on " + chain + ".");',
-    '    render(d);',
-    '  });',
-    '  const saveSafe = document.getElementById("obSaveSafe");',
-    '  if (saveSafe) saveSafe.addEventListener("click", async () => {',
-    '    const chain = (document.getElementById("qChain") || {}).value.trim();',
-    '    const safe = (document.getElementById("qSafe") || {}).value.trim();',
-    '    setStatus(true, "Saving Safe & loading brief...");',
-    '    const saved = unpackTool(await callRpc("tools/call", { name: "safe_onboard_action",',
-    '      arguments: { action: "save_safe", safe, chain, _appToken: APP_TOKEN } }));',
-    '    if (!saved.ok) {',
-    '      setStatus(false, saved.error || "Invalid Safe address."); render(d); return;',
-    '    }',
-    '    const br = unpackTool(await callRpc("tools/call", {',
-    '      name: "safe_brief", arguments: chain ? { chain, safe } : { safe },',
-    '    }));',
-    '    render(br && br.data ? br.data : saved.fleet);',
-    '  });',
+  ].join('\n');
+}
+
+function renderAppScriptOnboardProposerWire(): string {
+  return [
     '  const newProp = document.getElementById("obNewProp");',
     '  if (newProp) newProp.addEventListener("click", async () => {',
     '    const storage = (document.getElementById("obPVault") || {}).value || "keychain";',
@@ -448,6 +424,48 @@ function renderAppScriptOnboardWire(): string {
     '      { name: "safe_onboard", arguments: {} }));',
     '    render(r && r.data ? r.data : r);',
     '  });',
+  ].join('\n');
+}
+
+function renderAppScriptOnboardWire(): string {
+  return [
+    'function setStatus(ok, text) { statusBanner = { ok, text };',
+    '  const st = document.getElementById("qStatus"); if (st) st.textContent = text; }',
+    'function unpackTool(r) { const sc = r && r.result && r.result.structuredContent;',
+    '  return sc || (r && r.error ? { ok: false, error: r.error.message } : { ok: false }); }',
+    'function wireOnboardDom(d) {',
+    renderAppScriptOnboardAuthWire(),
+    '  const discBtn = document.getElementById("obDiscover");',
+    '  if (discBtn) discBtn.addEventListener("click", async () => {',
+    '    const chain = (document.getElementById("qChain") || {}).value.trim();',
+    '    const owner = (document.getElementById("qSafe") || {}).value.trim();',
+    '    setStatus(true, "Discovering Safes for owner on " + chain + "...");',
+    '    const res = unpackTool(await callRpc("tools/call", {',
+    '      name: "safe_owner_safes", arguments: { chain, owner },',
+    '    }));',
+    '    const chains = (res && res.data && res.data.chains) || [];',
+    '    discoveredSafes = chains.flatMap((c) => c.safes || []);',
+    '    setStatus(discoveredSafes.length > 0, discoveredSafes.length',
+    '      ? ("Found " + discoveredSafes.length + " Safe(s). Click one to select.")',
+    '      : "No Safes found for that address on " + chain + ".");',
+    '    render(d);',
+    '  });',
+    '  const saveSafe = document.getElementById("obSaveSafe");',
+    '  if (saveSafe) saveSafe.addEventListener("click", async () => {',
+    '    const chain = (document.getElementById("qChain") || {}).value.trim();',
+    '    const safe = (document.getElementById("qSafe") || {}).value.trim();',
+    '    setStatus(true, "Saving Safe & loading brief...");',
+    '    const saved = unpackTool(await callRpc("tools/call", { name: "safe_onboard_action",',
+    '      arguments: { action: "save_safe", safe, chain, _appToken: APP_TOKEN } }));',
+    '    if (!saved.ok) {',
+    '      setStatus(false, saved.error || "Invalid Safe address."); render(d); return;',
+    '    }',
+    '    const br = unpackTool(await callRpc("tools/call", {',
+    '      name: "safe_brief", arguments: chain ? { chain, safe } : { safe },',
+    '    }));',
+    '    render(br && br.data ? br.data : saved.fleet);',
+    '  });',
+    renderAppScriptOnboardProposerWire(),
     '}',
   ].join('\n');
 }
@@ -551,7 +569,7 @@ function renderAppScriptSwap(): string {
   ].join('\n');
 }
 
-function renderAppScriptMain(): string {
+function renderAppScriptDomWire(): string {
   return [
     'function wireDom(d) {',
     '  const root = document.getElementById("root");',
@@ -601,6 +619,12 @@ function renderAppScriptMain(): string {
     '    callRpc("tools/call", { name: "safe_tx_propose_confirm", arguments: args });',
     '  });',
     '}',
+  ].join('\n');
+}
+
+function renderAppScriptMain(): string {
+  return [
+    renderAppScriptDomWire(),
     'function render(d) {',
     '  const root = document.getElementById("root");',
     '  const rows = Array.isArray(d && d.rows) ? d.rows : null;',

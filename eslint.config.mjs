@@ -72,7 +72,7 @@ export default defineConfig(
       complexity: ['error', 8],
       'max-depth': ['error', 3],
       'max-params': ['error', 5],
-      'max-lines-per-function': ['error', { max: 100, skipBlankLines: true, skipComments: true }],
+      'max-lines-per-function': ['error', { max: 70, skipBlankLines: true, skipComments: true }],
       'max-nested-callbacks': ['error', 4],
       eqeqeq: 'error',
       'no-param-reassign': 'error',
@@ -149,6 +149,8 @@ export default defineConfig(
   {
     files: ['test/**/*.ts'],
     rules: {
+      // Tests allow slightly longer integration scenario bodies than production src/ functions.
+      'max-lines-per-function': ['error', { max: 100, skipBlankLines: true, skipComments: true }],
       // Tests assert on JSON.parse of CLI output, which TypeScript types as any.
       '@typescript-eslint/no-unsafe-argument': 'off',
       '@typescript-eslint/no-unsafe-assignment': 'off',
