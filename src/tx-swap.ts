@@ -1,4 +1,5 @@
-import { resolve } from 'node:path';
+import { lstatSync, statSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
 import {
   concat, decodeFunctionResult, encodeAbiParameters, encodeFunctionData, erc20Abi, formatUnits,
   getAddress, hashDomain, isAddress, keccak256, pad, parseAbi, toHex, zeroAddress,
@@ -10,9 +11,12 @@ import { chainIdOf } from './chains.ts';
 import type { Command, Context, Option, Result, Values } from './cli.ts';
 import { CliError } from './errors.ts';
 import { writeNew } from './export.ts';
-import { KEY_SOURCE_OPTIONS, resolveProposerKey } from './key-vault.ts';
+import { KEY_SOURCE_OPTIONS } from './key-vault.ts';
 import { safeFetch } from './net.ts';
-import { completeSingleProposal, given, prepareSingleProposal } from './propose.ts';
+import {
+  completeSingleProposal, given, loadDelegate, prepareSingleProposal,
+} from './propose.ts';
+import type { DelegateAccount } from './propose.ts';
 import { CONFIG_URL, isObject, readText, rpc } from './rpc.ts';
 import type { RpcEndpoint } from './rpc.ts';
 import { address, connect, resultOf, rpcOption } from './simulate.ts';
@@ -414,8 +418,10 @@ export function forwardProposeValues(
 async function submitSwapProposal(p: {
   dryRun: boolean; cowBase: string; orderUid: Hex;
   orderPayload: Record<string, unknown>; proposeVals: Values; ctx: Context;
+  delegate: DelegateAccount; writeOut?: () => void;
 }): Promise<Result> {
-  const prep = await prepareSingleProposal(p.proposeVals, p.ctx);
+  const prep = await prepareSingleProposal(p.proposeVals, p.ctx, p.delegate);
+  p.writeOut?.();
   if (!p.dryRun) await postPresignOrder(p.cowBase, p.orderUid, p.orderPayload);
   return completeSingleProposal(prep, p.ctx);
 }
@@ -427,6 +433,18 @@ async function postPresignOrder(
   if (typeof posted !== 'string' || posted.toLowerCase() !== orderUid.toLowerCase()) {
     throw new CliError('server_error', `CoW orderUid mismatch: expected ${orderUid}`);
   }
+}
+
+function checkOutPath(raw: string | undefined): string | undefined {
+  if (raw === undefined) return undefined;
+  const path = resolve(raw);
+  if (lstatSync(path, { throwIfNoEntry: false }) !== undefined) {
+    throw new CliError('refused', `--out: ${path} exists; never overwrites an existing file`);
+  }
+  if (statSync(dirname(path), { throwIfNoEntry: false })?.isDirectory() !== true) {
+    throw usage(`--out: ${dirname(path)} is not a directory`);
+  }
+  return path;
 }
 
 function parseSwapInputs(values: Values) {
@@ -441,7 +459,7 @@ function parseSwapInputs(values: Values) {
     sellInput: given(values, 'sell') ?? '', buyInput: given(values, 'buy') ?? '',
     amountStr: checkAmount(given(values, 'amount') ?? ''),
     slippageBps: parseSlippageBps(given(values, 'slippage')),
-    dryRun: values['dry-run'] === true, outFile: given(values, 'out'),
+    dryRun: values['dry-run'] === true, outFile: checkOutPath(given(values, 'out')),
   };
 }
 
@@ -482,18 +500,9 @@ function formatSwapResult(s: SwapSummaryInput): Result {
   };
 }
 
-async function requireProposerKey(values: Values, ctx: Context): Promise<void> {
-  try {
-    await resolveProposerKey(values, ctx);
-  } catch (error) {
-    if (error instanceof CliError) throw error;
-    throw usage(error instanceof Error ? error.message : String(error));
-  }
-}
-
 async function runTxSwap(values: Values, ctx: Context): Promise<Result> {
   const inp = parseSwapInputs(values);
-  await requireProposerKey(values, ctx);
+  const delegate = await loadDelegate(values, ctx);
   const ep = await connect({ chain: inp.chain, chainId: inp.chainId, ep: rpcOption(values) },
     CONFIG_URL);
   const [sellToken, buyToken] = await Promise.all([
@@ -530,7 +539,9 @@ async function runTxSwap(values: Values, ctx: Context): Promise<Result> {
     currentAllowance: allowance, requiredAllowance: q.totalSellRaw, orderUid,
   });
   const safeTx = await packSwapCalls(ep, inp.chain, inp.chainId, inp.safe, calls);
-  if (inp.outFile !== undefined) writeSwapBuilderFile(inp.outFile, inp.chainId, inp.safe, calls);
+  const outFile = inp.outFile;
+  const writeOut = outFile === undefined
+    ? undefined : () => { writeSwapBuilderFile(outFile, inp.chainId, inp.safe, calls); };
 
   const note = given(values, 'note') ??
     `CoW Swap ${inp.amountStr} ${sellToken.symbol} -> ${buyToken.symbol}`;
@@ -544,6 +555,7 @@ async function runTxSwap(values: Values, ctx: Context): Promise<Result> {
   };
   const proposeRes = await submitSwapProposal({
     dryRun: inp.dryRun, cowBase: inp.cowBase, orderUid, orderPayload, proposeVals, ctx,
+    delegate, writeOut,
   });
   return formatSwapResult({
     chain: inp.chain, safe: inp.safe, sellToken, buyToken, totalSellRaw: q.totalSellRaw,

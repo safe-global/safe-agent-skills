@@ -1,8 +1,12 @@
 import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { getAddress, keccak256, toHex } from 'viem';
 import type { Address, Hex } from 'viem';
 import { CliError } from '../src/errors.ts';
+import { prepareSingleProposal } from '../src/propose.ts';
 import {
   buildCowAppData, buildCowSubCalls, computeCowOrderUid, COW_API_BASE, COW_SETTLEMENT,
   COW_VAULT_RELAYER, forwardProposeValues, KNOWN_TOKENS, parseSlippageBps, SAFE_APP_CODE,
@@ -155,6 +159,54 @@ test('tx swap fails fast on missing proposer key before touching network', async
         amount: '1000', 'dry-run': true }, ctx),
       (err: unknown) => err instanceof CliError && err.code === 'usage' && err.exit === 2 &&
         /SAFE_DELEGATE_PRIVATE_KEY|--key-file/.test(err.message),
+    );
+  } finally {
+    if (prev !== undefined) process.env.SAFE_DELEGATE_PRIVATE_KEY = prev;
+  }
+});
+
+test('tx swap refuses an existing --out file before key lookup or network', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'safe-swap-out-'));
+  const existing = join(dir, 'swap.json');
+  writeFileSync(existing, '{}\n');
+  const prev = process.env.SAFE_DELEGATE_PRIVATE_KEY;
+  delete process.env.SAFE_DELEGATE_PRIVATE_KEY;
+  const ctx = {
+    io: { out() {}, err() {}, isTTY: false, confirm: () => Promise.resolve(false) },
+    json: true, yes: false,
+  };
+  try {
+    await assert.rejects(
+      () => TX_SWAP.run({ chain: 'base', safe: SAFE, sell: 'USDC', buy: 'EURC',
+        amount: '1000', out: existing, 'dry-run': true }, ctx),
+      (err: unknown) => err instanceof CliError && err.code === 'refused' &&
+        err.message.includes('exists; never overwrites'),
+    );
+  } finally {
+    if (prev !== undefined) process.env.SAFE_DELEGATE_PRIVATE_KEY = prev;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('prepareSingleProposal uses a preloaded delegate without re-reading key env', async () => {
+  const prev = process.env.SAFE_DELEGATE_PRIVATE_KEY;
+  delete process.env.SAFE_DELEGATE_PRIVATE_KEY;
+  const ctx = {
+    io: { out() {}, err() {}, isTTY: false, confirm: () => Promise.resolve(false) },
+    json: true, yes: false,
+  };
+  const preloaded = {
+    address: '0x0000000000000000000000000000000000000001' as Address,
+    sign: () => Promise.resolve('0x00' as Hex),
+  };
+  try {
+    await assert.rejects(
+      () => prepareSingleProposal({
+        chain: 'not-a-real-chain', safe: SAFE, to: COW_SETTLEMENT, value: '0',
+        data: '0x', note: 'swap', 'dry-run': true,
+      }, ctx, preloaded),
+      (err: unknown) => err instanceof CliError &&
+        !err.message.includes('SAFE_DELEGATE_PRIVATE_KEY'),
     );
   } finally {
     if (prev !== undefined) process.env.SAFE_DELEGATE_PRIVATE_KEY = prev;

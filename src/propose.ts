@@ -1,6 +1,7 @@
 import { getAddress, isAddress, zeroAddress } from 'viem';
 import type { Address, Hex } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
+import type { PrivateKeyAccount } from 'viem/accounts';
 import { batchPlan, readBatches } from './batch-propose.ts';
 import type { Batch } from './build.ts';
 import { CHAINS } from './chains.ts';
@@ -474,7 +475,12 @@ function onePlan(io: Io, d: Draft, s: { change: OwnerChange | null; batches: Bat
     ownerPlan(io, d, s.change, delegate, s.list);
 }
 
-async function loadDelegate(values: Values, ctx: Context) {
+export type DelegateAccount = {
+  address: Address;
+  sign: (arg: { hash: Hex }) => Promise<Hex>;
+};
+
+export async function loadDelegate(values: Values, ctx: Context): Promise<PrivateKeyAccount> {
   let key: Hex;
   try {
     key = await resolveProposerKey(values, ctx);
@@ -488,16 +494,16 @@ async function loadDelegate(values: Values, ctx: Context) {
 export type PreparedSingle = {
   plan: Plan;
   o: Input;
-  delegate: { address: Address; sign: (arg: { hash: Hex }) => Promise<Hex> };
+  delegate: DelegateAccount;
   list: ChainListRead;
 };
 
 /** Plans and validates a single-chain proposal (including confirmation) before signing/sending. */
 export async function prepareSingleProposal(
-  values: Values, ctx: Context,
+  values: Values, ctx: Context, preloaded?: DelegateAccount,
 ): Promise<PreparedSingle> {
   const o = input(values);
-  const delegate = await loadDelegate(values, ctx);
+  const delegate = preloaded ?? await loadDelegate(values, ctx);
   const tx: Tx = { to: o.to, value: o.value, data: o.data, operation: o.delegatecall ? 1 : 0 };
   const list = chainListOnce(CHAIN_LIST_DEADLINE_MS);
   const plan = await checkOne(ctx.io, await planChain({ ...o, tx }, delegate), false, list);
