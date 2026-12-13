@@ -28,7 +28,7 @@ export function addressArg(option: string, value: string): Address {
 export function readPrivateKeyFile(file: string): string {
   const read = readRegularFileSync(file, {
     maxBytes: KEY_FILE_MAX_BYTES,
-    noFollow: true,
+    noFollow: false,
     rejectOpenToOthers: true,
   });
   if (read.ok) return read.value.text;
