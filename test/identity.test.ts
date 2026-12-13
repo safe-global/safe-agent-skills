@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import pkg from '../package.json' with { type: 'json' };
-import { APP, identity, setRunComment } from '../src/identity.ts';
+import {
+  APP, classifyMcpClient, identity, setMcpContext, setRunComment,
+} from '../src/identity.ts';
 
 const REPO = 'https://github.com/safe-global/safe-agent-skills';
 const SCRIPT = readFileSync(new URL('../scripts/safe-api.sh', import.meta.url), 'utf8');
@@ -52,4 +54,32 @@ test('an export run adds an export comment to the User-Agent only; the names sta
     setRunComment(null);
   }
   assert.equal(identity('cli', false).userAgent, `safe-cli/${pkg.version} (+${REPO})`);
+});
+
+test('MCP context tags User-Agent with mcp + allowlisted client and survives export reset', () => {
+  const name = `safe-cli/${pkg.version}`;
+  assert.equal(classifyMcpClient('claude-ai'), 'claude');
+  assert.equal(classifyMcpClient('Claude Code'), 'claude');
+  assert.equal(classifyMcpClient('codex-cli'), 'codex');
+  assert.equal(classifyMcpClient('Cursor'), 'cursor');
+  assert.equal(classifyMcpClient('antigravity'), 'antigravity');
+  assert.equal(classifyMcpClient('windsurf'), 'windsurf');
+  assert.equal(classifyMcpClient('evil\r\nheader'), 'other');
+  assert.equal(classifyMcpClient(undefined), 'other');
+
+  setMcpContext(true);
+  try {
+    assert.equal(identity('cli', false).userAgent, `${name} (+${REPO}; mcp)`);
+    setMcpContext(true, classifyMcpClient('claude-ai'));
+    assert.equal(identity('cli', false).userAgent, `${name} (+${REPO}; mcp; claude)`);
+    assert.equal(identity('cli', true).userAgent, `${name} (+${REPO}; mcp; claude; test)`);
+    setRunComment('export');
+    assert.equal(identity('cli', false).userAgent, `${name} (+${REPO}; mcp; claude; export)`);
+    setRunComment(null);
+    assert.equal(identity('cli', false).userAgent, `${name} (+${REPO}; mcp; claude)`);
+  } finally {
+    setRunComment(null);
+    setMcpContext(false);
+  }
+  assert.equal(identity('cli', false).userAgent, `${name} (+${REPO})`);
 });

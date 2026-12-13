@@ -1,5 +1,6 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import type { Command, Option, Result, Values } from './cli.ts';
+import { classifyMcpClient, setMcpContext } from './identity.ts';
 import { ONBOARD_ACTION_NAME, ONBOARD_ACTION_SCHEMA, runOnboardAction } from './mcp-onboard.ts';
 import { MCP_PROMPTS, MCP_RESOURCES, MCP_RESOURCE_TEMPLATES, REVIEW_APP_URI, UI_TOOLS,
   getMcpPrompt, readFleetJson, readMcpResource } from './mcp-ui.ts';
@@ -361,7 +362,7 @@ async function callCustomTool(
 
 type McpOpts = {
   commands: Command[]; allowWrites: boolean; allTools: boolean; runner: McpRunner;
-  appToken?: string;
+  appToken?: string; onInitialize?: (clientName: unknown) => void;
 };
 
 async function callTool(id: unknown, params: Record<string, unknown>, opts: McpOpts) {
@@ -401,6 +402,9 @@ function negotiateProtocol(params: Record<string, unknown>): string {
 }
 
 function dispatchMcp(id: unknown, method: string, params: Record<string, unknown>, opts: McpOpts) {
+  if (method === 'initialize' && isObject(params.clientInfo)) {
+    opts.onInitialize?.(params.clientInfo.name);
+  }
   const staticReplies: Record<string, unknown> = {
     initialize: {
       protocolVersion: negotiateProtocol(params),
@@ -423,11 +427,19 @@ function isJsonRpcRequest(raw: unknown): raw is Record<string, unknown> & { meth
   return isObject(raw) && raw.jsonrpc === '2.0' && typeof raw.method === 'string';
 }
 
-type McpMessageExtras = boolean | { allTools?: boolean; appToken?: string };
+type McpMessageExtras = boolean | {
+  allTools?: boolean; appToken?: string; onInitialize?: (clientName: unknown) => void;
+};
 
-function parseExtras(extras?: McpMessageExtras): { allTools: boolean; appToken?: string } {
+function parseExtras(
+  extras?: McpMessageExtras,
+): Pick<McpOpts, 'allTools' | 'appToken' | 'onInitialize'> {
   if (typeof extras === 'boolean') return { allTools: extras };
-  return { allTools: extras?.allTools === true, appToken: extras?.appToken };
+  return {
+    allTools: extras?.allTools === true,
+    appToken: extras?.appToken,
+    onInitialize: extras?.onInitialize,
+  };
 }
 
 /** Handles one parsed JSON-RPC 2.0 MCP message; returns response object or null (notification). */
@@ -469,7 +481,7 @@ function enqueueLine(
   }
   const job = handleMcpMessage(
     parsed, opts.commands, opts.allowWrites, opts.runner,
-    { allTools: opts.allTools, appToken: opts.appToken },
+    { allTools: opts.allTools, appToken: opts.appToken, onInitialize: opts.onInitialize },
   )
     .then(writeReply)
     .catch((e: unknown) => {
@@ -543,16 +555,22 @@ export function createMcpCommand(
         allTools: values['all-tools'] === true,
         runner: (argv) => runMain(argv, commands),
         appToken: randomBytes(24).toString('hex'),
+        onInitialize: (name) => { setMcpContext(true, classifyMcpClient(name)); },
       };
       const inflight = new Set<Promise<void>>();
-      await readBoundedLines(
-        process.stdin,
-        (line) => { enqueueLine(line, inflight, opts); },
-        () => {
-          writeReply(jsonRpcError(null, -32600, `request exceeds ${MAX_MCP_LINE_BYTES} bytes`));
-        },
-      );
-      await Promise.allSettled([...inflight]);
+      setMcpContext(true);
+      try {
+        await readBoundedLines(
+          process.stdin,
+          (line) => { enqueueLine(line, inflight, opts); },
+          () => {
+            writeReply(jsonRpcError(null, -32600, `request exceeds ${MAX_MCP_LINE_BYTES} bytes`));
+          },
+        );
+        await Promise.allSettled([...inflight]);
+      } finally {
+        setMcpContext(false);
+      }
       return { data: null, text: [] };
     },
   };
