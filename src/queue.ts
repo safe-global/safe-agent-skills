@@ -1,7 +1,7 @@
 import { getAddress, isAddress, maxUint256, zeroAddress } from 'viem';
 import type { Address, Hex } from 'viem';
 import { CHAIN_LIST_DEADLINE_MS, QUEUE_ROWS_MAX } from './chains-propose.ts';
-import { CHAINS } from './chains.ts';
+import { parseChainSlugs } from './chains.ts';
 import type { Command, Context, Io, Option, Result, Values } from './cli.ts';
 import { MISMATCH, decodeTx, nameText, newFound, newRun, treeLines } from './decode.ts';
 import type { Found, Node, Reader, Run, Shown } from './decode.ts';
@@ -310,8 +310,7 @@ async function targetsOf(io: Io, values: Values, safe: Address) {
   }
   if (process.env.SAFE_TX_SERVICE_URL) throw new CliError('usage', SELF_HOSTED);
   const slugs = given(values, 'chains') ?? '';
-  const states = await lookup(safe, slugs === 'all' ? Object.keys(CHAINS) :
-    [...new Set(slugs.split(',').map((slug) => slug.trim()))]);
+  const states = await lookup(safe, parseChainSlugs(slugs, { allowAll: true }));
   const errors = states.flatMap((s) => (s.status === 'error' ? [`${s.chain}: ${s.error}`] : []));
   if (errors.length > 0) {
     throw new CliError('network_error', ['the lookup failed; the Safe may have a queue there:',

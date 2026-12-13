@@ -1,4 +1,3 @@
-import { execFileSync } from 'node:child_process';
 import { lstatSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { getAddress, isAddress } from 'viem';
@@ -7,7 +6,10 @@ import { TOKEN_RE, configForInit, configPath, saveConfig } from './config.ts';
 import { CliError } from './errors.ts';
 import { readRegularFileSync, writeFileAtomicSync } from './fs-safe.ts';
 import { APP, identity } from './identity.ts';
-import { parseOnePasswordSpec, validateKeychainName, validateOpRef } from './key-vault.ts';
+import {
+  defaultExec, execOnePasswordCreate, execOnePasswordRead, parseOnePasswordSpec,
+  readKeychainSecret, validateKeychainName, validateOpRef, writeKeychainSecret,
+} from './key-vault.ts';
 import type { ExecRunner } from './key-vault.ts';
 import { safeFetch } from './net.ts';
 import { isObject } from './rpc.ts';
@@ -33,8 +35,6 @@ type ParsedSubmission = {
 };
 
 const VERIFY_TIMEOUT_MS = 10_000;
-const EXEC_TIMEOUT_MS = 30_000;
-const EXEC_MAX_BYTES = 8192;
 const KEY_CACHE_TTL_MS = 5 * 60_000;
 const API_KEY_KEYCHAIN_SERVICE = 'safe-cli-api-key';
 const DEFAULT_VERIFY_URL = 'https://api.safe.global/tx-service/eth/api/v1/about/';
@@ -50,16 +50,6 @@ const usage = (msg: string) => new CliError('usage', msg);
 const refused = (msg: string) => new CliError('refused', msg);
 const strField = (raw: Record<string, unknown>, key: string) =>
   (typeof raw[key] === 'string' ? raw[key].trim() : '');
-
-function defaultExec(cmd: string, args: string[], input?: string): string {
-  return execFileSync(cmd, args, {
-    encoding: 'utf8',
-    timeout: EXEC_TIMEOUT_MS,
-    maxBuffer: EXEC_MAX_BYTES,
-    input,
-    stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
-  });
-}
 
 function authPointerPaths(): [string, string] {
   const dir = dirname(configPath());
@@ -143,32 +133,15 @@ function readApiKeySource(): { source: ApiKeySource; path: string; mtimeMs: numb
 
 function loadKeyFromSource(source: ApiKeySource, exec: ExecRunner, platform: string): string {
   if (source.backend === 'keychain') {
-    if (platform !== 'darwin') {
-      throw usage('macOS Keychain API key storage is only available on macOS');
-    }
-    let raw: string;
-    try {
-      raw = exec('/usr/bin/security',
-        ['find-generic-password', '-s', API_KEY_KEYCHAIN_SERVICE, '-a', source.account, '-w']);
-    } catch {
-      throw refused(`macOS Keychain has no API key "${source.account}" ` +
-        `(service ${API_KEY_KEYCHAIN_SERVICE})`);
-    }
-    const key = raw.trim();
+    const key = readKeychainSecret({
+      service: API_KEY_KEYCHAIN_SERVICE, account: source.account, label: 'API key',
+      notDarwinMessage: 'macOS Keychain API key storage is only available on macOS',
+      exec, platform,
+    });
     if (!TOKEN_RE.test(key)) throw refused('stored Keychain API key is not a valid bearer token');
     return key;
   }
-  let raw: string;
-  try {
-    raw = exec('op', ['read', '--no-newline', source.ref]);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-      throw usage('1Password CLI (op) is not installed; install with: ' +
-        'brew install --cask 1password-cli');
-    }
-    throw refused(`1Password read failed for ${source.ref}`);
-  }
-  const key = raw.trim();
+  const key = execOnePasswordRead(source.ref, exec);
   if (!TOKEN_RE.test(key)) throw refused('stored 1Password API key is not a valid bearer token');
   return key;
 }
@@ -218,30 +191,18 @@ function storeInKeychain(key: string, account: string, exec: ExecRunner, platfor
   }
   const validAccount = validateKeychainName(account);
   if (!TOKEN_RE.test(key)) throw usage('API key is not a valid bearer token');
-  const cmd = `add-generic-password -U -s ${API_KEY_KEYCHAIN_SERVICE} ` +
-    `-a ${validAccount} -w ${key}\n`;
-  try {
-    exec('/usr/bin/security', ['-i'], cmd);
-  } catch {
-    throw refused(`failed to store API key "${validAccount}" in macOS Keychain`);
-  }
+  writeKeychainSecret({
+    service: API_KEY_KEYCHAIN_SERVICE, account: validAccount, secret: key,
+    label: 'API key', update: true, exec,
+  });
 }
 
 function storeInOnePassword(key: string, spec: string, exec: ExecRunner): string {
   const { vault, title } = parseOnePasswordSpec(spec, '1Password target');
-  const template = JSON.stringify({
+  execOnePasswordCreate(vault, {
     title, category: 'API_CREDENTIAL',
     fields: [{ id: 'api_key', label: 'api_key', type: 'CONCEALED', value: key }],
-  });
-  try {
-    exec('op', ['item', 'create', '--vault', vault, '--format', 'json', '-'], template);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-      throw usage('1Password CLI (op) is not installed; install with: ' +
-        'brew install --cask 1password-cli');
-    }
-    throw refused(`1Password item creation failed in vault "${vault}"`);
-  }
+  }, exec);
   return `op://${vault}/${title}/api_key`;
 }
 

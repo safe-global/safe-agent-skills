@@ -44,6 +44,8 @@ const PASSPHRASE_MAX_BYTES = 4096;
 const SHRED_CHUNK_BYTES = 64 * 1024;
 const KEY_DIR_MODE = 0o700;
 const KEY_FILE_MODE = 0o600;
+const OP_NOT_INSTALLED = '1Password CLI (op) is not installed; install with: ' +
+  'brew install --cask 1password-cli';
 
 export const KEY_SOURCE_OPTIONS = {
   'key-file': { type: 'string',
@@ -61,7 +63,7 @@ const usage = (msg: string) => new CliError('usage', msg);
 const refused = (msg: string) => new CliError('refused', msg);
 const aadOf = (addr: Address) => Buffer.from(`safe-cli-keystore-v1:${addr.toLowerCase()}`);
 
-function defaultExec(cmd: string, args: string[], input?: string): string {
+export function defaultExec(cmd: string, args: string[], input?: string): string {
   return execFileSync(cmd, args, {
     encoding: 'utf8',
     timeout: EXEC_TIMEOUT_MS,
@@ -201,21 +203,67 @@ export function validateKeychainName(name: string): string {
   return name;
 }
 
+/** Reads a raw secret string from 1Password via `op read --no-newline` (no shell). */
+export function execOnePasswordRead(
+  ref: string, exec: ExecRunner = defaultExec, failMessage = `1Password read failed for ${ref}`,
+): string {
+  try {
+    return exec('op', ['read', '--no-newline', ref]).trim();
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw usage(OP_NOT_INSTALLED);
+    throw refused(failMessage);
+  }
+}
+
+/** Creates a 1Password item via stdin JSON template (secret never in argv). */
+export function execOnePasswordCreate(
+  vault: string, template: Record<string, unknown>, exec: ExecRunner = defaultExec,
+): void {
+  try {
+    exec('op', ['item', 'create', '--vault', vault, '--format', 'json', '-'],
+      JSON.stringify(template));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw usage(OP_NOT_INSTALLED);
+    throw refused(`1Password item creation failed in vault "${vault}"`);
+  }
+}
+
+/** Reads a raw secret string from macOS Keychain via `/usr/bin/security`. */
+export function readKeychainSecret(opts: {
+  service: string; account: string; label: string; notDarwinMessage: string;
+  exec?: ExecRunner; platform?: string;
+}): string {
+  if ((opts.platform ?? process.platform) !== 'darwin') throw usage(opts.notDarwinMessage);
+  try {
+    return (opts.exec ?? defaultExec)('/usr/bin/security',
+      ['find-generic-password', '-s', opts.service, '-a', opts.account, '-w']).trim();
+  } catch {
+    throw refused(`macOS Keychain has no ${opts.label} "${opts.account}" ` +
+      `(service ${opts.service})`);
+  }
+}
+
+/** Writes a secret string to macOS Keychain via `security -i` stdin (secret not in argv). */
+export function writeKeychainSecret(opts: {
+  service: string; account: string; secret: string; label: string; update: boolean;
+  exec?: ExecRunner;
+}): void {
+  const flag = opts.update ? '-U ' : '';
+  const cmd = `add-generic-password ${flag}-s ${opts.service} ` +
+    `-a ${opts.account} -w ${opts.secret}\n`;
+  try {
+    (opts.exec ?? defaultExec)('/usr/bin/security', ['-i'], cmd);
+  } catch {
+    throw refused(`failed to store ${opts.label} "${opts.account}" in macOS Keychain`);
+  }
+}
+
 /** Reads a proposer private key from 1Password via `op read` (never invokes a shell). */
 export function readOnePassword(ref: string, exec: ExecRunner = defaultExec): Hex {
   const valid = validateOpRef(ref);
-  let raw: string;
-  try {
-    raw = exec('op', ['read', '--no-newline', valid]);
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    if (code === 'ENOENT') {
-      throw usage('1Password CLI (op) is not installed; install with: ' +
-        'brew install --cask 1password-cli');
-    }
-    throw refused(`1Password read failed for ${valid}: ensure op is signed in and item exists`);
-  }
-  const key = raw.trim();
+  const key = execOnePasswordRead(
+    valid, exec, `1Password read failed for ${valid}: ensure op is signed in and item exists`,
+  );
   if (!KEY_RE.test(key)) {
     throw refused(`1Password item ${valid} does not contain a valid 32-byte hex private key`);
   }
@@ -239,23 +287,13 @@ export function parseOnePasswordSpec(
 export function writeOnePassword(spec: string, key: Hex, address: Address,
   exec: ExecRunner = defaultExec): string {
   const { vault, title } = parseOnePasswordSpec(spec, '--onepassword / --to-onepassword');
-  const template = JSON.stringify({
+  execOnePasswordCreate(vault, {
     title, category: 'PASSWORD',
     fields: [
       { id: 'private_key', label: 'private_key', type: 'CONCEALED', value: key },
       { id: 'address', label: 'address', type: 'STRING', value: address },
     ],
-  });
-  try {
-    exec('op', ['item', 'create', '--vault', vault, '--format', 'json', '-'], template);
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    if (code === 'ENOENT') {
-      throw usage('1Password CLI (op) is not installed; install with: ' +
-        'brew install --cask 1password-cli');
-    }
-    throw refused(`1Password item creation failed in vault "${vault}"`);
-  }
+  }, exec);
   return `op://${vault}/${title}/private_key`;
 }
 
@@ -267,14 +305,12 @@ export function readKeychain(name: string, exec: ExecRunner = defaultExec,
       'encrypted --key-file');
   }
   const account = validateKeychainName(name);
-  let raw: string;
-  try {
-    raw = exec('/usr/bin/security',
-      ['find-generic-password', '-s', KEYCHAIN_SERVICE, '-a', account, '-w']);
-  } catch {
-    throw refused(`macOS Keychain has no proposer key "${account}" (service ${KEYCHAIN_SERVICE})`);
-  }
-  const key = raw.trim();
+  const key = readKeychainSecret({
+    service: KEYCHAIN_SERVICE, account, label: 'proposer key',
+    notDarwinMessage: 'macOS Keychain is only available on macOS; use --key-ref op://... or an ' +
+      'encrypted --key-file',
+    exec, platform,
+  });
   if (!KEY_RE.test(key)) {
     throw refused(`macOS Keychain item "${account}" does not hold a valid 32-byte hex private key`);
   }
@@ -299,12 +335,9 @@ export function writeKeychain(name: string, key: Hex, exec: ExecRunner = default
   if (exists) {
     throw refused(`macOS Keychain already has proposer key "${account}": never overwrites`);
   }
-  const cmd = `add-generic-password -s ${KEYCHAIN_SERVICE} -a ${account} -w ${key}\n`;
-  try {
-    exec('/usr/bin/security', ['-i'], cmd);
-  } catch {
-    throw refused(`failed to store proposer key "${account}" in macOS Keychain`);
-  }
+  writeKeychainSecret({
+    service: KEYCHAIN_SERVICE, account, secret: key, label: 'proposer key', update: false, exec,
+  });
 }
 
 async function readBoundedLine(input: AsyncIterable<Buffer>): Promise<string> {

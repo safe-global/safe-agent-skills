@@ -6,8 +6,9 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { CliError } from '../src/errors.ts';
 import {
-  readRegularFileSync, writeFileAtomicSync, writeFileExclusiveSync,
+  readRegularFileSync, resolveNewOutPath, writeFileAtomicSync, writeFileExclusiveSync,
 } from '../src/fs-safe.ts';
 
 const DIR = mkdtempSync(join(tmpdir(), 'safe-fs-safe-'));
@@ -80,4 +81,33 @@ test('writeFileAtomicSync writes atomically and cleans up temp file on verify er
   assert.equal(readFileSync(nested, 'utf8'), '{"v":1}\n');
   assert.deepEqual(readdirSync(join(DIR, 'atomic')), ['state.json']);
   assert.equal(existsSync(nested), true);
+});
+
+test('resolveNewOutPath validates new paths, existing files, missing dirs, and ENOTDIR', () => {
+  assert.equal(resolveNewOutPath(undefined), null);
+  const fresh = join(DIR, 'fresh.json');
+  assert.equal(resolveNewOutPath(fresh), fresh);
+
+  const existing = join(DIR, 'taken.json');
+  writeFileSync(existing, 'x');
+  assert.throws(
+    () => resolveNewOutPath(existing),
+    (err: unknown) => err instanceof CliError && err.code === 'refused'
+      && err.message.includes('never overwrites an existing file'),
+  );
+  assert.throws(
+    () => resolveNewOutPath(existing, 'an export never replaces a file'),
+    (err: unknown) => err instanceof CliError && err.code === 'refused'
+      && err.message.includes('an export never replaces a file'),
+  );
+  assert.throws(
+    () => resolveNewOutPath(join(DIR, 'no-such-dir', 'x.json')),
+    (err: unknown) => err instanceof CliError && err.code === 'usage'
+      && err.message.includes('is not a directory'),
+  );
+  assert.throws(
+    () => resolveNewOutPath(join(existing, 'child.json')),
+    (err: unknown) => err instanceof CliError && err.code === 'usage'
+      && err.message.includes('ENOTDIR'),
+  );
 });

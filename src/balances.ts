@@ -1,6 +1,6 @@
 import { formatUnits, getAddress, isAddress } from 'viem';
 import type { Address } from 'viem';
-import { CHAINS } from './chains.ts';
+import { parseChainSlugs } from './chains.ts';
 import type { Command, Option, Result, Values } from './cli.ts';
 import { CliError } from './errors.ts';
 import { call, failure } from './http.ts';
@@ -158,8 +158,7 @@ async function targetsOf(values: Values, safe: Address) {
   }
   if (process.env.SAFE_TX_SERVICE_URL) throw new CliError('usage', SELF_HOSTED);
   const raw = given(values, 'chains') ?? '';
-  const slugs = raw === 'all' ? Object.keys(CHAINS)
-    : [...new Set(raw.split(',').map((s) => s.trim()))];
+  const slugs = parseChainSlugs(raw, { allowAll: true });
   const states = await lookup(safe, slugs);
   const errors = states.flatMap((s) => (s.status === 'error' ? [`${s.chain}: ${s.error}`] : []));
   if (errors.length > 0) {

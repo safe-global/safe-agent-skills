@@ -1,5 +1,3 @@
-import { lstatSync, statSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
 import {
   concat, decodeFunctionResult, encodeAbiParameters, encodeFunctionData, erc20Abi, formatUnits,
   getAddress, hashDomain, isAddress, keccak256, pad, parseAbi, toHex, zeroAddress,
@@ -11,6 +9,7 @@ import { chainIdOf } from './chains.ts';
 import type { Command, Context, Option, Result, Values } from './cli.ts';
 import { CliError } from './errors.ts';
 import { writeNew } from './export.ts';
+import { resolveNewOutPath } from './fs-safe.ts';
 import { KEY_SOURCE_OPTIONS } from './key-vault.ts';
 import { safeFetch } from './net.ts';
 import {
@@ -353,7 +352,7 @@ function writeSwapBuilderFile(outFile: string, chainId: number, safe: Address, c
     meta: { name: 'CoW Protocol Swap', createdFromSafeAddress: safe },
     transactions: calls.map((c) => ({ to: c.to, value: c.value.toString(), data: c.data })),
   };
-  writeNew(resolve(outFile), `${JSON.stringify(doc, null, 2)}\n`);
+  writeNew(outFile, `${JSON.stringify(doc, null, 2)}\n`);
 }
 
 function parseCowUint(v: unknown, name: string): bigint {
@@ -435,18 +434,6 @@ async function postPresignOrder(
   }
 }
 
-function checkOutPath(raw: string | undefined): string | undefined {
-  if (raw === undefined) return undefined;
-  const path = resolve(raw);
-  if (lstatSync(path, { throwIfNoEntry: false }) !== undefined) {
-    throw new CliError('refused', `--out: ${path} exists; never overwrites an existing file`);
-  }
-  if (statSync(dirname(path), { throwIfNoEntry: false })?.isDirectory() !== true) {
-    throw usage(`--out: ${dirname(path)} is not a directory`);
-  }
-  return path;
-}
-
 function parseSwapInputs(values: Values) {
   const chain = given(values, 'chain') ?? '';
   const cowBase = COW_API_BASE[chain];
@@ -459,7 +446,7 @@ function parseSwapInputs(values: Values) {
     sellInput: given(values, 'sell') ?? '', buyInput: given(values, 'buy') ?? '',
     amountStr: checkAmount(given(values, 'amount') ?? ''),
     slippageBps: parseSlippageBps(given(values, 'slippage')),
-    dryRun: values['dry-run'] === true, outFile: checkOutPath(given(values, 'out')),
+    dryRun: values['dry-run'] === true, outFile: resolveNewOutPath(given(values, 'out')),
   };
 }
 
@@ -540,7 +527,7 @@ async function runTxSwap(values: Values, ctx: Context): Promise<Result> {
   });
   const safeTx = await packSwapCalls(ep, inp.chain, inp.chainId, inp.safe, calls);
   const outFile = inp.outFile;
-  const writeOut = outFile === undefined
+  const writeOut = outFile === null
     ? undefined : () => { writeSwapBuilderFile(outFile, inp.chainId, inp.safe, calls); };
 
   const note = given(values, 'note') ??

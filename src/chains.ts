@@ -71,3 +71,12 @@ export function chainIdOf(slug: string): number {
   }
   return id;
 }
+
+/** Splits a comma-separated --chains value into unique trimmed slugs. */
+export function parseChainSlugs(
+  raw: string, opts: { allowAll?: boolean; dropEmpty?: boolean } = {},
+): string[] {
+  if (opts.allowAll === true && raw === 'all') return Object.keys(CHAINS);
+  const parts = raw.split(',').map((slug) => slug.trim());
+  return [...new Set(opts.dropEmpty === true ? parts.filter(Boolean) : parts)];
+}

@@ -1,6 +1,7 @@
 import { dirname, join } from 'node:path';
 import type { Address } from 'viem';
 import { currentAuthStatus } from './auth.ts';
+import { parseChainSlugs } from './chains.ts';
 import type { Command, Option, Result, Values } from './cli.ts';
 import { configPath } from './config.ts';
 import { CliError } from './errors.ts';
@@ -83,7 +84,7 @@ function resolveSlugs(values: Values): string[] | undefined {
     throw new CliError('usage', 'give at most one of --chain or --chains');
   }
   if (one !== '') return [one];
-  if (many !== '') return [...new Set(many.split(',').map((s) => s.trim()).filter(Boolean))];
+  if (many !== '') return parseChainSlugs(many, { dropEmpty: true });
   return undefined;
 }
 

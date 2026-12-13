@@ -1,5 +1,3 @@
-import { lstatSync, statSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
 import { decodeFunctionResult, encodeFunctionData, erc20Abi, formatUnits, getAddress, isAddress,
   maxUint256, parseUnits, zeroAddress } from 'viem';
 import type { Address, Hex } from 'viem';
@@ -9,7 +7,7 @@ import { chainIdOf } from './chains.ts';
 import type { Command, Option, Result, Values } from './cli.ts';
 import { CliError } from './errors.ts';
 import { writeNew } from './export.ts';
-import { readRegularFileSync } from './fs-safe.ts';
+import { readRegularFileSync, resolveNewOutPath } from './fs-safe.ts';
 import { given } from './propose.ts';
 import { CONFIG_URL, isObject, quote, rpc } from './rpc.ts';
 import type { RpcEndpoint } from './rpc.ts';
@@ -140,18 +138,6 @@ function readBatchFile(path: string): PayoutInput[] {
   const text = read.value.text;
   const trimmed = text.trimStart();
   return trimmed.startsWith('[') ? parsePayoutJson(text) : parsePayoutCsv(text);
-}
-
-function checkOutPath(raw: string | undefined): string | null {
-  if (raw === undefined) return null;
-  const path = resolve(raw);
-  if (lstatSync(path, { throwIfNoEntry: false }) !== undefined) {
-    throw new CliError('refused', `--out: ${path} exists; never overwrites an existing file`);
-  }
-  if (statSync(dirname(path), { throwIfNoEntry: false })?.isDirectory() !== true) {
-    throw usage(`--out: ${dirname(path)} is not a directory`);
-  }
-  return path;
 }
 
 function payoutsFromValues(values: Values): PayoutInput[] {
@@ -301,7 +287,7 @@ async function txTransfer(values: Values): Promise<Result> {
   const chain = given(values, 'chain') ?? '';
   const chainId = chainIdOf(chain);
   const safe = address(values, 'safe');
-  const outFile = checkOutPath(given(values, 'out'));
+  const outFile = resolveNewOutPath(given(values, 'out'));
   const inputs = payoutsFromValues(values);
   const ep = await connect({ chain, chainId, ep: rpcOption(values) }, CONFIG_URL);
   const { payouts, tokens } = await scalePayouts(ep, inputs);

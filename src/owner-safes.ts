@@ -1,6 +1,6 @@
 import { getAddress, isAddress } from 'viem';
 import type { Address } from 'viem';
-import { CHAINS, chainIdOf as knownChainId } from './chains.ts';
+import { chainIdOf as knownChainId, parseChainSlugs } from './chains.ts';
 import type { Command, Option, Result, Values } from './cli.ts';
 import { CliError } from './errors.ts';
 import { call, failure } from './http.ts';
@@ -59,8 +59,7 @@ async function readMany(targets: Target[], owner: Address): Promise<ReadOutcome[
 
 function multiTargets(raw: string): Target[] {
   if (process.env.SAFE_TX_SERVICE_URL) throw new CliError('usage', SELF_HOSTED);
-  const slugs = raw === 'all' ? Object.keys(CHAINS)
-    : [...new Set(raw.split(',').map((s) => s.trim()).filter(Boolean))];
+  const slugs = parseChainSlugs(raw, { allowAll: true, dropEmpty: true });
   if (slugs.length === 0) throw new CliError('usage', '--chains must name at least one chain slug');
   return slugs.map((chain) => ({ chain, chainId: knownChainId(chain) }));
 }

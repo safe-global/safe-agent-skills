@@ -4,7 +4,7 @@ import type { PrivateKeyAccount } from 'viem/accounts';
 import { batchItems } from './batch-propose.ts';
 import type { BatchRow } from './batch-propose.ts';
 import type { Batch } from './build.ts';
-import { CHAINS } from './chains.ts';
+import { parseChainSlugs } from './chains.ts';
 import type { Context, Io, Result, Values } from './cli.ts';
 import { CliError, EXIT } from './errors.ts';
 import type { Tx } from './guard.ts';
@@ -544,8 +544,9 @@ export async function proposeChains(values: Values, ctx: Context,
   }
   const slugs = given(values, 'chains') ?? '';
   const all = slugs === 'all';
-  const { deployed, absent } = deployedOn(await lookup(o.safe, all ? Object.keys(CHAINS) :
-    [...new Set(slugs.split(',').map((slug) => slug.trim()))]), all);
+  const { deployed, absent } = deployedOn(
+    await lookup(o.safe, parseChainSlugs(slugs, { allowAll: true })), all,
+  );
   const items = await itemsOf(ctx.io, deployed, o);
   return proposeOnChains(items, { safe: o.safe, note: o.note, delegate: o.delegate,
     dryRun: o.dryRun, allowSafeChanges: o.allowSafeChanges, expectPlan, absent }, ctx);

@@ -1,13 +1,13 @@
 import { randomUUID } from 'node:crypto';
-import { linkSync, lstatSync, rmSync, statSync } from 'node:fs';
-import { basename, dirname, join, resolve } from 'node:path';
+import { linkSync, rmSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
 import { decodeFunctionResult, zeroAddress } from 'viem';
 import type { Address, Hex } from 'viem';
-import { CHAINS } from './chains.ts';
+import { parseChainSlugs } from './chains.ts';
 import type { Command, Context, Io, Result, Values } from './cli.ts';
 import { readSingleton, slotAddress } from './deployments.ts';
 import { CliError } from './errors.ts';
-import { writeFileExclusiveSync } from './fs-safe.ts';
+import { resolveNewOutPath, writeFileExclusiveSync } from './fs-safe.ts';
 import { withRunComment } from './identity.ts';
 import { ABI, GUARD_SLOT, SENTINEL, lookupAt, pool, readModules, view, viaApi }
   from './lookup.ts';
@@ -333,21 +333,6 @@ export function writeNew(path: string, text: string): void {
   }
 }
 
-/** The path of --out: a new file in a directory that exists. */
-function outPath(value: string | undefined): string | null {
-  if (value === undefined) return null;
-  const path = resolve(value);
-  try {
-    if (lstatSync(path, { throwIfNoEntry: false }) !== undefined) throw exists(path);
-    if (statSync(dirname(path), { throwIfNoEntry: false })?.isDirectory() === true) return path;
-  } catch (error) {
-    if (error instanceof CliError) throw error;
-    throw new CliError('usage', `--out: cannot use ${path}: ${
-      error instanceof Error ? error.message : String(error)}`);
-  }
-  throw new CliError('usage', `--out: ${dirname(path)} is not a directory`);
-}
-
 /** Why the run is not counted, or null when the hosted API counts it. */
 function notCounted(): string | null {
   if (process.env.SAFE_TX_SERVICE_URL) return 'SAFE_TX_SERVICE_URL is set';
@@ -439,10 +424,9 @@ async function exportRun(safe: Address, scope: Scope, file: string | null,
 /** Runs the command: every request of the run carries the export comment. */
 async function exportSetup(values: Values, ctx: Context): Promise<Result> {
   const safe = address(values, 'safe');
-  const file = outPath(option(values, 'out'));
+  const file = resolveNewOutPath(option(values, 'out'), 'an export never replaces a file');
   const chains = option(values, 'chains') ?? 'all';
-  const slugs = chains === 'all' ? Object.keys(CHAINS) :
-    [...new Set(chains.split(',').map((slug) => slug.trim()))];
+  const slugs = parseChainSlugs(chains, { allowAll: true });
   const scope = { slugs, read: chains === 'all' ? 'all' : slugs.toSorted() };
   return withRunComment('export', () => exportRun(safe, scope, file, ctx));
 }
