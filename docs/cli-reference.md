@@ -315,6 +315,7 @@ Options:
   --delegatecall     Run the transaction as a delegatecall.
   --check-guard      Also call guard.checkTransaction(...) if a transaction guard is installed.
   --pinpoint-batch   When a MultiSend batch reverts, simulate each inner call to locate it.
+  --diff             Also run eth_simulateV1 to decode asset deltas, approvals, and Safe governance events (falls back gracefully when unsupported).
   --rpc-url <value>  The JSON-RPC URL (default: the public RPC of the chain in the Safe Config Service).
 
 Global options:
@@ -476,6 +477,7 @@ Options:
   --chains <value>   The chain slugs separated by commas, or all.
   --hash <value>     With --chain: only this safeTxHash, pending or not.
   --simulate         Simulate each pending transaction on the current chain state.
+  --diff             With --simulate: also run eth_simulateV1 for asset deltas, approvals, and Safe governance events.
   --rpc-url <value>  With --chain and --simulate: the JSON-RPC URL to simulate on.
 
 Global options:

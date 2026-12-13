@@ -471,7 +471,8 @@ function expectedReadAndOpsCommands() {
       opt('simulate', 'boolean'), opt('limit', 'string')] },
     { name: 'queue', summary: 'string', writes: false, preview: null, options: [
       opt('safe', 'string', true), opt('chain', 'string'), opt('chains', 'string'),
-      opt('hash', 'string'), opt('simulate', 'boolean'), opt('rpc-url', 'string')] },
+      opt('hash', 'string'), opt('simulate', 'boolean'), opt('diff', 'boolean'),
+      opt('rpc-url', 'string')] },
     { name: 'balances', summary: 'string', writes: false, preview: null, options: [
       opt('safe', 'string', true), opt('chain', 'string'), opt('chains', 'string'),
       opt('trusted', 'boolean'), opt('include-spam', 'boolean'), opt('limit', 'string')] },
@@ -532,7 +533,8 @@ function expectedCommands() {
       option('chain', 'string', true), option('safe', 'string', true),
       option('to', 'string', true), option('value', 'string'), option('data', 'string'),
       option('delegatecall', 'boolean'), option('check-guard', 'boolean'),
-      option('pinpoint-batch', 'boolean'), option('rpc-url', 'string')] },
+      option('pinpoint-batch', 'boolean'), option('diff', 'boolean'),
+      option('rpc-url', 'string')] },
     { name: 'tx decode', summary: 'string', writes: false, preview: null, options: [
       option('chain', 'string', true), option('to', 'string'), option('value', 'string'),
       option('data', 'string'), option('delegatecall', 'boolean'), option('from-file', 'string'),

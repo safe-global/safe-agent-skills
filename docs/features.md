@@ -61,7 +61,7 @@
   - `safe tx owner`: owner/threshold changes built from live onchain state.
   - `safe tx verify`: independently computes `domainHash`, `messageHash`, and `safeTxHash` (supports both L1 and L2 version labels such as `1.4.1+L2` and `1.3.0+L2`, Safe{Wallet} URL parsing, and `--expect-*` assertions).
   - `safe tx decode`: ABI calldata decoding with structural risk and Safe-change warnings.
-  - `safe tx simulate`: local `SimulateTxAccessor` simulation against live chain state.
+  - `safe tx simulate`: local `SimulateTxAccessor` simulation against live chain state, with optional `--diff` (`eth_simulateV1` asset-delta, approval, and Safe governance event decoding + graceful fallback).
 
 ---
 

@@ -11,6 +11,8 @@ import type { Tx } from './guard.ts';
 import { GUARD_SLOT } from './lookup.ts';
 import { CONFIG_URL, cut, endpoint, publicRpc, quote, rpc } from './rpc.ts';
 import type { RpcAnswer, RpcEndpoint } from './rpc.ts';
+import { formatSimulationDiff, simulateDiff } from './sim-diff.ts';
+import type { SimulationDiff } from './sim-diff.ts';
 
 /** A transaction of the Safe; chain names its chain in messages. */
 type Call = Tx & { chain: string; safe: Address };
@@ -321,6 +323,33 @@ function noCodeWarning(input: Input, targetHasCode: boolean): string[] {
     ? [`WARNING the target ${input.to} has no code on ${input.chain}: the call does nothing.`] : [];
 }
 
+type SimulateExtras = {
+  guardCheck?: GuardCheck;
+  batchPinpoint?: BatchPinpoint[];
+  diff?: SimulationDiff;
+};
+
+function formatSimulateResult(
+  input: Input, ep: RpcEndpoint, sim: Simulation, extras: SimulateExtras,
+): Result {
+  const outcome = sim.revertText === null ? 'would succeed' : `would revert: ${sim.revertText}`;
+  const { guardCheck, batchPinpoint, diff } = extras;
+  return {
+    data: { chain: input.chain, chainId: input.chainId, safe: input.safe, version: sim.version,
+      rpcHost: ep.host, accessor: sim.accessor, targetHasCode: sim.targetHasCode,
+      success: sim.success, estimate: sim.estimate, revert: sim.revert,
+      ...(guardCheck === undefined ? {} : { guardCheck }),
+      ...(batchPinpoint === undefined ? {} : { batchPinpoint }),
+      ...(diff === undefined ? {} : { diff }) },
+    text: [`Safe ${input.safe} ${sim.version} on ${input.chain} (${input.chainId}), RPC ${ep.host}`,
+      `Result: ${outcome}`, ...noCodeWarning(input, sim.targetHasCode),
+      `Estimate: ${sim.estimate} gas for the inner call only, ` +
+      'without the signature checks and the execTransaction overhead.',
+      ...pinpointLines(batchPinpoint), ...guardLine(guardCheck),
+      ...(diff === undefined ? [] : formatSimulationDiff(diff))],
+  };
+}
+
 /** Runs the command; configUrl is a parameter for tests only. */
 export async function simulate(values: Values, configUrl = CONFIG_URL): Promise<Result> {
   const input = readInput(values);
@@ -330,19 +359,9 @@ export async function simulate(values: Values, configUrl = CONFIG_URL): Promise<
     ? await checkGuard(ep, input.safe, input) : undefined;
   const batchPinpoint = !sim.success && values['pinpoint-batch'] === true
     ? await pinpointBatch(ep, input.safe, input, input.chain) : undefined;
-  const outcome = sim.revertText === null ? 'would succeed' : `would revert: ${sim.revertText}`;
-  return {
-    data: { chain: input.chain, chainId: input.chainId, safe: input.safe, version: sim.version,
-      rpcHost: ep.host, accessor: sim.accessor, targetHasCode: sim.targetHasCode,
-      success: sim.success, estimate: sim.estimate, revert: sim.revert,
-      ...(guardCheck === undefined ? {} : { guardCheck }),
-      ...(batchPinpoint === undefined ? {} : { batchPinpoint }) },
-    text: [`Safe ${input.safe} ${sim.version} on ${input.chain} (${input.chainId}), RPC ${ep.host}`,
-      `Result: ${outcome}`, ...noCodeWarning(input, sim.targetHasCode),
-      `Estimate: ${sim.estimate} gas for the inner call only, ` +
-      'without the signature checks and the execTransaction overhead.',
-      ...pinpointLines(batchPinpoint), ...guardLine(guardCheck)],
-  };
+  const diff = sim.success && values.diff === true
+    ? await simulateDiff(ep, input.safe, input) : undefined;
+  return formatSimulateResult(input, ep, sim, { guardCheck, batchPinpoint, diff });
 }
 
 export const SIMULATE: Command = {
@@ -359,6 +378,9 @@ export const SIMULATE: Command = {
       description: 'Also call guard.checkTransaction(...) if a transaction guard is installed.' },
     'pinpoint-batch': { type: 'boolean',
       description: 'When a MultiSend batch reverts, simulate each inner call to locate it.' },
+    diff: { type: 'boolean',
+      description: 'Also run eth_simulateV1 to decode asset deltas, approvals, and Safe ' +
+        'governance events (falls back gracefully when unsupported).' },
     'rpc-url': { type: 'string', description: 'The JSON-RPC URL (default: the public RPC ' +
       'of the chain in the Safe Config Service).' },
   },

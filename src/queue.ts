@@ -18,6 +18,8 @@ import { dataLine, safeTxHash, valueLine } from './proposal.ts';
 import type { Refund, SafeTx } from './proposal.ts';
 import { CONFIG_URL, fieldText, isObject, quote } from './rpc.ts';
 import type { RpcEndpoint } from './rpc.ts';
+import { formatSimulationDiff, simulateDiff } from './sim-diff.ts';
+import type { SimulationDiff } from './sim-diff.ts';
 import {
   address, connect, isHex, resolveSafeSimContext, rpcOption, simulateWithContext,
 } from './simulate.ts';
@@ -36,6 +38,9 @@ const OPTIONS = {
   hash: { type: 'string', description: 'With --chain: only this safeTxHash, pending or not.' },
   simulate: { type: 'boolean',
     description: 'Simulate each pending transaction on the current chain state.' },
+  diff: { type: 'boolean',
+    description: 'With --simulate: also run eth_simulateV1 for asset deltas, approvals, and ' +
+      'Safe governance events.' },
   'rpc-url': { type: 'string',
     description: 'With --chain and --simulate: the JSON-RPC URL to simulate on.' },
 } satisfies Record<string, Option>;
@@ -55,7 +60,7 @@ type Head = { chain: string; chainId: number; nonce: string; safeTxHash: Hex; st
   operation: 0 | 1; data: Hex; safeTxGas: string; baseGas: string; gasPrice: string;
   gasToken: Address; refundReceiver: Address; link: string | null };
 type RowSim = { success: boolean; estimate: string; revertText: string | null;
-  targetHasCode: boolean } | { error: string };
+  targetHasCode: boolean; diff?: SimulationDiff } | { error: string };
 /** One transaction. decoded, safeChanges and risks: null when its fields do not hash to its
  * safeTxHash; tokens and names: by address, from the service. */
 export type Row = Head & { hashMatches: boolean; decoded: Node | null; tokens: Shown['tokens'];
@@ -338,8 +343,9 @@ function headLines(r: Row): string[] {
 function simLine(sim: RowSim | undefined): string[] {
   if (sim === undefined) return [];
   if ('error' in sim) return [`Simulation: unavailable (${sim.error})`];
-  return [sim.success ? `Simulation: would succeed (${sim.estimate} gas)`
-    : `Simulation: WOULD REVERT: ${sim.revertText ?? 'no reason'}`];
+  const base = sim.success ? `Simulation: would succeed (${sim.estimate} gas)`
+    : `Simulation: WOULD REVERT: ${sim.revertText ?? 'no reason'}`;
+  return [base, ...(sim.diff === undefined ? [] : formatSimulationDiff(sim.diff))];
 }
 
 function rowLines(r: Row): string[] {
@@ -368,14 +374,32 @@ function resultOf(safe: Address, hash: Hex | undefined, reads: Read[], absent: s
       ...(footer.length > 0 ? ['', ...footer] : [])] };
 }
 
-async function simulateRows(target: Target, safe: Address, rows: Row[],
-  epOpt: RpcEndpoint | null): Promise<void> {
+async function simulateOneRow(
+  ep: RpcEndpoint, simCtx: SafeSimContext, r: Row, doDiff: boolean,
+): Promise<RowSim> {
+  const tx = { to: r.to, value: BigInt(r.value), data: r.data, operation: r.operation };
+  try {
+    const s = await simulateWithContext(ep, tx, simCtx, AbortSignal.timeout(SIM_DEADLINE_MS));
+    const diff = doDiff && s.success
+      ? await simulateDiff(ep, simCtx.safe, tx, AbortSignal.timeout(SIM_DEADLINE_MS)) : undefined;
+    return {
+      success: s.success, estimate: s.estimate.toString(), revertText: s.revertText,
+      targetHasCode: s.targetHasCode, ...(diff === undefined ? {} : { diff }),
+    };
+  } catch (error) {
+    return { error: messageOf(error) };
+  }
+}
+
+async function simulateRows(
+  target: Target, safe: Address, rows: Row[], opts: { epOpt: RpcEndpoint | null; doDiff: boolean },
+): Promise<void> {
   const pending = rows.filter((r) => r.state === 'pending' && r.hashMatches);
   if (pending.length === 0) return;
   let ep: RpcEndpoint;
   let simCtx: SafeSimContext;
   try {
-    ep = await connect({ chain: target.chain, chainId: target.chainId, ep: epOpt },
+    ep = await connect({ chain: target.chain, chainId: target.chainId, ep: opts.epOpt },
       CONFIG_URL, AbortSignal.timeout(SIM_DEADLINE_MS));
     simCtx = await resolveSafeSimContext(ep, safe, target.chain,
       AbortSignal.timeout(SIM_DEADLINE_MS));
@@ -384,15 +408,7 @@ async function simulateRows(target: Target, safe: Address, rows: Row[],
     return;
   }
   for (const r of pending) {
-    try {
-      const s = await simulateWithContext(ep, { to: r.to, value: BigInt(r.value),
-        data: r.data, operation: r.operation }, simCtx,
-      AbortSignal.timeout(SIM_DEADLINE_MS));
-      r.simulation = { success: s.success, estimate: s.estimate.toString(),
-        revertText: s.revertText, targetHasCode: s.targetHasCode };
-    } catch (error) {
-      r.simulation = { error: messageOf(error) };
-    }
+    r.simulation = await simulateOneRow(ep, simCtx, r, opts.doDiff);
     const simSigs = rowSecuritySignals(null, {}, {}, null, r.simulation);
     if (simSigs.length > 0) {
       r.securitySignals = [...(r.securitySignals ?? []), ...simSigs];
@@ -401,8 +417,18 @@ async function simulateRows(target: Target, safe: Address, rows: Row[],
   }
 }
 
+function checkSimFlags(values: Values): { doSim: boolean; doDiff: boolean } {
+  const doSim = values.simulate === true;
+  const doDiff = values.diff === true;
+  if (doDiff && !doSim) throw new CliError('usage', '--diff requires --simulate');
+  if (values['rpc-url'] !== undefined && (!doSim || values.chains !== undefined)) {
+    throw new CliError('usage', '--rpc-url requires --chain and --simulate');
+  }
+  return { doSim, doDiff };
+}
+
 function checkQueueOptions(values: Values): {
-  hash: Hex | undefined; doSim: boolean; epOpt: RpcEndpoint | null;
+  hash: Hex | undefined; doSim: boolean; doDiff: boolean; epOpt: RpcEndpoint | null;
 } {
   if ((values.chain === undefined) === (values.chains === undefined)) {
     throw new CliError('usage', 'give either --chain <slug> or --chains <slugs|all>');
@@ -411,21 +437,17 @@ function checkQueueOptions(values: Values): {
   if (hash !== undefined && (values.chains !== undefined || !isHex(hash, HASH_RE))) {
     throw new CliError('usage', '--hash takes a 32-byte hex safeTxHash and needs --chain');
   }
-  const doSim = values.simulate === true;
-  if (values['rpc-url'] !== undefined && (!doSim || values.chains !== undefined)) {
-    throw new CliError('usage', '--rpc-url requires --chain and --simulate');
-  }
-  return { hash, doSim, epOpt: rpcOption(values) };
+  return { hash, ...checkSimFlags(values), epOpt: rpcOption(values) };
 }
 
 async function queue(values: Values, ctx: Context): Promise<Result> {
-  const { hash, doSim, epOpt } = checkQueueOptions(values);
+  const { hash, doSim, doDiff, epOpt } = checkQueueOptions(values);
   const safe = address(values, 'safe');
   const { targets, absent } = await targetsOf(ctx.io, values, safe);
   const run = newRun();
   const reads = await pool(targets, async (target): Promise<Read> => {
     const rows = await readChain(target, safe, hash, run);
-    if (doSim) await simulateRows(target, safe, rows, epOpt);
+    if (doSim) await simulateRows(target, safe, rows, { epOpt, doDiff });
     return { target, rows };
   });
   return resultOf(safe, hash, reads, absent);
