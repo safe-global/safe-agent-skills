@@ -5,6 +5,7 @@ import { CliError } from './errors.ts';
 import type { ErrorCode } from './errors.ts';
 import { escapeUnsafe } from './escape.ts';
 import { APP, identity } from './identity.ts';
+import { safeFetch } from './net.ts';
 import { raceAbort, readText } from './rpc.ts';
 
 export type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
@@ -45,8 +46,14 @@ const missingKey = () => [
 const STILL_WORKS = 'Still works: Safe{Wallet}, where owners review, confirm and execute. ' +
   'Do not retry in a loop.';
 
-type Prepared = { line: string; method: Method; url: string; init: RequestInit; keySent: boolean;
-  signal?: AbortSignal };
+type Prepared = {
+  line: string;
+  method: Method;
+  url: string;
+  init: Omit<RequestInit, 'redirect' | 'signal'>;
+  keySent: boolean;
+  signal?: AbortSignal;
+};
 type Answer = { status: number; headers: Headers; body: unknown };
 /** error: no response arrived; fatal: the call ends at once with this error. */
 type Outcome = Answer | { error: unknown } | { fatal: CliError };
@@ -158,7 +165,7 @@ function prepare(chain: string, method: Method, path: string, body: unknown): Pr
     { 'User-Agent': identity(APP, test).userAgent, Accept: 'application/json' };
   if (payload !== undefined) headers['Content-Type'] = 'application/json';
   if (key !== null) headers.Authorization = `Bearer ${key}`;
-  const init: RequestInit = { method, headers, body: payload, redirect: 'manual' };
+  const init: Omit<RequestInit, 'redirect' | 'signal'> = { method, headers, body: payload };
   return { line: `${chain} ${method} ${path}`, method, url, init, keySent: key !== null };
 }
 
@@ -181,7 +188,7 @@ async function send(p: Prepared): Promise<Outcome> {
     // A separate connect limit needs an undici Agent (connect.timeout).
     const timeout = AbortSignal.timeout(TIMEOUT_MS);
     const signal = p.signal ? AbortSignal.any([timeout, p.signal]) : timeout;
-    const response = await fetch(p.url, { ...p.init, signal });
+    const response = await safeFetch(p.url, { ...p.init, signal });
     const text = await readText(response.body, MAX_BODY_BYTES);
     if (text === null) {
       noteStatus(p.line, response.status, response.headers);

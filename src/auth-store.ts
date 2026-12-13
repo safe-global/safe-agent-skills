@@ -9,6 +9,7 @@ import { readRegularFileSync, writeFileAtomicSync } from './fs-safe.ts';
 import { APP, identity } from './identity.ts';
 import { validateKeychainName, validateOpRef } from './key-vault.ts';
 import type { ExecRunner } from './key-vault.ts';
+import { safeFetch } from './net.ts';
 import { isObject } from './rpc.ts';
 
 type ApiKeyBackend = 'keychain' | 'onepassword' | 'config';
@@ -310,9 +311,8 @@ export async function verifyApiKey(key: string, verifyUrl?: string): Promise<Ver
   if (!TOKEN_RE.test(key)) return { ok: false, error: 'API key is not a valid bearer token.' };
   const url = verifyUrl ?? DEFAULT_VERIFY_URL;
   try {
-    const res = await fetch(url, {
+    const res = await safeFetch(url, {
       method: 'GET',
-      redirect: 'manual',
       headers: {
         Accept: 'application/json',
         Authorization: `Bearer ${key}`,

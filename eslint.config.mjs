@@ -100,6 +100,28 @@ export default defineConfig(
     },
   },
   {
+    files: ['src/**/*.ts'],
+    ignores: ['src/net.ts', 'src/runtime.ts'],
+    rules: {
+      'no-restricted-globals': ['error', {
+        name: 'fetch',
+        message: 'Use safeFetch from ./net.ts (enforces redirect: "manual" and explicit signal).',
+      }],
+      'no-restricted-syntax': ['error',
+        {
+          selector: "MemberExpression[object.name='globalThis'][property.name='fetch']",
+          message: 'Use safeFetch from ./net.ts instead of globalThis.fetch.',
+        },
+        {
+          selector: 'CallExpression[arguments.length=0]' +
+            '[callee.property.name=/^(text|json|arrayBuffer|bytes)$/]',
+          message: 'Use bounded readText(response.body, maxBytes) from ./rpc.ts instead of ' +
+            'unbounded response body readers.',
+        },
+      ],
+    },
+  },
+  {
     files: ['test/**/*.ts'],
     rules: {
       // Tests assert on JSON.parse of CLI output, which TypeScript types as any.

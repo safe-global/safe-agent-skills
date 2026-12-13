@@ -11,6 +11,7 @@ import type { Command, Context, Option, Result, Values } from './cli.ts';
 import { CliError } from './errors.ts';
 import { writeNew } from './export.ts';
 import { KEY_SOURCE_OPTIONS, resolveProposerKey } from './key-vault.ts';
+import { safeFetch } from './net.ts';
 import { completeSingleProposal, given, prepareSingleProposal } from './propose.ts';
 import { CONFIG_URL, isObject, readText, rpc } from './rpc.ts';
 import type { RpcEndpoint } from './rpc.ts';
@@ -322,11 +323,10 @@ async function readAllowance(
 }
 
 async function postCowJson(url: string, body: Record<string, unknown>): Promise<unknown> {
-  const res = await fetch(url, {
+  const res = await safeFetch(url, {
     method: 'POST',
     headers: { 'content-type': 'application/json', accept: 'application/json' },
     body: JSON.stringify(body),
-    redirect: 'manual',
     signal: AbortSignal.timeout(COW_TIMEOUT_MS),
   });
   const text = await readText(res.body, COW_MAX_BYTES);

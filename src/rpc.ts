@@ -3,6 +3,7 @@ import { CliError } from './errors.ts';
 import type { ErrorCode } from './errors.ts';
 import { escapeUnsafe } from './escape.ts';
 import { APP, identity } from './identity.ts';
+import { safeFetch } from './net.ts';
 
 /** url: what fetch gets; host: the only part of it that a message prints. */
 export type RpcEndpoint = { url: string; host: string };
@@ -98,8 +99,8 @@ async function fetchJson(url: string, body?: string, signal?: AbortSignal): Prom
   try {
     // ponytail: TIMEOUT_MS bounds connect, send and read together; fetch has no connect limit.
     const timeout = AbortSignal.timeout(TIMEOUT_MS);
-    const response = await fetch(url, { method: body === undefined ? 'GET' : 'POST', headers,
-      body, redirect: 'manual', signal: signal ? AbortSignal.any([timeout, signal]) : timeout });
+    const response = await safeFetch(url, { method: body === undefined ? 'GET' : 'POST', headers,
+      body, signal: signal ? AbortSignal.any([timeout, signal]) : timeout });
     const text = await readText(response.body);
     if (text !== null) {
       return { status: response.status, headers: response.headers, body: parseJson(text) };
