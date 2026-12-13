@@ -1,0 +1,83 @@
+import { after, test } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  chmodSync, existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync,
+  symlinkSync, writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import {
+  readRegularFileSync, writeFileAtomicSync, writeFileExclusiveSync,
+} from '../src/fs-safe.ts';
+
+const DIR = mkdtempSync(join(tmpdir(), 'safe-fs-safe-'));
+
+after(() => {
+  rmSync(DIR, { recursive: true, force: true });
+});
+
+test('readRegularFileSync rejects symlinks when noFollow is true and reads when false', () => {
+  const real = join(DIR, 'real.txt');
+  const link = join(DIR, 'link.txt');
+  writeFileSync(real, 'hello', { mode: 0o600 });
+  symlinkSync(real, link);
+
+  const blocked = readRegularFileSync(link, { maxBytes: 1024, noFollow: true });
+  assert.equal(blocked.ok, false);
+  assert.equal(blocked.error.kind, 'open_error');
+
+  const allowed = readRegularFileSync(link, { maxBytes: 1024, noFollow: false });
+  assert.equal(allowed.ok, true);
+  assert.equal(allowed.value.text, 'hello');
+});
+
+test('readRegularFileSync enforces size bounds, regular file type, and 0600 mode', () => {
+  const missing = readRegularFileSync(join(DIR, 'missing.txt'), { maxBytes: 64, noFollow: true });
+  assert.equal(missing.ok, false);
+  assert.equal(missing.error.kind, 'missing');
+
+  const sub = join(DIR, 'subdir');
+  mkdirSync(sub);
+  const dirRead = readRegularFileSync(sub, { maxBytes: 64, noFollow: true });
+  assert.equal(dirRead.ok, false);
+  assert.equal(dirRead.error.kind, 'not_regular');
+
+  const big = join(DIR, 'big.txt');
+  writeFileSync(big, 'x'.repeat(128), { mode: 0o600 });
+  const tooLarge = readRegularFileSync(big, { maxBytes: 64, noFollow: true });
+  assert.equal(tooLarge.ok, false);
+  assert.equal(tooLarge.error.kind, 'too_large');
+
+  const open = join(DIR, 'open.txt');
+  writeFileSync(open, 'secret', { mode: 0o644 });
+  chmodSync(open, 0o644);
+  const openRes = readRegularFileSync(open, {
+    maxBytes: 64, noFollow: true, rejectOpenToOthers: true,
+  });
+  assert.equal(openRes.ok, false);
+  assert.equal(openRes.error.kind, 'open_to_others');
+});
+
+test('writeFileExclusiveSync creates 0600 file and refuses overwrite', () => {
+  const file = join(DIR, 'exclusive.txt');
+  writeFileExclusiveSync(file, 'once\n', 0o600);
+  assert.equal(readFileSync(file, 'utf8'), 'once\n');
+  assert.equal(statSync(file).mode & 0o777, 0o600);
+  assert.throws(() => { writeFileExclusiveSync(file, 'twice\n', 0o600); }, { code: 'EEXIST' });
+});
+
+test('writeFileAtomicSync writes atomically and cleans up temp file on verify error', () => {
+  const nested = join(DIR, 'atomic', 'state.json');
+  writeFileAtomicSync(nested, '{"v":1}\n');
+  assert.equal(readFileSync(nested, 'utf8'), '{"v":1}\n');
+  assert.equal(statSync(nested).mode & 0o777, 0o600);
+
+  assert.throws(() => {
+    writeFileAtomicSync(nested, '{"v":2}\n', {
+      verify: () => { throw new Error('readback mismatch'); },
+    });
+  }, /readback mismatch/);
+  assert.equal(readFileSync(nested, 'utf8'), '{"v":1}\n');
+  assert.deepEqual(readdirSync(join(DIR, 'atomic')), ['state.json']);
+  assert.equal(existsSync(nested), true);
+});

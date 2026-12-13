@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { createCipheriv, createDecipheriv, randomBytes, scryptSync } from 'node:crypto';
-import { closeSync, constants, fchmodSync, fstatSync, fsyncSync, mkdirSync, openSync, unlinkSync,
-  writeFileSync, writeSync } from 'node:fs';
+import { closeSync, constants, fstatSync, fsyncSync, mkdirSync, openSync, unlinkSync,
+  writeSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { addAbortSignal } from 'node:stream';
 import { getAddress, isAddress } from 'viem';
@@ -9,6 +9,7 @@ import type { Address, Hex } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 import type { Context, Option, Values } from './cli.ts';
 import { CliError } from './errors.ts';
+import { writeFileExclusiveSync } from './fs-safe.ts';
 import { loadKey, readPrivateKeyFile } from './lib.ts';
 import { isObject } from './rpc.ts';
 
@@ -351,14 +352,7 @@ export async function readPassphrase(ctx: Context, fromStdin: boolean,
 export function writeEncryptedKeyFile(out: string, store: KeystoreV1): void {
   try {
     mkdirSync(dirname(out), { recursive: true, mode: KEY_DIR_MODE });
-    const fd = openSync(out, 'wx', KEY_FILE_MODE);
-    try {
-      fchmodSync(fd, KEY_FILE_MODE);
-      writeFileSync(fd, `${JSON.stringify(store, null, 2)}\n`);
-      fsyncSync(fd);
-    } finally {
-      closeSync(fd);
-    }
+    writeFileExclusiveSync(out, `${JSON.stringify(store, null, 2)}\n`, KEY_FILE_MODE);
   } catch (error) {
     const { code, syscall, message } = error as NodeJS.ErrnoException;
     if (code === 'EEXIST' && syscall === 'open') {

@@ -1,8 +1,8 @@
-import { closeSync, constants, fstatSync, openSync, readFileSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
 import { getAddress, isAddress } from 'viem';
 import { currentAuthStatus } from './auth.ts';
 import { configForInit } from './config.ts';
+import { readRegularFileSync } from './fs-safe.ts';
 import { VERSION } from './version.ts';
 
 const SAFE_SYMBOL_SVG =
@@ -731,14 +731,8 @@ const MAX_UI_HTML_BYTES = 512 * 1024;
 function loadReviewHtml(appToken = ''): string {
   const override = process.env.SAFE_MCP_APP_HTML;
   if (override && isAbsolute(override)) {
-    let fd: number | undefined;
-    try {
-      fd = openSync(override, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW);
-      const stat = fstatSync(fd);
-      if (stat.isFile() && stat.size <= MAX_UI_HTML_BYTES) return readFileSync(fd, 'utf8');
-    } catch { /* fall back to built-in UI */ } finally {
-      if (fd !== undefined) closeSync(fd);
-    }
+    const read = readRegularFileSync(override, { maxBytes: MAX_UI_HTML_BYTES, noFollow: true });
+    if (read.ok) return read.value.text;
   }
   return renderReviewAppHtml(appToken);
 }

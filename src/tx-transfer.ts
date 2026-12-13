@@ -1,4 +1,4 @@
-import { lstatSync, readFileSync, statSync } from 'node:fs';
+import { lstatSync, statSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { decodeFunctionResult, encodeFunctionData, erc20Abi, formatUnits, getAddress, isAddress,
   maxUint256, parseUnits, zeroAddress } from 'viem';
@@ -9,6 +9,7 @@ import { chainIdOf } from './chains.ts';
 import type { Command, Option, Result, Values } from './cli.ts';
 import { CliError } from './errors.ts';
 import { writeNew } from './export.ts';
+import { readRegularFileSync } from './fs-safe.ts';
 import { given } from './propose.ts';
 import { CONFIG_URL, isObject, quote, rpc } from './rpc.ts';
 import type { RpcEndpoint } from './rpc.ts';
@@ -128,16 +129,15 @@ export function parsePayoutJson(text: string): PayoutInput[] {
 }
 
 function readBatchFile(path: string): PayoutInput[] {
-  let text: string;
-  try {
-    const stat = statSync(path);
-    if (!stat.isFile()) throw usage(`--batch ${path}: not a regular file`);
-    if (stat.size > MAX_FILE_BYTES) throw usage(`--batch ${path}: exceeds ${MAX_FILE_BYTES} bytes`);
-    text = readFileSync(path, 'utf8');
-  } catch (error) {
-    if (error instanceof CliError) throw error;
-    throw usage(`--batch ${path}: ${error instanceof Error ? error.message : String(error)}`);
+  const read = readRegularFileSync(path, { maxBytes: MAX_FILE_BYTES, noFollow: false });
+  if (!read.ok) {
+    const err = read.error;
+    if (err.kind === 'not_regular') throw usage(`--batch ${path}: not a regular file`);
+    if (err.kind === 'too_large') throw usage(`--batch ${path}: exceeds ${MAX_FILE_BYTES} bytes`);
+    const detail = err.kind === 'missing' || err.kind === 'open_error' ? err.message : err.kind;
+    throw usage(`--batch ${path}: ${detail}`);
   }
+  const text = read.value.text;
   const trimmed = text.trimStart();
   return trimmed.startsWith('[') ? parsePayoutJson(text) : parsePayoutCsv(text);
 }

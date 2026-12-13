@@ -1,12 +1,11 @@
 import { execFileSync } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
-import { chmodSync, closeSync, constants, fchmodSync, fstatSync, fsyncSync, lstatSync, mkdirSync,
-  openSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { lstatSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { getAddress, isAddress } from 'viem';
 import type { Address } from 'viem';
 import { TOKEN_RE, configForInit, configPath, saveConfig } from './config.ts';
 import { CliError } from './errors.ts';
+import { readRegularFileSync, writeFileAtomicSync } from './fs-safe.ts';
 import { APP, identity } from './identity.ts';
 import { validateKeychainName, validateOpRef } from './key-vault.ts';
 import type { ExecRunner } from './key-vault.ts';
@@ -43,7 +42,6 @@ const DIGITS_RE = /^[0-9]{1,15}$/;
 const SOURCE_MAX_BYTES = 4096;
 const DIR_MODE = 0o700;
 const FILE_MODE = 0o600;
-const OPEN_TO_OTHERS = 0o077;
 const BACKENDS = new Set<ApiKeyBackend>(['keychain', 'onepassword', 'config']);
 
 let cachedKey: { path: string; mtimeMs: number; expiresAt: number; key: string } | undefined;
@@ -68,40 +66,14 @@ function authPointerPaths(): [string, string] {
   return [join(dir, 'auth.json'), join(dir, 'api-key-source.json')];
 }
 
-function openPointerFd(): { fd: number; path: string } | null {
-  const flags = constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW;
-  for (const path of authPointerPaths()) {
-    try {
-      return { fd: openSync(path, flags), path };
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue;
-      throw usage(`cannot read ${path}: ${String(error)}`);
-    }
-  }
-  return null;
-}
-
 function writeApiKeySource(source: ApiKeySource): void {
   const [path, legacy] = authPointerPaths();
-  const dir = dirname(path);
-  const tmp = join(dir, `.auth.${randomUUID()}.tmp`);
   const text = `${JSON.stringify(source)}\n`;
   try {
-    mkdirSync(dir, { recursive: true, mode: DIR_MODE });
-    if (!lstatSync(dir).isSymbolicLink()) chmodSync(dir, DIR_MODE);
-    const fd = openSync(tmp, 'wx', FILE_MODE);
-    try {
-      fchmodSync(fd, FILE_MODE);
-      writeFileSync(fd, text);
-      fsyncSync(fd);
-    } finally {
-      closeSync(fd);
-    }
-    renameSync(tmp, path);
+    writeFileAtomicSync(path, text, { dirMode: DIR_MODE, fileMode: FILE_MODE });
     rmSync(legacy, { force: true });
     cachedKey = undefined;
   } catch (error) {
-    rmSync(tmp, { force: true });
     throw usage(`cannot write ${path}: ${error instanceof Error ? error.message : String(error)}`);
   }
 }
@@ -148,22 +120,25 @@ function parseSource(path: string, raw: string): ApiKeySource {
 }
 
 function readApiKeySource(): { source: ApiKeySource; path: string; mtimeMs: number } | null {
-  const opened = openPointerFd();
-  if (opened === null) return null;
-  const { fd, path } = opened;
-  try {
-    const stat = fstatSync(fd);
-    if ((stat.mode & OPEN_TO_OTHERS) !== 0) {
-      throw usage(`${path} is open to other users: run chmod 600 ${path}`);
+  for (const path of authPointerPaths()) {
+    const read = readRegularFileSync(path, {
+      maxBytes: SOURCE_MAX_BYTES,
+      noFollow: true,
+      rejectOpenToOthers: true,
+    });
+    if (!read.ok) {
+      if (read.error.kind === 'missing') continue;
+      if (read.error.kind === 'open_to_others') {
+        throw usage(`${path} is open to other users: run chmod 600 ${path}`);
+      }
+      if (read.error.kind === 'not_regular' || read.error.kind === 'too_large') {
+        throw usage(`${path} must be a regular file <= ${SOURCE_MAX_BYTES} bytes`);
+      }
+      throw usage(`cannot read ${path}: ${read.error.message}`);
     }
-    if (!stat.isFile() || stat.size > SOURCE_MAX_BYTES) {
-      throw usage(`${path} must be a regular file <= ${SOURCE_MAX_BYTES} bytes`);
-    }
-    const source = parseSource(path, readFileSync(fd, 'utf8'));
-    return { source, path, mtimeMs: stat.mtimeMs };
-  } finally {
-    closeSync(fd);
+    return { source: parseSource(path, read.value.text), path, mtimeMs: read.value.mtimeMs };
   }
+  return null;
 }
 
 function loadKeyFromSource(source: ApiKeySource, exec: ExecRunner, platform: string): string {

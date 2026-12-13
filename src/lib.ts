@@ -1,7 +1,8 @@
-import { closeSync, constants, fstatSync, openSync, readFileSync, realpathSync } from 'node:fs';
+import { realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { getAddress, isAddress } from 'viem';
 import type { Address, Hex } from 'viem';
+import { readRegularFileSync } from './fs-safe.ts';
 
 const KEY_FILE_MAX_BYTES = 16_384;
 
@@ -25,19 +26,18 @@ export function addressArg(option: string, value: string): Address {
 
 /** Reads a small 0600 regular key file in a single non-blocking open (fstat on the same fd). */
 export function readPrivateKeyFile(file: string): string {
-  const fd = openSync(file, constants.O_RDONLY | constants.O_NONBLOCK);
-  try {
-    const stat = fstatSync(fd);
-    if ((stat.mode & 0o077) !== 0) {
-      throw new Error(`${file} is readable by others: chmod 600`);
-    }
-    if (!stat.isFile() || stat.size > KEY_FILE_MAX_BYTES) {
-      throw new Error(`${file} must be a regular file <= ${KEY_FILE_MAX_BYTES} bytes`);
-    }
-    return readFileSync(fd, 'utf8');
-  } finally {
-    closeSync(fd);
+  const read = readRegularFileSync(file, {
+    maxBytes: KEY_FILE_MAX_BYTES,
+    noFollow: true,
+    rejectOpenToOthers: true,
+  });
+  if (read.ok) return read.value.text;
+  const err = read.error;
+  if (err.kind === 'open_to_others') throw new Error(`${file} is readable by others: chmod 600`);
+  if (err.kind === 'not_regular' || err.kind === 'too_large') {
+    throw new Error(`${file} must be a regular file <= ${KEY_FILE_MAX_BYTES} bytes`);
   }
+  throw new Error(err.message);
 }
 
 /** The delegate key from a file only its owner can read, or from SAFE_DELEGATE_PRIVATE_KEY. */

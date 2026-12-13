@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { closeSync, fchmodSync, fsyncSync, linkSync, lstatSync, openSync, rmSync, statSync,
-  writeFileSync } from 'node:fs';
+import { linkSync, lstatSync, rmSync, statSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { decodeFunctionResult, zeroAddress } from 'viem';
 import type { Address, Hex } from 'viem';
@@ -8,6 +7,7 @@ import { CHAINS } from './chains.ts';
 import type { Command, Context, Io, Result, Values } from './cli.ts';
 import { readSingleton, slotAddress } from './deployments.ts';
 import { CliError } from './errors.ts';
+import { writeFileExclusiveSync } from './fs-safe.ts';
 import { setRunComment } from './identity.ts';
 import { ABI, GUARD_SLOT, SENTINEL, lookupAt, pool, readModules, view, viaApi }
   from './lookup.ts';
@@ -322,14 +322,7 @@ function emit(map: YamlMap, indent: string, depth = 0): string[] {
 export function writeNew(path: string, text: string): void {
   const temp = join(dirname(path), `.${basename(path)}.${randomUUID()}.tmp`);
   try {
-    const fd = openSync(temp, 'wx', FILE_MODE);
-    try {
-      writeFileSync(fd, text);
-      fchmodSync(fd, FILE_MODE);
-      fsyncSync(fd);
-    } finally {
-      closeSync(fd);
-    }
+    writeFileExclusiveSync(temp, text, FILE_MODE);
     linkSync(temp, path);
   } catch (error) {
     if (error instanceof Error && 'code' in error && error.code === 'EEXIST') throw exists(path);

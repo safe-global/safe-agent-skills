@@ -80,6 +80,26 @@ export default defineConfig(
     rules: { 'local/disable-reason': 'error' },
   },
   {
+    files: ['src/**/*.ts'],
+    ignores: ['src/fs-safe.ts', 'src/version.ts'],
+    rules: {
+      'no-restricted-imports': ['error', {
+        paths: [
+          {
+            name: 'node:fs',
+            importNames: ['readFileSync', 'writeFileSync', 'appendFileSync'],
+            message: 'Use readRegularFileSync, writeFileExclusiveSync, or writeFileAtomicSync ' +
+              'from ./fs-safe.ts so every file read/write is bounded and TOCTOU-safe.',
+          },
+          {
+            name: 'fs',
+            message: 'Import from node:fs or use ./fs-safe.ts helpers instead.',
+          },
+        ],
+      }],
+    },
+  },
+  {
     files: ['test/**/*.ts'],
     rules: {
       // Tests assert on JSON.parse of CLI output, which TypeScript types as any.

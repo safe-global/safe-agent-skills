@@ -1,13 +1,9 @@
-import { randomUUID } from 'node:crypto';
-import {
-  closeSync, existsSync, fchmodSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync,
-  rmSync, writeFileSync,
-} from 'node:fs';
 import { join } from 'node:path';
 import type { Address } from 'viem';
 import { currentAuthStatus } from './auth.ts';
 import type { Command, Option, Result, Values } from './cli.ts';
 import { CliError } from './errors.ts';
+import { readRegularFileSync, writeFileAtomicSync } from './fs-safe.ts';
 import { call } from './http.ts';
 import { lookup } from './lookup.ts';
 import type { ChainState } from './lookup.ts';
@@ -232,48 +228,41 @@ function validChainList(v: unknown): string[] | undefined {
   return Array.isArray(v) && v.length > 0 && v.every((c) => typeof c === 'string') ? v : undefined;
 }
 
-function readCachedChains(dir: string, safe: Address, now: number): string[] | undefined {
-  const path = join(dir, 'brief-chains.json');
-  if (!existsSync(path)) return undefined;
+const CACHE_MAX_BYTES = 256 * 1024;
+
+function readCacheObject(path: string): Record<string, unknown> | null {
+  const read = readRegularFileSync(path, { maxBytes: CACHE_MAX_BYTES, noFollow: true });
+  if (!read.ok) return null;
   try {
-    const parsed: unknown = JSON.parse(readFileSync(path, 'utf8'));
-    const entry = isObject(parsed) ? parsed[safe.toLowerCase()] : undefined;
-    if (!isObject(entry) || typeof entry.at !== 'number' || now - entry.at > CACHE_TTL_MS) {
-      return undefined;
-    }
-    return validChainList(entry.chains);
+    const parsed: unknown = JSON.parse(read.value.text);
+    return isObject(parsed) ? parsed : null;
   } catch {
+    return null;
+  }
+}
+
+function readCachedChains(dir: string, safe: Address, now: number): string[] | undefined {
+  const parsed = readCacheObject(join(dir, 'brief-chains.json'));
+  const entry = parsed?.[safe.toLowerCase()];
+  if (!isObject(entry) || typeof entry.at !== 'number' || now - entry.at > CACHE_TTL_MS) {
     return undefined;
   }
+  return validChainList(entry.chains);
 }
 
 function writeCachedChains(dir: string, safe: Address, chains: string[], now: number): void {
   if (chains.length === 0) return;
   const path = join(dir, 'brief-chains.json');
-  let store: Record<string, { at: number; chains: string[] }> = {};
-  try {
-    const raw: unknown = existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : {};
-    if (isObject(raw)) store = raw as Record<string, { at: number; chains: string[] }>;
-  } catch { store = {}; }
+  const existing = readCacheObject(path);
+  const store: Record<string, { at: number; chains: string[] }> =
+    existing ? { ...(existing as Record<string, { at: number; chains: string[] }>) } : {};
   store[safe.toLowerCase()] = { at: now, chains };
   const entries = Object.entries(store);
   const trimmed = entries.length > MAX_CACHED_SAFES
     ? Object.fromEntries(entries.slice(entries.length - MAX_CACHED_SAFES)) : store;
-  const tmp = join(dir, `.brief-chains.${randomUUID()}.tmp`);
   try {
-    mkdirSync(dir, { recursive: true, mode: 0o700 });
-    const fd = openSync(tmp, 'wx', 0o600);
-    try {
-      fchmodSync(fd, 0o600);
-      writeFileSync(fd, `${JSON.stringify(trimmed)}\n`);
-      fsyncSync(fd);
-    } finally {
-      closeSync(fd);
-    }
-    renameSync(tmp, path);
-  } catch {
-    rmSync(tmp, { force: true });
-  }
+    writeFileAtomicSync(path, `${JSON.stringify(trimmed)}\n`, { dirMode: 0o700, fileMode: 0o600 });
+  } catch { /* cache persistence is best-effort */ }
 }
 
 function pickSlugs(

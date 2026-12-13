@@ -1,4 +1,4 @@
-import { closeSync, fchmodSync, fsyncSync, mkdirSync, openSync, writeFileSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { hashTypedData, recoverAddress, zeroAddress } from 'viem';
 import type { Address, Hex } from 'viem';
@@ -8,6 +8,7 @@ import {
   checkDelegateSignature, deadlineOf, delegateTypedData, normaliseV, totpAt,
 } from './delegate.ts';
 import { CliError } from './errors.ts';
+import { writeFileExclusiveSync } from './fs-safe.ts';
 import { APP } from './identity.ts';
 import type { App } from './identity.ts';
 import { call, failure } from './http.ts';
@@ -440,14 +441,7 @@ async function remove(values: Values, ctx: Context): Promise<Result> {
 function writePlainKey(out: string, key: Hex): void {
   try {
     mkdirSync(dirname(out), { recursive: true, mode: KEY_DIR_MODE });
-    const fd = openSync(out, 'wx', KEY_FILE_MODE);
-    try {
-      fchmodSync(fd, KEY_FILE_MODE);
-      writeFileSync(fd, `${key}\n`);
-      fsyncSync(fd);
-    } finally {
-      closeSync(fd);
-    }
+    writeFileExclusiveSync(out, `${key}\n`, KEY_FILE_MODE);
   } catch (error) {
     const { code, syscall, message } = error as NodeJS.ErrnoException;
     if (code === 'EEXIST' && syscall === 'open') {
