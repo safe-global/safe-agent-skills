@@ -79,7 +79,7 @@ async function handleClipboard(runner: McpRunner): Promise<OnboardOutcome> {
 
 function handleSaveSafe(rawArgs: Record<string, unknown>): OnboardOutcome {
   const rawSafe = strOpt(rawArgs, 'safe');
-  if (!isAddress(rawSafe, { strict: false })) return fail('enter a valid 0x Safe address');
+  if (!isAddress(rawSafe)) return fail('enter a valid 0x Safe address (wrong EIP-55 checksum?)');
   const safe = getAddress(rawSafe);
   const existing = configForInit().config;
   saveConfig({ ...existing, safe });
@@ -102,7 +102,7 @@ function parseProposerArgs(rawArgs: Record<string, unknown>): ProposerReq | stri
   const chain = strOpt(rawArgs, 'chain');
   const rawSafe = strOpt(rawArgs, 'safe');
   if (target === '') return 'enter a vault target name';
-  if (!CHAIN_RE.test(chain) || !isAddress(rawSafe, { strict: false })) {
+  if (!CHAIN_RE.test(chain) || !isAddress(rawSafe)) {
     return 'valid chain and Safe address are required';
   }
   return { storage, target, chain, safe: getAddress(rawSafe) };

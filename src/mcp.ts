@@ -1,4 +1,5 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { isAddress } from 'viem';
 import type { Command, Option, Result, Values } from './cli.ts';
 import { classifyMcpClient, setMcpContext } from './identity.ts';
 import { ONBOARD_ACTION_NAME, ONBOARD_ACTION_SCHEMA, runOnboardAction } from './mcp-onboard.ts';
@@ -301,11 +302,37 @@ async function runMcpArgv(id: unknown, argv: string[], runner: McpRunner) {
   });
 }
 
+const DASHBOARD_CHAIN_RE = /^[a-z0-9][a-z0-9_-]{0,23}$/;
+const DASHBOARD_OPTIONS: Record<string, Option> = {
+  chain: { type: 'string', description: 'Optional chain slug.' },
+  safe: { type: 'string', description: 'Optional Safe address.' },
+};
+
+const optTrim = (raw: Record<string, unknown>, key: string) =>
+  (typeof raw[key] === 'string' ? raw[key].trim() : '');
+
+function validateDashboardArgs(
+  rawArgs: Record<string, unknown>,
+): { chain: string; safe: string } | { error: string } {
+  const bad = validateArgs(rawArgs, DASHBOARD_OPTIONS, false);
+  if (bad !== null) return { error: bad };
+  const [chain, safe] = [optTrim(rawArgs, 'chain'), optTrim(rawArgs, 'safe')];
+  if (chain === '' && safe === '') return { chain: '', safe: '' };
+  if (chain === '' || safe === '') {
+    return { error: 'safe_review_dashboard requires both "chain" and "safe" when either is set' };
+  }
+  if (!DASHBOARD_CHAIN_RE.test(chain) || !isAddress(safe)) {
+    return { error: 'invalid chain or Safe address (wrong EIP-55 checksum?)' };
+  }
+  return { chain, safe };
+}
+
 async function runDashboardTool(id: unknown, rawArgs: Record<string, unknown>, runner: McpRunner) {
-  const chain = typeof rawArgs.chain === 'string' ? rawArgs.chain.trim() : '';
-  const safe = typeof rawArgs.safe === 'string' ? rawArgs.safe.trim() : '';
-  if (chain !== '' && safe !== '') {
-    return runMcpArgv(id, ['queue', '--chain', chain, '--safe', safe, '--json'], runner);
+  const parsed = validateDashboardArgs(rawArgs);
+  if ('error' in parsed) return jsonRpcError(id, -32602, parsed.error);
+  if (parsed.chain !== '' && parsed.safe !== '') {
+    return runMcpArgv(id, ['queue', '--chain', parsed.chain, '--safe', parsed.safe, '--json'],
+      runner);
   }
   const text = readFleetJson();
   return jsonRpcOk(id, {

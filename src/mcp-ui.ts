@@ -184,13 +184,18 @@ function renderAppScriptHelpers(appToken: string): string {
     `const MARK = ${JSON.stringify(SAFE_SYMBOL_SVG)};`,
     `const APP_TOKEN = ${JSON.stringify(appToken)};`,
     'const ALLOWED_HOSTS = new Set(["app.safe.global","developer.safe.global","explorer.cow.fi"]);',
-    'let hostOrigin = null;',
+    'const RPC_TIMEOUT_MS = 30000; let hostOrigin = null;',
     'const post = (m) => window.parent.postMessage(m, hostOrigin || "*");',
     'let rpcId = 1, lastInput = {}, lastRows = [], activeRow = 0, pendingCalls = new Map();',
     'let editAuth = false, discoveredSafes = [], genProposer = null, statusBanner = null;',
     'function callRpc(method, params) {',
     '  const id = rpcId++; post({ jsonrpc: "2.0", id, method, params });',
-    '  return new Promise((res) => pendingCalls.set(id, res));',
+    '  return new Promise((res) => {',
+    '    const t = setTimeout(() => {',
+    '      if (pendingCalls.delete(id)) res({ error: { message: "Request timed out" } });',
+    '    }, RPC_TIMEOUT_MS);',
+    '    pendingCalls.set(id, (msg) => { clearTimeout(t); res(msg); });',
+    '  });',
     '}',
     'const notify = (method, params) => post({ jsonrpc: "2.0", method, params });',
     'const esc = (s) => String(s ?? "").replaceAll("&","&amp;").replaceAll("<","&lt;")',
@@ -765,7 +770,7 @@ function parseSafeUri(uri: string): { chain: string; safe: string; kind: string 
   const m = SAFE_URI_RE.exec(uri);
   if (m === null) return null;
   const [, chain = '', rawSafe = '', kind = ''] = m;
-  if (!CHAIN_RE.test(chain) || !isAddress(rawSafe, { strict: false }) || kind === '') return null;
+  if (!CHAIN_RE.test(chain) || !isAddress(rawSafe) || kind === '') return null;
   return { chain, safe: getAddress(rawSafe), kind };
 }
 
@@ -845,7 +850,7 @@ const PROMPT_BUILDERS: Record<string, (a: Record<string, unknown>) => string | n
   onboard: (args) => {
     const safeRaw = argStr(args, 'safe');
     const chain = argStr(args, 'chain');
-    if (safeRaw !== '' && !isAddress(safeRaw, { strict: false })) return null;
+    if (safeRaw !== '' && !isAddress(safeRaw)) return null;
     if (chain !== '' && !CHAIN_RE.test(chain)) return null;
     const target = safeRaw === '' ? 'the user Safe' : `Safe ${getAddress(safeRaw)}`;
     const scope = chain === '' ? '' : ` on ${chain}`;
@@ -860,7 +865,7 @@ const PROMPT_BUILDERS: Record<string, (a: Record<string, unknown>) => string | n
   },
   'review-queue': (args) => {
     const [chain, safeRaw] = [argStr(args, 'chain'), argStr(args, 'safe')];
-    if (!CHAIN_RE.test(chain) || !isAddress(safeRaw, { strict: false })) return null;
+    if (!CHAIN_RE.test(chain) || !isAddress(safeRaw)) return null;
     const safe = getAddress(safeRaw);
     return [
       `Review pending transactions for Safe ${safe} on ${chain}:`,
@@ -873,8 +878,8 @@ const PROMPT_BUILDERS: Record<string, (a: Record<string, unknown>) => string | n
     const [chain, safeRaw, toRaw, amount] = [
       argStr(args, 'chain'), argStr(args, 'safe'), argStr(args, 'to'), argStr(args, 'amount'),
     ];
-    if (!CHAIN_RE.test(chain) || !isAddress(safeRaw, { strict: false }) ||
-      !isAddress(toRaw, { strict: false }) || !DIGITS_RE.test(amount)) return null;
+    if (!CHAIN_RE.test(chain) || !isAddress(safeRaw) ||
+      !isAddress(toRaw) || !DIGITS_RE.test(amount)) return null;
     return [
       `Prepare a transfer of ${amount} wei from Safe ${getAddress(safeRaw)} on ${chain} to ` +
         `${getAddress(toRaw)}:`,
@@ -884,7 +889,7 @@ const PROMPT_BUILDERS: Record<string, (a: Record<string, unknown>) => string | n
   },
   'audit-governance': (args) => {
     const [safeRaw, chains] = [argStr(args, 'safe'), argStr(args, 'chains')];
-    if (!isAddress(safeRaw, { strict: false })) return null;
+    if (!isAddress(safeRaw)) return null;
     if (chains !== '' && !CHAINS_CSV_RE.test(chains)) return null;
     const scope = chains === '' ? 'all deployed chains' : `chains: ${chains}`;
     return [

@@ -192,13 +192,18 @@ function clearOsClipboard(isDarwin: boolean): boolean {
   }
 }
 
+const CLIPBOARD_MAX_BYTES = 8192;
+
 async function initClipboard(values: Values, ctx: Context): Promise<Result> {
   const isDarwin = process.platform === 'darwin';
   const [readCmd, readArgs] = isDarwin
     ? ['/usr/bin/pbpaste', []] : ['/usr/bin/xclip', ['-o', '-selection', 'clipboard']];
   let raw: string;
   try {
-    raw = execFileSync(readCmd, readArgs, { encoding: 'utf8', timeout: 5000 }).trim();
+    raw = execFileSync(readCmd, readArgs, {
+      encoding: 'utf8', timeout: 5000, maxBuffer: CLIPBOARD_MAX_BYTES,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    }).trim();
   } catch {
     throw usage(`could not read OS clipboard via ${readCmd}`);
   }

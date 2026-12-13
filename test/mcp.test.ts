@@ -326,3 +326,44 @@ test('MCP enforces _appToken on app-only tools and blocks flag injection and exp
     }, COMMANDS, false, runner, { allTools: true, appToken: token });
     assert.equal((exportOut?.error as { code: number }).code, -32602);
   });
+
+test('safe_review_dashboard rejects unknown, partial, and bad-checksum arguments', async () => {
+  const badChecksum = '0x49f2AB64a6741733B60d1d7a1417F0aD47A8CB5b';
+  for (const args of [
+    { foo: 'bar' },
+    { chain: 'eth' },
+    { chain: '--bad', safe: '0x0000000000000000000000000000000000000001' },
+    { chain: 'eth', safe: badChecksum },
+  ]) {
+    const r = await handleMcpMessage({
+      jsonrpc: '2.0', id: 401, method: 'tools/call',
+      params: { name: 'safe_review_dashboard', arguments: args },
+    }, COMMANDS, false, runner);
+    assert.equal((r?.error as { code: number }).code, -32602);
+  }
+});
+
+test('MCP rejects bad EIP-55 checksums on safe:// and onboard, and bounds UI callRpc', async () => {
+  const badChecksum = '0x49f2AB64a6741733B60d1d7a1417F0aD47A8CB5b';
+  const badUri = await handleMcpMessage({
+    jsonrpc: '2.0', id: 402, method: 'resources/read',
+    params: { uri: `safe://eth/${badChecksum}/brief` },
+  }, COMMANDS, false, runner);
+  assert.equal((badUri?.error as { code: number }).code, -32602);
+
+  const badSave = await handleMcpMessage({
+    jsonrpc: '2.0', id: 403, method: 'tools/call',
+    params: {
+      name: 'safe_onboard_action',
+      arguments: { action: 'save_safe', safe: badChecksum },
+    },
+  }, COMMANDS, false, runner);
+  assert.equal((badSave?.result as { isError: boolean }).isError, true);
+
+  const uiRead = await handleMcpMessage({
+    jsonrpc: '2.0', id: 404, method: 'resources/read',
+    params: { uri: 'ui://safe/tx-review' },
+  }, COMMANDS, false, runner);
+  const html = (uiRead?.result as { contents: { text: string }[] }).contents[0]?.text ?? '';
+  assert.ok(html.includes('RPC_TIMEOUT_MS') && html.includes('clearTimeout'));
+});
