@@ -1,14 +1,14 @@
 import { getAddress, isAddress, maxUint256, zeroAddress } from 'viem';
 import type { Address, Hex } from 'viem';
 import { CHAIN_LIST_DEADLINE_MS, QUEUE_ROWS_MAX } from './chains-propose.ts';
-import { CHAINS } from './chains.ts';
+import { parseChainSlugs } from './chains.ts';
 import type { Command, Context, Io, Option, Result, Values } from './cli.ts';
 import { MISMATCH, decodeTx, nameText, newFound, newRun, treeLines } from './decode.ts';
 import type { Found, Node, Reader, Run, Shown } from './decode.ts';
 import { CliError } from './errors.ts';
 import { risks, safeChanges } from './guard.ts';
 import { call, failure } from './http.ts';
-import { lookup } from './lookup.ts';
+import { lookup, pool } from './lookup.ts';
 import {
   HASH_RE, MULTISIG, chainIdOf, given, linkOf, messageOf, shortNameOf, trustedOf,
 } from './propose.ts';
@@ -16,10 +16,19 @@ import type { SafeInfo } from './propose.ts';
 import { chainListOnce } from './owner-propose.ts';
 import { dataLine, safeTxHash, valueLine } from './proposal.ts';
 import type { Refund, SafeTx } from './proposal.ts';
-import { fieldText, isObject, quote } from './rpc.ts';
-import { address, isHex } from './simulate.ts';
+import { CONFIG_URL, fieldText, isObject, quote } from './rpc.ts';
+import type { RpcEndpoint } from './rpc.ts';
+import { formatSimulationDiff, simulateDiff } from './sim-diff.ts';
+import type { SimulationDiff } from './sim-diff.ts';
+import {
+  address, connect, isHex, resolveSafeSimContext, rpcOption, simulateWithContext,
+} from './simulate.ts';
+import type { SafeSimContext } from './simulate.ts';
+import { collectSecuritySignals } from './trust.ts';
+import type { SecuritySignal } from './trust.ts';
 
 const CHAIN_DEADLINE_MS = 120_000;
+const SIM_DEADLINE_MS = 20_000;
 const WHOLE_RE = /^[0-9]{1,78}$/;
 const SELF_HOSTED = '--chains needs the hosted Safe API: unset SAFE_TX_SERVICE_URL or use --chain.';
 const OPTIONS = {
@@ -27,6 +36,13 @@ const OPTIONS = {
   chain: { type: 'string', description: 'The chain slug, for example sep. Or use --chains.' },
   chains: { type: 'string', description: 'The chain slugs separated by commas, or all.' },
   hash: { type: 'string', description: 'With --chain: only this safeTxHash, pending or not.' },
+  simulate: { type: 'boolean',
+    description: 'Simulate each pending transaction on the current chain state.' },
+  diff: { type: 'boolean',
+    description: 'With --simulate: also run eth_simulateV1 for asset deltas, approvals, and ' +
+      'Safe governance events.' },
+  'rpc-url': { type: 'string',
+    description: 'With --chain and --simulate: the JSON-RPC URL to simulate on.' },
 } satisfies Record<string, Option>;
 
 type Target = { chain: string; chainId: number; shortName: string | null };
@@ -43,11 +59,13 @@ type Head = { chain: string; chainId: number; nonce: string; safeTxHash: Hex; st
   threshold: number; proposer: Address | null; note: string | null; to: Address; value: string;
   operation: 0 | 1; data: Hex; safeTxGas: string; baseGas: string; gasPrice: string;
   gasToken: Address; refundReceiver: Address; link: string | null };
+type RowSim = { success: boolean; estimate: string; revertText: string | null;
+  targetHasCode: boolean; diff?: SimulationDiff } | { error: string };
 /** One transaction. decoded, safeChanges and risks: null when its fields do not hash to its
  * safeTxHash; tokens and names: by address, from the service. */
 export type Row = Head & { hashMatches: boolean; decoded: Node | null; tokens: Shown['tokens'];
   names: Shown['names']; safeChanges: string[] | null; risks: string[] | null;
-  warnings: string[] };
+  securitySignals?: SecuritySignal[]; warnings: string[]; simulation?: RowSim };
 type Read = { target: Target; rows: Row[] };
 
 const STATE_TEXT: Record<State, (r: Row) => string> = {
@@ -142,21 +160,65 @@ const decodeWarnings = (found: Found) => [
     'and not checked against their data; each says so']),
   ...(found.mismatch ? [MISMATCH] : [])];
 
+function nodeOwnEntries(
+  node: Node, entries: [string, string | null | undefined][],
+): void {
+  const external = node.paramNames !== 'local ABI';
+  if (external && node.method !== null) entries.push(['decoded.method', node.method]);
+  for (const p of node.parameters) {
+    if (external) entries.push(['decoded.param', p.name]);
+    if (typeof p.value === 'string') entries.push([`decoded.arg:${p.name}`, p.value]);
+  }
+}
+
+function decodeTextEntries(
+  node: Node | null, entries: [string, string | null | undefined][], depth = 0,
+): void {
+  if (node === null || depth > 8) return;
+  nodeOwnEntries(node, entries);
+  for (const child of node.calls ?? []) decodeTextEntries(child, entries, depth + 1);
+  if (node.nested !== null) decodeTextEntries(node.nested.call, entries, depth + 1);
+}
+
+function rowSecuritySignals(
+  note: string | null, names: Shown['names'], tokens: Shown['tokens'], decoded: Node | null,
+  sim?: RowSim,
+): SecuritySignal[] {
+  const entries: [string, string | null | undefined][] = [['note', note]];
+  for (const [addr, name] of Object.entries(names)) entries.push([`name:${addr}`, name]);
+  for (const [addr, tok] of Object.entries(tokens)) {
+    entries.push([`token.symbol:${addr}`, tok.symbol]);
+  }
+  decodeTextEntries(decoded, entries);
+  if (sim !== undefined) {
+    if ('error' in sim) entries.push(['simulation.error', sim.error]);
+    else entries.push(['simulation.revertText', sim.revertText]);
+  }
+  return collectSecuritySignals(entries);
+}
+
+const signalWarnings = (signals: SecuritySignal[]) => signals.map(
+  (s) => `Possible prompt-injection in external ${s.field} (${s.rules.join(', ')})`,
+);
+
 async function rowOf(c: Chain, p: Parsed, others: Parsed[]): Promise<Row> {
   const head = headOf(c, p, others);
   const mismatch = hashCheck(c, p.f);
   const refund = refundWarning(p.f.refund);
   if (mismatch !== null) {
+    const signals = rowSecuritySignals(head.note, {}, {}, null);
     return { ...head, hashMatches: false, decoded: null, tokens: {}, names: {},
-      safeChanges: null, risks: null, warnings: [
-        `${mismatch}. It is not decoded: do not confirm it before you know why.`, ...refund] };
+      safeChanges: null, risks: null, securitySignals: signals, warnings: [
+        `${mismatch}. It is not decoded: do not confirm it before you know why.`, ...refund,
+        ...signalWarnings(signals)] };
   }
   const found = newFound();
   const decoded = await decodeTx(c, p.f.tx, found);
+  const signals = rowSecuritySignals(head.note, found.names, found.tokens, decoded);
   return { ...head, hashMatches: true, decoded, tokens: found.tokens, names: found.names,
     safeChanges: [...safeChanges(p.f.tx, c.safe, c.trusted), ...found.safeChanges],
-    risks: [...risks(p.f.tx), ...found.risks],
-    warnings: [...refund, ...decodeWarnings(found)] };
+    risks: [...risks(p.f.tx), ...found.risks], securitySignals: signals,
+    warnings: [...refund, ...decodeWarnings(found), ...signalWarnings(signals)] };
 }
 
 async function get<T>(c: { chain: string; signal: AbortSignal }, path: string): Promise<T> {
@@ -248,8 +310,7 @@ async function targetsOf(io: Io, values: Values, safe: Address) {
   }
   if (process.env.SAFE_TX_SERVICE_URL) throw new CliError('usage', SELF_HOSTED);
   const slugs = given(values, 'chains') ?? '';
-  const states = await lookup(safe, slugs === 'all' ? Object.keys(CHAINS) :
-    [...new Set(slugs.split(',').map((slug) => slug.trim()))]);
+  const states = await lookup(safe, parseChainSlugs(slugs, { allowAll: true }));
   const errors = states.flatMap((s) => (s.status === 'error' ? [`${s.chain}: ${s.error}`] : []));
   if (errors.length > 0) {
     throw new CliError('network_error', ['the lookup failed; the Safe may have a queue there:',
@@ -278,6 +339,14 @@ function headLines(r: Row): string[] {
   `Note (untrusted): ${r.note === null ? 'none' : quote(r.note)}`];
 }
 
+function simLine(sim: RowSim | undefined): string[] {
+  if (sim === undefined) return [];
+  if ('error' in sim) return [`Simulation: unavailable (${sim.error})`];
+  const base = sim.success ? `Simulation: would succeed (${sim.estimate} gas)`
+    : `Simulation: WOULD REVERT: ${sim.revertText ?? 'no reason'}`;
+  return [base, ...(sim.diff === undefined ? [] : formatSimulationDiff(sim.diff))];
+}
+
 function rowLines(r: Row): string[] {
   const shown = { names: r.names, tokens: r.tokens };
   return [...r.warnings.map((w) => `WARNING ${w}`), ...headLines(r),
@@ -285,7 +354,8 @@ function rowLines(r: Row): string[] {
     `Operation: ${r.operation} (${r.operation === 1 ? 'delegatecall' : 'call'})`,
     dataLine(r.data), `Gas: safeTxGas ${r.safeTxGas}, baseGas ${r.baseGas}, gasPrice ${
       r.gasPrice}, gasToken ${r.gasToken}, refundReceiver ${r.refundReceiver}`,
-    ...(r.decoded === null ? ['Not decoded.'] : treeLines(r.decoded, shown)), ...checkLines(r),
+    ...(r.decoded === null ? ['Not decoded.'] : treeLines(r.decoded, shown)),
+    ...simLine(r.simulation), ...checkLines(r),
     ...(r.link === null ? [] : [`Safe{Wallet}: ${r.link}`])];
 }
 
@@ -297,12 +367,68 @@ function resultOf(safe: Address, hash: Hex | undefined, reads: Read[], absent: s
     : `Safe ${safe}: the transaction ${hash} on ${on}.`;
   const footer = [...(emptyOn.length > 0 ? [`Empty queue on: ${emptyOn.join(', ')}`] : []),
     ...(absent.length > 0 ? [`Absent on: ${absent.join(', ')}`] : [])];
-  return { data: { safe, rows, emptyOn, absent },
+  const securitySignals = rows.flatMap((r) => r.securitySignals ?? []);
+  return { data: { safe, rows, emptyOn, absent, securitySignals },
     text: [head, ...rows.flatMap((r) => ['', ...rowLines(r)]),
       ...(footer.length > 0 ? ['', ...footer] : [])] };
 }
 
-async function queue(values: Values, ctx: Context): Promise<Result> {
+async function simulateOneRow(
+  ep: RpcEndpoint, simCtx: SafeSimContext, r: Row, doDiff: boolean,
+): Promise<RowSim> {
+  const tx = { to: r.to, value: BigInt(r.value), data: r.data, operation: r.operation };
+  try {
+    const s = await simulateWithContext(ep, tx, simCtx, AbortSignal.timeout(SIM_DEADLINE_MS));
+    const diff = doDiff && s.success
+      ? await simulateDiff(ep, simCtx.safe, tx, AbortSignal.timeout(SIM_DEADLINE_MS)) : undefined;
+    return {
+      success: s.success, estimate: s.estimate.toString(), revertText: s.revertText,
+      targetHasCode: s.targetHasCode, ...(diff === undefined ? {} : { diff }),
+    };
+  } catch (error) {
+    return { error: messageOf(error) };
+  }
+}
+
+async function simulateRows(
+  target: Target, safe: Address, rows: Row[], opts: { epOpt: RpcEndpoint | null; doDiff: boolean },
+): Promise<void> {
+  const pending = rows.filter((r) => r.state === 'pending' && r.hashMatches);
+  if (pending.length === 0) return;
+  let ep: RpcEndpoint;
+  let simCtx: SafeSimContext;
+  try {
+    ep = await connect({ chain: target.chain, chainId: target.chainId, ep: opts.epOpt },
+      CONFIG_URL, AbortSignal.timeout(SIM_DEADLINE_MS));
+    simCtx = await resolveSafeSimContext(ep, safe, target.chain,
+      AbortSignal.timeout(SIM_DEADLINE_MS));
+  } catch (error) {
+    for (const r of pending) r.simulation = { error: messageOf(error) };
+    return;
+  }
+  for (const r of pending) {
+    r.simulation = await simulateOneRow(ep, simCtx, r, opts.doDiff);
+    const simSigs = rowSecuritySignals(null, {}, {}, null, r.simulation);
+    if (simSigs.length > 0) {
+      r.securitySignals = [...(r.securitySignals ?? []), ...simSigs];
+      r.warnings = [...r.warnings, ...signalWarnings(simSigs)];
+    }
+  }
+}
+
+function checkSimFlags(values: Values): { doSim: boolean; doDiff: boolean } {
+  const doSim = values.simulate === true;
+  const doDiff = values.diff === true;
+  if (doDiff && !doSim) throw new CliError('usage', '--diff requires --simulate');
+  if (values['rpc-url'] !== undefined && (!doSim || values.chains !== undefined)) {
+    throw new CliError('usage', '--rpc-url requires --chain and --simulate');
+  }
+  return { doSim, doDiff };
+}
+
+function checkQueueOptions(values: Values): {
+  hash: Hex | undefined; doSim: boolean; doDiff: boolean; epOpt: RpcEndpoint | null;
+} {
   if ((values.chain === undefined) === (values.chains === undefined)) {
     throw new CliError('usage', 'give either --chain <slug> or --chains <slugs|all>');
   }
@@ -310,13 +436,19 @@ async function queue(values: Values, ctx: Context): Promise<Result> {
   if (hash !== undefined && (values.chains !== undefined || !isHex(hash, HASH_RE))) {
     throw new CliError('usage', '--hash takes a 32-byte hex safeTxHash and needs --chain');
   }
+  return { hash, ...checkSimFlags(values), epOpt: rpcOption(values) };
+}
+
+async function queue(values: Values, ctx: Context): Promise<Result> {
+  const { hash, doSim, doDiff, epOpt } = checkQueueOptions(values);
   const safe = address(values, 'safe');
   const { targets, absent } = await targetsOf(ctx.io, values, safe);
   const run = newRun();
-  const reads: Read[] = [];
-  for (const target of targets) {
-    reads.push({ target, rows: await readChain(target, safe, hash, run) });
-  }
+  const reads = await pool(targets, async (target): Promise<Read> => {
+    const rows = await readChain(target, safe, hash, run);
+    if (doSim) await simulateRows(target, safe, rows, { epOpt, doDiff });
+    return { target, rows };
+  });
   return resultOf(safe, hash, reads, absent);
 }
 

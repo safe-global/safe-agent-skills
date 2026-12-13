@@ -7,9 +7,12 @@ import { config, configPath } from './config.ts';
 import { CliError, EXIT } from './errors.ts';
 import { escapeLine, escapeUnsafe } from './escape.ts';
 import { AUTH_STATUS } from './auth.ts';
+import { BALANCES } from './balances.ts';
+import { BRIEF } from './brief.ts';
 import { BUILD } from './build.ts';
 import { EXPORT_SETUP } from './export.ts';
 import { INIT } from './init.ts';
+import { OWNER_SAFES } from './owner-safes.ts';
 import { OWNER } from './owner.ts';
 import { TX_PROPOSE } from './propose.ts';
 import { PROPOSER_COMMANDS } from './proposer.ts';
@@ -311,8 +314,8 @@ export const COMMANDS: Command[] = [{
     const data = manifest(COMMANDS);
     return Promise.resolve({ data, text: JSON.stringify(data, null, 2).split('\n') });
   },
-}, INIT, AUTH_STATUS, TX_PROPOSE, ...PROPOSER_COMMANDS, BUILD, OWNER, SIMULATE, STATUS, QUEUE,
-EXPORT_SETUP];
+}, INIT, AUTH_STATUS, TX_PROPOSE, ...PROPOSER_COMMANDS, BUILD, OWNER, SIMULATE, STATUS, BRIEF,
+QUEUE, BALANCES, OWNER_SAFES, EXPORT_SETUP];
 
 /** Asks on output and reads one line; hidden: the typed text is not echoed. The end of the
  * input and Ctrl-C give null. */

@@ -462,6 +462,27 @@ test('the Io of the process takes isTTY from stdin, not from stdout', () => {
 const opt = (name: string, type: string, required = false, multiple = false) =>
   ({ name, type, required, multiple, description: 'string' });
 
+function expectedReadAndOpsCommands() {
+  return [
+    { name: 'status', summary: 'string', writes: false, preview: null, options: [
+      opt('safe', 'string', true), opt('chains', 'string')] },
+    { name: 'brief', summary: 'string', writes: false, preview: null, options: [
+      opt('safe', 'string', true), opt('chain', 'string'), opt('chains', 'string'),
+      opt('simulate', 'boolean'), opt('limit', 'string')] },
+    { name: 'queue', summary: 'string', writes: false, preview: null, options: [
+      opt('safe', 'string', true), opt('chain', 'string'), opt('chains', 'string'),
+      opt('hash', 'string'), opt('simulate', 'boolean'), opt('diff', 'boolean'),
+      opt('rpc-url', 'string')] },
+    { name: 'balances', summary: 'string', writes: false, preview: null, options: [
+      opt('safe', 'string', true), opt('chain', 'string'), opt('chains', 'string'),
+      opt('trusted', 'boolean'), opt('include-spam', 'boolean'), opt('limit', 'string')] },
+    { name: 'owner safes', summary: 'string', writes: false, preview: null, options: [
+      opt('owner', 'string', true), opt('chain', 'string'), opt('chains', 'string')] },
+    { name: 'export setup', summary: 'string', writes: false, preview: null, options: [
+      opt('safe', 'string', true), opt('chains', 'string'), opt('out', 'string')] },
+  ];
+}
+
 function expectedCommands() {
   const option = opt;
   const propose = ['chain', 'chains', 'safe', 'to', 'value', 'data', 'swap-owner', 'add-owner',
@@ -509,14 +530,10 @@ function expectedCommands() {
     { name: 'tx simulate', summary: 'string', writes: false, preview: null, options: [
       option('chain', 'string', true), option('safe', 'string', true),
       option('to', 'string', true), option('value', 'string'), option('data', 'string'),
-      option('delegatecall', 'boolean'), option('rpc-url', 'string')] },
-    { name: 'status', summary: 'string', writes: false, preview: null, options: [
-      option('safe', 'string', true), option('chains', 'string')] },
-    { name: 'queue', summary: 'string', writes: false, preview: null, options: [
-      option('safe', 'string', true), option('chain', 'string'), option('chains', 'string'),
-      option('hash', 'string')] },
-    { name: 'export setup', summary: 'string', writes: false, preview: null, options: [
-      option('safe', 'string', true), option('chains', 'string'), option('out', 'string')] },
+      option('delegatecall', 'boolean'), option('check-guard', 'boolean'),
+      option('pinpoint-batch', 'boolean'), option('diff', 'boolean'),
+      option('rpc-url', 'string')] },
+    ...expectedReadAndOpsCommands(),
   ];
 }
 
@@ -563,8 +580,8 @@ test('node src/cli.ts sets the exit code and prints one JSON line', () => {
   assert.equal(bad.stdout, '{"ok":false,"error":{"code":"usage",' +
     '"message":"unknown command: \\"nope\\". Known commands: manifest, init, auth status, ' +
     'tx propose, proposer new-key, proposer key-migrate, proposer typed-data, proposer add, ' +
-    'proposer list, proposer remove, tx build, tx owner, tx simulate, status, queue, ' +
-    'export setup."}}\n');
+    'proposer list, proposer remove, tx build, tx owner, tx simulate, status, brief, queue, ' +
+    'balances, owner safes, export setup."}}\n');
   assert.equal(bad.status, 2);
 });
 

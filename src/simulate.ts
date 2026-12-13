@@ -1,13 +1,18 @@
 import { decodeErrorResult, decodeFunctionResult, encodeFunctionData, getAddress, isAddress,
-  maxUint256, parseAbi } from 'viem';
+  maxUint256, parseAbi, zeroAddress } from 'viem';
 import type { Address, Hex } from 'viem';
 import { chainIdOf } from './chains.ts';
 import type { Command, Result, Values } from './cli.ts';
-import { ACCESSORS, BATCH_CONTRACTS, isZksyncSingleton, readSingleton } from './deployments.ts';
+import { ACCESSORS, BATCH_CONTRACTS, isZksyncSingleton, readSingleton, slotAddress }
+  from './deployments.ts';
 import { CliError } from './errors.ts';
+import { decodeBatch } from './guard.ts';
 import type { Tx } from './guard.ts';
+import { GUARD_SLOT } from './lookup.ts';
 import { CONFIG_URL, cut, endpoint, publicRpc, quote, rpc } from './rpc.ts';
 import type { RpcAnswer, RpcEndpoint } from './rpc.ts';
+import { formatSimulationDiff, simulateDiff } from './sim-diff.ts';
+import type { SimulationDiff } from './sim-diff.ts';
 
 /** A transaction of the Safe; chain names its chain in messages. */
 type Call = Tx & { chain: string; safe: Address };
@@ -197,36 +202,166 @@ function revertText(revert: Revert, input: Call): string {
   return `the call reverted without a reason${batch ? `; ${BATCH_NOTE}` : ''}`;
 }
 
+export type SafeSimContext = { safe: Address; chain: string; version: string; accessor: Address };
+
+/** Resolves a Safe's version and SimulateTxAccessor once for reuse across multiple simulations. */
+export async function resolveSafeSimContext(
+  ep: RpcEndpoint, safe: Address, chain: string, signal?: AbortSignal,
+): Promise<SafeSimContext> {
+  const stub: Call = { to: safe, value: 0n, data: '0x', operation: 0, chain, safe };
+  const version = await safeVersion(ep, stub, signal);
+  const accessor = await findAccessor(ep, stub, signal);
+  return { safe, chain, version, accessor };
+}
+
+/** Simulates tx using a pre-resolved SafeSimContext (avoids repeated VERSION/accessor RPCs). */
+export async function simulateWithContext(
+  ep: RpcEndpoint, tx: Tx, simCtx: SafeSimContext, signal?: AbortSignal,
+): Promise<Simulation> {
+  const call: Call = { ...tx, chain: simCtx.chain, safe: simCtx.safe };
+  const targetHasCode = await codeAt(ep, tx.to, signal) !== '0x';
+  const sim = await run(ep, call, simCtx.accessor, signal);
+  const revert = sim.success ? null : revertOf(sim.returnData);
+  return {
+    version: simCtx.version, accessor: simCtx.accessor, targetHasCode,
+    success: sim.success, estimate: sim.estimate, revert,
+    revertText: revert === null ? null : revertText(revert, call),
+  };
+}
+
 /** Simulates tx from the Safe on the chain of ep, which the caller checked. */
 export async function simulateTx(ep: RpcEndpoint, safe: Address, tx: Tx,
   chain: string, signal?: AbortSignal): Promise<Simulation> {
-  const call: Call = { ...tx, chain, safe };
-  const version = await safeVersion(ep, call, signal);
-  const accessor = await findAccessor(ep, call, signal);
-  const targetHasCode = await codeAt(ep, tx.to, signal) !== '0x';
-  const { estimate, success, returnData } = await run(ep, call, accessor, signal);
-  const revert = success ? null : revertOf(returnData);
-  return { version, accessor, targetHasCode, success, estimate, revert,
-    revertText: revert === null ? null : revertText(revert, call) };
+  const simCtx = await resolveSafeSimContext(ep, safe, chain, signal);
+  return simulateWithContext(ep, tx, simCtx, signal);
+}
+
+export type GuardCheck = { guard: Address | null; allowed: boolean; revertText: string | null };
+export type BatchPinpoint = { index: number; to: Address; success: boolean;
+  estimate: bigint; revertText: string | null };
+
+const PINPOINT_MAX = 25;
+const GUARD_CHECK_ABI = [{
+  type: 'function', name: 'checkTransaction', stateMutability: 'nonpayable', outputs: [],
+  inputs: [
+    { name: 'to', type: 'address' }, { name: 'value', type: 'uint256' },
+    { name: 'data', type: 'bytes' }, { name: 'operation', type: 'uint8' },
+    { name: 'safeTxGas', type: 'uint256' }, { name: 'baseGas', type: 'uint256' },
+    { name: 'gasPrice', type: 'uint256' }, { name: 'gasToken', type: 'address' },
+    { name: 'refundReceiver', type: 'address' }, { name: 'signatures', type: 'bytes' },
+    { name: 'msgSender', type: 'address' },
+  ],
+}] as const;
+
+/** Checks whether an installed Safe transaction guard allows tx via guard.checkTransaction(...). */
+export async function checkGuard(ep: RpcEndpoint, safe: Address, tx: Tx,
+  signal?: AbortSignal): Promise<GuardCheck> {
+  const guard = await slotAddress(ep, safe, GUARD_SLOT, { signal });
+  if (guard === zeroAddress) return { guard: null, allowed: true, revertText: null };
+  if (await codeAt(ep, guard, signal) === '0x') {
+    return { guard, allowed: false, revertText: `guard ${guard} has no contract code` };
+  }
+  const data = encodeFunctionData({
+    abi: GUARD_CHECK_ABI, functionName: 'checkTransaction',
+    args: [tx.to, tx.value, tx.data, tx.operation, 0n, 0n, 0n, zeroAddress,
+      zeroAddress, '0x', safe],
+  });
+  const answer = await rpc(ep, 'eth_call', [{ from: safe, to: guard, data }, 'latest'], signal);
+  if (!('error' in answer)) return { guard, allowed: true, revertText: null };
+  const raw = isHex(answer.error.data) ? answer.error.data : '0x';
+  const rev = revertOf(raw);
+  const text = 'reason' in rev ? quote(rev.reason) : 'panic' in rev ? `panic ${rev.panic}`
+    : quote(answer.error.message);
+  return { guard, allowed: false, revertText: text };
+}
+
+const innerTarget = (to: Address, safe: Address, replaceZero: boolean): Address =>
+  (replaceZero && to === zeroAddress ? safe : to);
+
+/** Simulates each decoded inner call of a MultiSend batch to pinpoint which call reverts. */
+export async function pinpointBatch(ep: RpcEndpoint, safe: Address, tx: Tx, chain: string,
+  signal?: AbortSignal): Promise<BatchPinpoint[]> {
+  const contract = BATCH_CONTRACTS.get(tx.to.toLowerCase());
+  if (tx.operation !== 1 || contract === undefined) return [];
+  const decoded = decodeBatch(tx.data);
+  if ('error' in decoded) return [];
+  const simCtx = await resolveSafeSimContext(ep, safe, chain, signal);
+  const steps: BatchPinpoint[] = [];
+  const limit = Math.min(decoded.calls.length, PINPOINT_MAX);
+  const replaceZero = contract.version === '1.5.0';
+  for (let i = 0; i < limit; i++) {
+    const inner = decoded.calls[i];
+    if (inner === undefined) break;
+    const to = innerTarget(inner.to, safe, replaceZero);
+    const innerTx: Tx = { to, value: inner.value, data: inner.data,
+      operation: inner.operation === 1 ? 1 : 0 };
+    const sim = await simulateWithContext(ep, innerTx, simCtx, signal);
+    steps.push({ index: i + 1, to, success: sim.success, estimate: sim.estimate,
+      revertText: sim.revertText });
+  }
+  return steps;
+}
+
+function guardLine(g: GuardCheck | undefined): string[] {
+  if (g === undefined) return ['Guards do not run in a simulation.'];
+  if (g.guard === null) return ['Guard: none installed.'];
+  return [g.allowed ? `Guard ${g.guard}: allowed.`
+    : `Guard ${g.guard}: REVERTED (${g.revertText ?? 'no reason'}).`];
+}
+
+function pinpointLines(pinpoint: BatchPinpoint[] | undefined): string[] {
+  if (pinpoint === undefined || pinpoint.length === 0) return [];
+  return ['Batch call breakdown:', ...pinpoint.map((s) => {
+    const res = s.success ? `ok (${s.estimate} gas)` : `REVERT: ${s.revertText ?? 'no reason'}`;
+    return `  call ${s.index} (${s.to}): ${res}`;
+  })];
+}
+
+function noCodeWarning(input: Input, targetHasCode: boolean): string[] {
+  const warns = !targetHasCode && (input.data !== '0x' || input.operation === 1);
+  return warns
+    ? [`WARNING the target ${input.to} has no code on ${input.chain}: the call does nothing.`] : [];
+}
+
+type SimulateExtras = {
+  guardCheck?: GuardCheck;
+  batchPinpoint?: BatchPinpoint[];
+  diff?: SimulationDiff;
+};
+
+function formatSimulateResult(
+  input: Input, ep: RpcEndpoint, sim: Simulation, extras: SimulateExtras,
+): Result {
+  const outcome = sim.revertText === null ? 'would succeed' : `would revert: ${sim.revertText}`;
+  const { guardCheck, batchPinpoint, diff } = extras;
+  return {
+    data: { chain: input.chain, chainId: input.chainId, safe: input.safe, version: sim.version,
+      rpcHost: ep.host, accessor: sim.accessor, targetHasCode: sim.targetHasCode,
+      success: sim.success, estimate: sim.estimate, revert: sim.revert,
+      ...(guardCheck === undefined ? {} : { guardCheck }),
+      ...(batchPinpoint === undefined ? {} : { batchPinpoint }),
+      ...(diff === undefined ? {} : { diff }) },
+    text: [`Safe ${input.safe} ${sim.version} on ${input.chain} (${input.chainId}), RPC ${ep.host}`,
+      `Result: ${outcome}`, ...noCodeWarning(input, sim.targetHasCode),
+      `Estimate: ${sim.estimate} gas for the inner call only, ` +
+      'without the signature checks and the execTransaction overhead.',
+      ...pinpointLines(batchPinpoint), ...guardLine(guardCheck),
+      ...(diff === undefined ? [] : formatSimulationDiff(diff))],
+  };
 }
 
 /** Runs the command; configUrl is a parameter for tests only. */
 export async function simulate(values: Values, configUrl = CONFIG_URL): Promise<Result> {
   const input = readInput(values);
   const ep = await connect(input, configUrl);
-  const { version, accessor, targetHasCode, success, estimate, revert, revertText: why } =
-    await simulateTx(ep, input.safe, input, input.chain);
-  const outcome = why === null ? 'would succeed' : `would revert: ${why}`;
-  const warning = !targetHasCode && (input.data !== '0x' || input.operation === 1) ?
-    [`WARNING the target ${input.to} has no code on ${input.chain}: the call does nothing.`] : [];
-  return {
-    data: { chain: input.chain, chainId: input.chainId, safe: input.safe, version,
-      rpcHost: ep.host, accessor, targetHasCode, success, estimate, revert },
-    text: [`Safe ${input.safe} ${version} on ${input.chain} (${input.chainId}), RPC ${ep.host}`,
-      `Result: ${outcome}`, ...warning, `Estimate: ${estimate} gas for the inner call only, ` +
-      'without the signature checks and the execTransaction overhead.',
-      'Guards do not run in a simulation.'],
-  };
+  const sim = await simulateTx(ep, input.safe, input, input.chain);
+  const guardCheck = values['check-guard'] === true
+    ? await checkGuard(ep, input.safe, input) : undefined;
+  const batchPinpoint = !sim.success && values['pinpoint-batch'] === true
+    ? await pinpointBatch(ep, input.safe, input, input.chain) : undefined;
+  const diff = sim.success && values.diff === true
+    ? await simulateDiff(ep, input.safe, input) : undefined;
+  return formatSimulateResult(input, ep, sim, { guardCheck, batchPinpoint, diff });
 }
 
 export const SIMULATE: Command = {
@@ -239,6 +374,13 @@ export const SIMULATE: Command = {
     value: { type: 'string', description: 'The value in wei, a whole number (default 0).' },
     data: { type: 'string', description: 'The calldata as hex (default 0x).' },
     delegatecall: { type: 'boolean', description: 'Run the transaction as a delegatecall.' },
+    'check-guard': { type: 'boolean',
+      description: 'Also call guard.checkTransaction(...) if a transaction guard is installed.' },
+    'pinpoint-batch': { type: 'boolean',
+      description: 'When a MultiSend batch reverts, simulate each inner call to locate it.' },
+    diff: { type: 'boolean',
+      description: 'Also run eth_simulateV1 to decode asset deltas, approvals, and Safe ' +
+        'governance events (falls back gracefully when unsupported).' },
     'rpc-url': { type: 'string', description: 'The JSON-RPC URL (default: the public RPC ' +
       'of the chain in the Safe Config Service).' },
   },

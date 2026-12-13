@@ -18,7 +18,10 @@
 | [`safe tx owner`](#safe-tx-owner) | Build a Safe transaction that changes the owners or the threshold, from the state of the Safe on the chain. | no |
 | [`safe tx simulate`](#safe-tx-simulate) | Simulate a Safe transaction on the current chain state; no signature needed. | no |
 | [`safe status`](#safe-status) | Show the chains where a Safe is deployed, its state on each, and the API quota. | no |
+| [`safe brief`](#safe-brief) | Single-turn, trust-partitioned Safe snapshot: deployed chains, balances, pending queue, proposers, injection signals, and next actions. | no |
 | [`safe queue`](#safe-queue) | Show the pending queue of a Safe, or one transaction, decoded: calls, batches, nested Safes and token amounts. Read only. | no |
+| [`safe balances`](#safe-balances) | Show native and ERC-20 token balances of a Safe on one or more chains. Read only. | no |
+| [`safe owner safes`](#safe-owner-safes) | List the Safes of an owner address on one or more chains. Read only. | no |
 | [`safe export setup`](#safe-export-setup) | Write the onchain setup of a Safe on each chain, and where the chains differ, as YAML. | no |
 
 | Exit code | Meaning |
@@ -305,6 +308,9 @@ Options:
   --value <value>    The value in wei, a whole number (default 0).
   --data <value>     The calldata as hex (default 0x).
   --delegatecall     Run the transaction as a delegatecall.
+  --check-guard      Also call guard.checkTransaction(...) if a transaction guard is installed.
+  --pinpoint-batch   When a MultiSend batch reverts, simulate each inner call to locate it.
+  --diff             Also run eth_simulateV1 to decode asset deltas, approvals, and Safe governance events (falls back gracefully when unsupported).
   --rpc-url <value>  The JSON-RPC URL (default: the public RPC of the chain in the Safe Config Service).
 
 Global options:
@@ -330,6 +336,26 @@ Global options:
   --help  Print the help (short form: -h).
 ```
 
+## `safe brief`
+
+```text
+usage: safe brief [options]
+
+Single-turn, trust-partitioned Safe snapshot: deployed chains, balances, pending queue, proposers, injection signals, and next actions.
+
+Options:
+  --safe <value>    The Safe address. (required)
+  --chain <value>   Optional single chain slug (e.g. sep, eth).
+  --chains <value>  Optional comma-separated chain slugs.
+  --simulate        Include simulation guidance in nextActions.
+  --limit <value>   Max balances/queue items per chain (default 10, max 25).
+
+Global options:
+  --json  Print exactly one JSON object on stdout.
+  --yes   Let a command that writes run with --json or without a terminal.
+  --help  Print the help (short form: -h).
+```
+
 ## `safe queue`
 
 ```text
@@ -338,10 +364,52 @@ usage: safe queue [options]
 Show the pending queue of a Safe, or one transaction, decoded: calls, batches, nested Safes and token amounts. Read only.
 
 Options:
+  --safe <value>     The address of the Safe. (required)
+  --chain <value>    The chain slug, for example sep. Or use --chains.
+  --chains <value>   The chain slugs separated by commas, or all.
+  --hash <value>     With --chain: only this safeTxHash, pending or not.
+  --simulate         Simulate each pending transaction on the current chain state.
+  --diff             With --simulate: also run eth_simulateV1 for asset deltas, approvals, and Safe governance events.
+  --rpc-url <value>  With --chain and --simulate: the JSON-RPC URL to simulate on.
+
+Global options:
+  --json  Print exactly one JSON object on stdout.
+  --yes   Let a command that writes run with --json or without a terminal.
+  --help  Print the help (short form: -h).
+```
+
+## `safe balances`
+
+```text
+usage: safe balances [options]
+
+Show native and ERC-20 token balances of a Safe on one or more chains. Read only.
+
+Options:
   --safe <value>    The address of the Safe. (required)
   --chain <value>   The chain slug, for example sep. Or use --chains.
   --chains <value>  The chain slugs separated by commas, or all.
-  --hash <value>    With --chain: only this safeTxHash, pending or not.
+  --trusted         Show only tokens that the service trusts.
+  --include-spam    Include tokens that the service marks as spam.
+  --limit <value>   Maximum balances to read per chain (1 to 200, default 100).
+
+Global options:
+  --json  Print exactly one JSON object on stdout.
+  --yes   Let a command that writes run with --json or without a terminal.
+  --help  Print the help (short form: -h).
+```
+
+## `safe owner safes`
+
+```text
+usage: safe owner safes [options]
+
+List the Safes of an owner address on one or more chains. Read only.
+
+Options:
+  --owner <value>   The owner address. (required)
+  --chain <value>   The chain slug, for example sep. Or use --chains.
+  --chains <value>  The chain slugs separated by commas, or all.
 
 Global options:
   --json  Print exactly one JSON object on stdout.
