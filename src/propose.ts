@@ -475,7 +475,12 @@ function onePlan(io: Io, d: Draft, s: { change: OwnerChange | null; batches: Bat
     ownerPlan(io, d, s.change, delegate, s.list);
 }
 
-async function loadDelegate(values: Values, ctx: Context): Promise<PrivateKeyAccount> {
+export type DelegateAccount = {
+  address: Address;
+  sign: (arg: { hash: Hex }) => Promise<Hex>;
+};
+
+export async function loadDelegate(values: Values, ctx: Context): Promise<PrivateKeyAccount> {
   let key: Hex;
   try {
     key = await resolveProposerKey(values, ctx);
@@ -486,9 +491,38 @@ async function loadDelegate(values: Values, ctx: Context): Promise<PrivateKeyAcc
   return guard('usage', () => privateKeyToAccount(key), BAD_KEY);
 }
 
+export type PreparedSingle = {
+  plan: Plan;
+  o: Input;
+  delegate: DelegateAccount;
+  list: ChainListRead;
+};
+
+/** Plans and validates a single-chain proposal (including confirmation) before signing/sending. */
+export async function prepareSingleProposal(
+  values: Values, ctx: Context, preloaded?: DelegateAccount,
+): Promise<PreparedSingle> {
+  const o = input(values);
+  const delegate = preloaded ?? await loadDelegate(values, ctx);
+  const tx: Tx = { to: o.to, value: o.value, data: o.data, operation: o.delegatecall ? 1 : 0 };
+  const list = chainListOnce(CHAIN_LIST_DEADLINE_MS);
+  const plan = await checkOne(ctx.io, await planChain({ ...o, tx }, delegate), false, list);
+  checkExpectedHash(o.expectHash, plan.hash, plan.nonce);
+  if (!o.dryRun) {
+    checkSafeChanges(plan.changes, o.allowSafeChanges);
+    if (plan.status.kind === 'not-registered') {
+      throw new CliError('rejected', plan.status.message);
+    }
+    if (!ctx.yes && !(await ctx.io.confirm(QUESTION))) {
+      throw new CliError('refused', 'not confirmed; nothing was signed or sent');
+    }
+  }
+  return { plan, o, delegate, list };
+}
+
 /** Completes a prepared single-chain proposal (returns dry-run result or signs & posts). */
-async function completeSingleProposal(
-  prep: { plan: Plan; o: Input; delegate: PrivateKeyAccount; list: ChainListRead }, ctx: Context,
+export async function completeSingleProposal(
+  prep: PreparedSingle, ctx: Context,
 ): Promise<Result> {
   const { plan, o, delegate, list } = prep;
   if (o.dryRun) return dryRun(ctx.io, plan, o.allowSafeChanges);
@@ -502,7 +536,7 @@ async function completeSingleProposal(
 
 async function finalizeProposal(p: {
   ctx: Context; plan: Plan; o: Input;
-  delegate: PrivateKeyAccount;
+  delegate: { address: Address; sign: (arg: { hash: Hex }) => Promise<Hex> };
   list: ChainListRead;
 }): Promise<Result> {
   const { ctx, plan, o, delegate, list } = p;

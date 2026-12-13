@@ -533,6 +533,27 @@ function expectedCommands() {
       option('delegatecall', 'boolean'), option('check-guard', 'boolean'),
       option('pinpoint-batch', 'boolean'), option('diff', 'boolean'),
       option('rpc-url', 'string')] },
+    { name: 'tx decode', summary: 'string', writes: false, preview: null, options: [
+      option('chain', 'string', true), option('to', 'string'), option('value', 'string'),
+      option('data', 'string'), option('delegatecall', 'boolean'), option('from-file', 'string'),
+      option('safe', 'string')] },
+    { name: 'tx verify', summary: 'string', writes: false, preview: null, options: [
+      option('url', 'string'), option('chain', 'string'), option('safe', 'string'),
+      option('hash', 'string'), option('expect-to', 'string'), option('expect-value', 'string'),
+      option('expect-data', 'string'), option('expect-nonce', 'string'),
+      option('expect-operation', 'string')] },
+    { name: 'tx transfer', summary: 'string', writes: false, preview: null, options: [
+      option('chain', 'string', true), option('safe', 'string', true), option('to', 'string'),
+      option('amount', 'string'), option('token', 'string'), option('batch', 'string'),
+      option('out', 'string'), option('skip-balance-check', 'boolean'),
+      option('rpc-url', 'string')] },
+    { name: 'tx swap', summary: 'string', writes: true, preview: 'dry-run', options: [
+      ...['chain', 'safe', 'sell', 'buy', 'amount'].map((n) => option(n, 'string', true)),
+      ...['slippage', 'note', 'nonce', 'key-file', 'key-ref', 'key-keychain'].map((n) =>
+        option(n, 'string')),
+      option('passphrase-stdin', 'boolean'),
+      ...['expect-hash', 'rpc-url', 'out'].map((n) => option(n, 'string')),
+      option('dry-run', 'boolean')] },
     ...expectedReadAndOpsCommands(),
   ];
 }
@@ -580,8 +601,8 @@ test('node src/cli.ts sets the exit code and prints one JSON line', () => {
   assert.equal(bad.stdout, '{"ok":false,"error":{"code":"usage",' +
     '"message":"unknown command: \\"nope\\". Known commands: manifest, init, auth status, ' +
     'tx propose, proposer new-key, proposer key-migrate, proposer typed-data, proposer add, ' +
-    'proposer list, proposer remove, tx build, tx owner, tx simulate, status, brief, queue, ' +
-    'balances, owner safes, export setup."}}\n');
+    'proposer list, proposer remove, tx build, tx owner, tx simulate, tx decode, tx verify, ' +
+    'tx transfer, tx swap, status, brief, queue, balances, owner safes, export setup."}}\n');
   assert.equal(bad.status, 2);
 });
 

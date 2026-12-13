@@ -17,6 +17,10 @@
 | [`safe tx build`](#safe-tx-build) | Build one Safe transaction from a Transaction Builder JSON file; several calls become a MultiSendCallOnly batch. | no |
 | [`safe tx owner`](#safe-tx-owner) | Build a Safe transaction that changes the owners or the threshold, from the state of the Safe on the chain. | no |
 | [`safe tx simulate`](#safe-tx-simulate) | Simulate a Safe transaction on the current chain state; no signature needed. | no |
+| [`safe tx decode`](#safe-tx-decode) | Decode calldata or a Transaction Builder file and show structural warnings. Read only. | no |
+| [`safe tx verify`](#safe-tx-verify) | Independently compute domainHash, messageHash, and safeTxHash for hardware-wallet signing verification. Read only. | no |
+| [`safe tx transfer`](#safe-tx-transfer) | Build a native or ERC-20 transfer (or CSV/JSON batch payout) with onchain decimals and balance checks. Read only. | no |
+| [`safe tx swap`](#safe-tx-swap) | Prepare, simulate, and propose a CoW Protocol swap (approve + setPreSignature). | yes |
 | [`safe status`](#safe-status) | Show the chains where a Safe is deployed, its state on each, and the API quota. | no |
 | [`safe brief`](#safe-brief) | Single-turn, trust-partitioned Safe snapshot: deployed chains, balances, pending queue, proposers, injection signals, and next actions. | no |
 | [`safe queue`](#safe-queue) | Show the pending queue of a Safe, or one transaction, decoded: calls, batches, nested Safes and token amounts. Read only. | no |
@@ -312,6 +316,109 @@ Options:
   --pinpoint-batch   When a MultiSend batch reverts, simulate each inner call to locate it.
   --diff             Also run eth_simulateV1 to decode asset deltas, approvals, and Safe governance events (falls back gracefully when unsupported).
   --rpc-url <value>  The JSON-RPC URL (default: the public RPC of the chain in the Safe Config Service).
+
+Global options:
+  --json  Print exactly one JSON object on stdout.
+  --yes   Let a command that writes run with --json or without a terminal.
+  --help  Print the help (short form: -h).
+```
+
+## `safe tx decode`
+
+```text
+usage: safe tx decode [options]
+
+Decode calldata or a Transaction Builder file and show structural warnings. Read only.
+
+Options:
+  --chain <value>      The chain slug, for example sep. (required)
+  --to <value>         The target address. Or use --from-file.
+  --value <value>      The value in whole wei (default 0).
+  --data <value>       The calldata as 0x-prefixed hex (default 0x).
+  --delegatecall       Decode as operation 1 (delegatecall).
+  --from-file <value>  In place of --to: a Transaction Builder JSON file; - reads stdin.
+  --safe <value>       Optional Safe address to check self-calls and trusted contracts against.
+
+Global options:
+  --json  Print exactly one JSON object on stdout.
+  --yes   Let a command that writes run with --json or without a terminal.
+  --help  Print the help (short form: -h).
+```
+
+## `safe tx verify`
+
+```text
+usage: safe tx verify [options]
+
+Independently compute domainHash, messageHash, and safeTxHash for hardware-wallet signing verification. Read only.
+
+Options:
+  --url <value>               Safe{Wallet} transaction URL (provides chain, safe, and safeTxHash).
+  --chain <value>             The chain slug, for example sep (in place of --url).
+  --safe <value>              The address of the Safe (in place of --url).
+  --hash <value>              The 32-byte safeTxHash to verify (in place of --url).
+  --expect-to <value>         Refuse unless the transaction target matches this address.
+  --expect-value <value>      Refuse unless the transaction value (wei) matches this number.
+  --expect-data <value>       Refuse unless the transaction calldata matches this hex.
+  --expect-nonce <value>      Refuse unless the transaction nonce matches this number.
+  --expect-operation <value>  Refuse unless the transaction operation matches 0 (call) or 1 (delegatecall).
+
+Global options:
+  --json  Print exactly one JSON object on stdout.
+  --yes   Let a command that writes run with --json or without a terminal.
+  --help  Print the help (short form: -h).
+```
+
+## `safe tx transfer`
+
+```text
+usage: safe tx transfer [options]
+
+Build a native or ERC-20 transfer (or CSV/JSON batch payout) with onchain decimals and balance checks. Read only.
+
+Options:
+  --chain <value>       The chain slug, for example sep. (required)
+  --safe <value>        The address of the Safe. (required)
+  --to <value>          Recipient address (in place of --batch).
+  --amount <value>      Human decimal amount, for example 12.5 (with --to).
+  --token <value>       Optional ERC-20 token address (omit for native coin).
+  --batch <value>       CSV or JSON payout file (in place of --to and --amount).
+  --out <value>         Write a Transaction Builder JSON file to this new path (never overwrites).
+  --skip-balance-check  Skip checking the Safe balance against transfer totals.
+  --rpc-url <value>     The JSON-RPC URL (default: the public RPC in the Safe Config Service).
+
+Global options:
+  --json  Print exactly one JSON object on stdout.
+  --yes   Let a command that writes run with --json or without a terminal.
+  --help  Print the help (short form: -h).
+```
+
+## `safe tx swap`
+
+```text
+usage: safe tx swap [options]
+
+Prepare, simulate, and propose a CoW Protocol swap (approve + setPreSignature).
+This command writes. A run with --json or without a terminal needs --yes.
+With --dry-run it writes nothing and needs no --yes.
+
+Options:
+  --chain <value>         Chain slug supported by CoW Protocol (eth, base, arb1, gno, sep). (required)
+  --safe <value>          The address of the Safe. (required)
+  --sell <value>          Sell token symbol (e.g. USDC) or ERC-20 0x address. (required)
+  --buy <value>           Buy token symbol (e.g. EURC) or ERC-20 0x address. (required)
+  --amount <value>        Human-readable sell amount (e.g. 1000). (required)
+  --slippage <value>      Slippage tolerance in basis points (default: 50 = 0.5%, max 1000).
+  --note <value>          Optional public proposal note.
+  --nonce <value>         Safe nonce (default: next free nonce).
+  --key-file <value>      A proposer key file (mode 0600 plaintext, or encrypted keystore JSON; default SAFE_DELEGATE_PRIVATE_KEY).
+  --key-ref <value>       A 1Password secret reference (op://<vault>/<item>/<field>) via the op CLI.
+  --key-keychain <value>  A macOS Keychain account name under service "safe-cli-proposer".
+  --passphrase-stdin      Read the encrypted keystore passphrase from the first line of stdin.
+  --expect-hash <value>   Pin submission to a previously reviewed safeTxHash.
+  --rpc-url <value>       JSON-RPC URL (default: public RPC in Safe Config Service).
+  --out <value>           Write Transaction Builder JSON to this new path (never overwrites).
+  --dry-run               Quote, simulate, and compute hashes without posting order or proposing.
 
 Global options:
   --json  Print exactly one JSON object on stdout.

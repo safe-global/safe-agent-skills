@@ -319,7 +319,7 @@ function emit(map: YamlMap, indent: string, depth = 0): string[] {
 
 /** Writes a new file through a temporary file in its directory: link() adds the complete file
  * under its name and fails when the name exists, so no file is ever replaced. */
-function writeNew(path: string, text: string): void {
+export function writeNew(path: string, text: string): void {
   const temp = join(dirname(path), `.${basename(path)}.${randomUUID()}.tmp`);
   try {
     writeFileExclusiveSync(temp, text, FILE_MODE);
