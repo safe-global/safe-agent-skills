@@ -4,6 +4,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { crc32, deflateRawSync } from 'node:zlib';
+import { isEntry } from '../src/lib.ts';
 
 // Packages a self-contained, reproducible Claude Desktop Extension (.mcpb) archive:
 //   node scripts/mcpb.ts [out-file]   (npm run mcpb)
@@ -105,9 +106,9 @@ function buildManifest(version: string): Buffer {
     description: 'Safe smart account MCP 2.0 server with interactive Safe{Labs} onboarding, ' +
       'queue review, EIP-712 verification, simulation, and vault-backed proposing.',
     long_description: 'Inspect Safe smart accounts across chains, decode and simulate ' +
-      'transactions, verify EIP-712 hashes for hardware-wallet signing, enforce local ' +
-      'policies, and propose transactions using vault-backed proposer keys (macOS Keychain ' +
-      'or 1Password). Owners always confirm and execute in Safe{Wallet}.',
+      'transactions, verify EIP-712 hashes for hardware-wallet signing, and propose ' +
+      'transactions using vault-backed proposer keys (macOS Keychain or 1Password). Owners ' +
+      'always confirm and execute in Safe{Wallet}.',
     icon: 'icon.png',
     author: { name: 'Safe Labs', url: 'https://safe.global' },
     repository: { type: 'git', url: 'https://github.com/safe-global/safe-agent-skills.git' },
@@ -116,7 +117,7 @@ function buildManifest(version: string): Buffer {
     keywords: ['safe', 'multisig', 'ethereum', 'smart-account', 'mcp', 'cli'],
     compatibility: {
       platforms: ['darwin', 'win32', 'linux'],
-      runtimes: { node: '>=22.0.0' },
+      runtimes: { node: '>=24.0.0' },
     },
     server: {
       type: 'node',
@@ -206,4 +207,4 @@ export function buildMcpb(outFile?: string): string {
   return target;
 }
 
-if (import.meta.main) buildMcpb(process.argv[2]);
+if (isEntry(import.meta.url)) buildMcpb(process.argv[2]);

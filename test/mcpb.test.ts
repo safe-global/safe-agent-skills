@@ -9,17 +9,25 @@ import { buildMcpb } from '../scripts/mcpb.ts';
 import { VERSION } from '../src/version.ts';
 
 function assertGeneratedRegistry(dir: string, mcpbPath: string): void {
+  const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as {
+    mcpName: string;
+  };
   const expectedSha = createHash('sha256').update(readFileSync(mcpbPath)).digest('hex');
   const genSrv = JSON.parse(readFileSync(join(dir, 'server.json'), 'utf8')) as {
     name: string; version: string;
-    packages: { registryType: string; identifier: string; fileSha256: string;
+    packages: { registryType: string; identifier: string; version: string; fileSha256: string;
       transport: { type: string } }[];
   };
+  assert.equal(genSrv.name, pkg.mcpName);
   assert.equal(genSrv.name, 'io.github.safe-global/safe-cli');
   assert.equal(genSrv.version, VERSION);
   const entry = genSrv.packages[0];
   assert.ok(entry !== undefined, 'missing packages[0]');
   assert.equal(entry.registryType, 'mcpb');
+  assert.equal(entry.identifier,
+    'https://github.com/safe-global/safe-agent-skills/releases/download/' +
+      `v${VERSION}/safe-cli.mcpb`);
+  assert.equal(entry.version, VERSION);
   assert.equal(entry.fileSha256, expectedSha);
   assert.equal(entry.transport.type, 'stdio');
   const sums = readFileSync(join(dir, 'SHA256SUMS'), 'utf8');
@@ -45,13 +53,17 @@ test('buildMcpb produces a valid, reproducible .mcpb Claude Desktop extension', 
       manifest_version: string;
       name: string;
       version: string;
+      long_description: string;
       icon: string;
+      compatibility: { runtimes: { node: string } };
       server: { type: string; entry_point: string; mcp_config: { args: string[] } };
       user_config: { api_key: { sensitive: boolean; required: boolean } };
     };
     assert.equal(manifest.manifest_version, '0.3');
     assert.equal(manifest.name, 'safe-cli');
     assert.equal(manifest.version, VERSION);
+    assert.equal(manifest.compatibility.runtimes.node, '>=24.0.0');
+    assert.equal(manifest.long_description.includes('policies'), false);
     assert.equal(manifest.icon, 'icon.png');
     assert.equal(manifest.server.type, 'node');
     assert.equal(manifest.server.entry_point, 'server/safe.mjs');
@@ -105,26 +117,7 @@ test('.claude-plugin/plugin.json configures the local MCP server', () => {
   assert.deepEqual(safeSrv.args, ['mcp', '--allow-writes']);
 });
 
-test('server.json MCP Registry manifest targets GitHub Release mcpb with sha256', () => {
+test('root server.json is not committed (dist/server.json is generated at release time)', () => {
   const root = new URL('../', import.meta.url);
-  const pkg = JSON.parse(readFileSync(new URL('package.json', root), 'utf8')) as {
-    version: string; mcpName: string;
-  };
-  const srv = JSON.parse(readFileSync(new URL('server.json', root), 'utf8')) as {
-    name: string; version: string;
-    packages: { registryType: string; identifier: string; version: string; fileSha256: string;
-      transport: { type: string } }[];
-  };
-  assert.equal(srv.name, pkg.mcpName);
-  assert.equal(srv.name, 'io.github.safe-global/safe-cli');
-  assert.equal(srv.version, pkg.version);
-  const mcpbPkg = srv.packages[0];
-  assert.ok(mcpbPkg !== undefined, 'missing packages[0] in server.json');
-  assert.equal(mcpbPkg.registryType, 'mcpb');
-  assert.equal(mcpbPkg.identifier,
-    'https://github.com/safe-global/safe-agent-skills/releases/download/' +
-      `v${pkg.version}/safe-cli.mcpb`);
-  assert.equal(mcpbPkg.version, pkg.version);
-  assert.match(mcpbPkg.fileSha256, /^[0-9a-f]{64}$/);
-  assert.equal(mcpbPkg.transport.type, 'stdio');
+  assert.equal(existsSync(new URL('server.json', root)), false);
 });

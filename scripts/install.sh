@@ -139,6 +139,7 @@ mkdir -p "${INSTALL_DIR}"
 BUNDLE_PATH="${INSTALL_DIR}/safe.mjs"
 mv "${TMP_DIR}/safe.mjs" "${BUNDLE_PATH}"
 chmod 0755 "${BUNDLE_PATH}"
+INSTALLED_VERSION="$("${NODE_BIN}" "${BUNDLE_PATH}" --version)"
 
 if [[ -d "${HOME}/.local/bin" ]]; then
   rm -f "${HOME}/.local/bin/safe"
@@ -228,14 +229,16 @@ install_claude() {
 install_antigravity() {
   local plugin_dir="${HOME}/.gemini/config/plugins/safe-cli"
   mkdir -p "${plugin_dir}/rules"
-  cat > "${plugin_dir}/plugin.json" <<'EOF'
-{
-  "name": "safe-cli",
-  "displayName": "Safe CLI",
-  "version": "1.1.0",
-  "description": "Safe smart account MCP 2.0 server with interactive Safe{Labs} UI, safe:// resources, skills, and zero-leak onboarding."
-}
-EOF
+  SAFE_PLUGIN="${plugin_dir}/plugin.json" SAFE_VERSION="${INSTALLED_VERSION}" "${NODE_BIN}" -e '
+const fs = require("node:fs");
+const doc = {
+  name: "safe-cli",
+  displayName: "Safe CLI",
+  version: process.env.SAFE_VERSION,
+  description: "Safe smart account MCP 2.0 server with interactive Safe{Labs} UI, safe:// resources, skills, and zero-leak onboarding.",
+};
+fs.writeFileSync(process.env.SAFE_PLUGIN, JSON.stringify(doc, null, 2) + "\n", { mode: 0o644 });
+'
   SAFE_CFG="${plugin_dir}/mcp_config.json" SAFE_NODE="${NODE_BIN}" \
     SAFE_BUNDLE="${BUNDLE_PATH}" SAFE_WRITES="${ALLOW_WRITES}" "${NODE_BIN}" -e '
 const fs = require("node:fs");
@@ -253,7 +256,11 @@ install_codex_or_omp() {
   local label="$1"
   install_skills_dir "${HOME}/.agents/skills"
   echo "Installed ${label} skills -> ${HOME}/.agents/skills/"
-  echo "Configure MCP server with command \"${NODE_BIN}\" and args [\"${BUNDLE_PATH}\", \"mcp\", \"--allow-writes\"]."
+  if [[ "${ALLOW_WRITES}" == "true" ]]; then
+    echo "Configure MCP server with command \"${NODE_BIN}\" and args [\"${BUNDLE_PATH}\", \"mcp\", \"--allow-writes\"]."
+  else
+    echo "Configure MCP server with command \"${NODE_BIN}\" and args [\"${BUNDLE_PATH}\", \"mcp\"]."
+  fi
 }
 
 case "${TARGET}" in
@@ -273,4 +280,4 @@ case "${TARGET}" in
     ;;
 esac
 
-echo "Installed Safe CLI $("${NODE_BIN}" "${BUNDLE_PATH}" --version) -> ${BUNDLE_PATH}"
+echo "Installed Safe CLI ${INSTALLED_VERSION} -> ${BUNDLE_PATH}"
