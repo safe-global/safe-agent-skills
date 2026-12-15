@@ -533,9 +533,12 @@ test('safe manifest describes the commands, options and codes', async () => {
   assert.equal(r.stdout, `${JSON.stringify(manifest(COMMANDS), null, 2)}\n`);
   const option = (name: string, type: string, required = false, multiple = false) =>
     ({ name, type, required, multiple, description: 'string' });
-  assert.deepEqual(contract(r.stdout), { ...HEAD, commands: [
-    { name: 'manifest', summary: 'string', writes: false, preview: null, options: [] },
-  ] });
+  const expectedCommands = COMMANDS.map((c) => ({
+    name: c.name, summary: 'string', writes: c.writes, preview: c.preview ?? null,
+    options: Object.entries(c.options).map(([name, o]) =>
+      option(name, o.type, o.required ?? false, o.multiple ?? false)),
+  }));
+  assert.deepEqual(contract(r.stdout), { ...HEAD, commands: expectedCommands });
   const j = await call(['manifest', '--json'], false, COMMANDS);
   assert.deepEqual(JSON.parse(j.stdout), { ok: true, data: manifest(COMMANDS) });
   assert.deepEqual(contract(JSON.stringify(manifest(REGISTRY))), { ...HEAD, commands: [
@@ -570,8 +573,11 @@ test('node src/cli.ts sets the exit code and prints one JSON line', () => {
   assert.equal(ok.stdout, `${JSON.stringify({ ok: true, data: manifest(COMMANDS) })}\n`);
   assert.equal(ok.status, 0);
   const bad = run(['nope', '--json']);
-  assert.equal(bad.stdout, '{"ok":false,"error":{"code":"usage",' +
-    '"message":"unknown command: \\"nope\\". Known commands: manifest."}}\n');
+  const known = COMMANDS.map((c) => c.name).join(', ');
+  assert.equal(bad.stdout, `${JSON.stringify({
+    ok: false,
+    error: { code: 'usage', message: `unknown command: "nope". Known commands: ${known}.` },
+  })}\n`);
   assert.equal(bad.status, 2);
 });
 
