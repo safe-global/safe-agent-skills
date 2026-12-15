@@ -27,9 +27,12 @@ export type ExecRunner = (cmd: string, args: string[], input?: string) => string
 
 const KEY_RE = /^0x[0-9a-fA-F]{64}$/;
 const HEX_RE = /^[0-9a-fA-F]+$/;
-const OP_REF_RE = /^op:\/\/[A-Za-z0-9._-]+\/[A-Za-z0-9._ -]+(?:\/[A-Za-z0-9._ -]+){1,2}$/;
-const OP_SPEC_RE = /^([A-Za-z0-9._-]+)\/([A-Za-z0-9._ -]+)$/;
-const KEYCHAIN_NAME_RE = /^[A-Za-z0-9._-]{1,80}$/;
+const OP_SEG = '[A-Za-z0-9](?:[A-Za-z0-9._ -]*[A-Za-z0-9._-])?';
+const OP_VAULT = '[A-Za-z0-9][A-Za-z0-9._-]*';
+const OP_REF_RE = new RegExp(`^op://${OP_VAULT}/${OP_SEG}(?:/${OP_SEG}){1,2}$`);
+const OP_SPEC_RE = new RegExp(`^(${OP_VAULT})/(${OP_SEG})$`);
+const KEYCHAIN_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/;
+const KEYCHAIN_SECRET_RE = /^[A-Za-z0-9._~+/=-]{1,4096}$/;
 const KEYCHAIN_SERVICE = 'safe-cli-proposer';
 const PASSPHRASE_MIN_LEN = 12;
 const SCRYPT_N = 131_072;
@@ -37,11 +40,13 @@ const SCRYPT_R = 8;
 const SCRYPT_P = 1;
 const SCRYPT_DKLEN = 32;
 const SCRYPT_MAXMEM = 256 * 1024 * 1024;
+const SCRYPT_MAXMEM_BUDGET = SCRYPT_MAXMEM / 2;
 const EXEC_TIMEOUT_MS = 30_000;
 const EXEC_MAX_BYTES = 8 * 1024;
 const STDIN_TIMEOUT_MS = 10_000;
 const PASSPHRASE_MAX_BYTES = 4096;
 const SHRED_CHUNK_BYTES = 64 * 1024;
+const SHRED_MAX_BYTES = 64 * 1024;
 const KEY_DIR_MODE = 0o700;
 const KEY_FILE_MODE = 0o600;
 const OP_NOT_INSTALLED = '1Password CLI (op) is not installed; install with: ' +
@@ -117,7 +122,7 @@ const inIntRange = (v: unknown, min: number, max: number): v is number =>
 function validKdfNumbers(N: unknown, r: unknown, p: unknown, dklen: unknown): boolean {
   if (typeof N !== 'number' || !isPowerOfTwo(N) || dklen !== SCRYPT_DKLEN) return false;
   if (!inIntRange(r, 1, 16) || !inIntRange(p, 1, 4)) return false;
-  return 128 * N * r <= SCRYPT_MAXMEM;
+  return 128 * N * r <= SCRYPT_MAXMEM_BUDGET;
 }
 
 function checkKdf(kdf: unknown): kdf is KeystoreV1['kdfParams'] {
@@ -234,12 +239,14 @@ export function readKeychainSecret(opts: {
   exec?: ExecRunner; platform?: string;
 }): string {
   if ((opts.platform ?? process.platform) !== 'darwin') throw usage(opts.notDarwinMessage);
+  const service = validateKeychainName(opts.service);
+  const account = validateKeychainName(opts.account);
   try {
     return (opts.exec ?? defaultExec)('/usr/bin/security',
-      ['find-generic-password', '-s', opts.service, '-a', opts.account, '-w']).trim();
+      ['find-generic-password', '-s', service, '-a', account, '-w']).trim();
   } catch {
-    throw refused(`macOS Keychain has no ${opts.label} "${opts.account}" ` +
-      `(service ${opts.service})`);
+    throw refused(`macOS Keychain has no ${opts.label} "${account}" ` +
+      `(service ${service})`);
   }
 }
 
@@ -248,13 +255,17 @@ export function writeKeychainSecret(opts: {
   service: string; account: string; secret: string; label: string; update: boolean;
   exec?: ExecRunner;
 }): void {
+  const service = validateKeychainName(opts.service);
+  const account = validateKeychainName(opts.account);
+  if (!KEYCHAIN_SECRET_RE.test(opts.secret)) {
+    throw usage(`${opts.label} contains characters unsafe for macOS Keychain`);
+  }
   const flag = opts.update ? '-U ' : '';
-  const cmd = `add-generic-password ${flag}-s ${opts.service} ` +
-    `-a ${opts.account} -w ${opts.secret}\n`;
+  const cmd = `add-generic-password ${flag}-s ${service} -a ${account} -w ${opts.secret}\n`;
   try {
     (opts.exec ?? defaultExec)('/usr/bin/security', ['-i'], cmd);
   } catch {
-    throw refused(`failed to store ${opts.label} "${opts.account}" in macOS Keychain`);
+    throw refused(`failed to store ${opts.label} "${account}" in macOS Keychain`);
   }
 }
 
@@ -300,19 +311,14 @@ export function writeOnePassword(spec: string, key: Hex, address: Address,
 /** Reads a proposer private key from macOS Keychain via `/usr/bin/security`. */
 export function readKeychain(name: string, exec: ExecRunner = defaultExec,
   platform: string = process.platform): Hex {
-  if (platform !== 'darwin') {
-    throw usage('macOS Keychain is only available on macOS; use --key-ref op://... or an ' +
-      'encrypted --key-file');
-  }
-  const account = validateKeychainName(name);
   const key = readKeychainSecret({
-    service: KEYCHAIN_SERVICE, account, label: 'proposer key',
+    service: KEYCHAIN_SERVICE, account: name, label: 'proposer key',
     notDarwinMessage: 'macOS Keychain is only available on macOS; use --key-ref op://... or an ' +
       'encrypted --key-file',
     exec, platform,
   });
   if (!KEY_RE.test(key)) {
-    throw refused(`macOS Keychain item "${account}" does not hold a valid 32-byte hex private key`);
+    throw refused(`macOS Keychain item "${name}" does not hold a valid 32-byte hex private key`);
   }
   return key as Hex;
 }
@@ -406,21 +412,30 @@ export function writeEncryptedKeyFile(out: string, store: KeystoreV1): void {
 
 /** Overwrites a plaintext key file with zeros, fsyncs, and unlinks it. */
 export function shredFile(path: string): void {
-  const fd = openSync(path, constants.O_RDWR | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
-    const stat = fstatSync(fd);
-    if (!stat.isFile()) throw usage(`cannot shred ${path}: not a regular file`);
-    const total = Math.max(stat.size, 1);
-    const chunk = Buffer.alloc(Math.min(total, SHRED_CHUNK_BYTES), 0);
-    for (let pos = 0; pos < total; pos += chunk.length) {
-      const len = Math.min(chunk.length, total - pos);
-      writeSync(fd, chunk, 0, len, pos);
+    const fd = openSync(path, constants.O_RDWR | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    try {
+      const stat = fstatSync(fd);
+      if (!stat.isFile()) throw usage(`cannot shred ${path}: not a regular file`);
+      if (stat.size > SHRED_MAX_BYTES) {
+        throw usage(`cannot shred ${path}: exceeds ${SHRED_MAX_BYTES} bytes`);
+      }
+      const total = Math.max(stat.size, 1);
+      const chunk = Buffer.alloc(Math.min(total, SHRED_CHUNK_BYTES), 0);
+      for (let pos = 0; pos < total; pos += chunk.length) {
+        const len = Math.min(chunk.length, total - pos);
+        writeSync(fd, chunk, 0, len, pos);
+      }
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
     }
-    fsyncSync(fd);
-  } finally {
-    closeSync(fd);
+    unlinkSync(path);
+  } catch (error) {
+    if (error instanceof CliError) throw error;
+    const { code, message } = error as NodeJS.ErrnoException;
+    throw usage(`cannot shred ${path}: ${code ?? message}`);
   }
-  unlinkSync(path);
 }
 
 function readKeyFileSmart(file: string): { kind: 'keystore'; store: KeystoreV1 }

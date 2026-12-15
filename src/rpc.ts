@@ -1,7 +1,7 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { CliError } from './errors.ts';
 import type { ErrorCode } from './errors.ts';
-import { escapeUnsafe } from './escape.ts';
+import { escapeLine } from './escape.ts';
 import { APP, identity } from './identity.ts';
 import { safeFetch } from './net.ts';
 
@@ -27,10 +27,11 @@ const RATE_LIMIT_CODES = new Set([15, -32005, -32011]);
 const RATE_LIMIT_RE = /rate limit|request limit/i;
 const BEHIND_RE = /block not found|header not found/i;
 const REVERT_RE = /revert/i;
-const URL_RE = /^https?:\/\/[^\s\p{Cc}]+$/u;
+const URL_RE = /^https?:\/\/[^\s\p{Cc}\p{Cf}]+$/u;
 const MAX_CONFIG_PAGES = 5;
 const CONFIG_PAGE_SIZE = 100;
 const SHORT_NAME_RE = /^[A-Za-z0-9-]{1,40}$/;
+const CHAIN_ID_RE = /^[1-9]\d*$/;
 
 type Fetched = { status: number; headers: Headers; body: unknown } |
   { code: ErrorCode; why: string };
@@ -184,7 +185,7 @@ async function attempts(ep: RpcEndpoint, method: string, params: unknown[],
     }
     const ms = retryMs(attempt, got.headers);
     const note = `${line} -> ${retry.why}; retry in ${(ms / 1000).toFixed(3)}s`;
-    process.stderr.write(`safe: ${escapeUnsafe(note, false)}\n`);
+    process.stderr.write(`safe: ${escapeLine(note)}\n`);
     await sleep(ms, undefined, { signal: deadline });
   }
 }
@@ -288,8 +289,9 @@ function publicRpcUri(chain: unknown): RpcEndpoint | string {
 /** The publicRpcUri of a chain in the Safe Config Service, when it needs no authentication. */
 export async function publicRpc(chainId: number, configUrl: string): Promise<RpcEndpoint> {
   const url = `${configUrl}/api/v1/chains/${chainId}/`;
+  const host = URL.parse(url)?.host ?? configUrl;
   const fail = (why: string) => new CliError('network_error', `no public RPC for chain ${
-    chainId} from the Safe Config Service (${new URL(url).host}): ${why}. Pass --rpc-url.`);
+    chainId} from the Safe Config Service (${host}): ${why}. Pass --rpc-url.`);
   const got = await fetchJson(url);
   if ('why' in got) throw fail(got.why);
   if (got.status !== 200) throw fail(`HTTP ${got.status}`);
@@ -315,13 +317,22 @@ async function configPage(url: string, signal: AbortSignal, fail: Fail): Promise
   return { results: body.results, next: nextPage(body.next, url, fail) };
 }
 
+function parseChainId(rawId: unknown): number | null {
+  const id = typeof rawId === 'number'
+    ? rawId
+    : (typeof rawId === 'string' && CHAIN_ID_RE.test(rawId) ? Number(rawId) : NaN);
+  return Number.isSafeInteger(id) && id > 0 ? id : null;
+}
+
 /** A chain of the chain list: its ID, its public RPC or why there is none, and its shortName
  * (null when missing or not a plain name). */
-function configEntry(chain: unknown): [number, ConfigChain] {
-  const entry: Record<string, unknown> = isObject(chain) ? chain : {};
-  const { shortName } = entry;
+function configEntry(chain: unknown): [number, ConfigChain] | null {
+  if (!isObject(chain)) return null;
+  const id = parseChainId(chain.chainId);
+  if (id === null) return null;
+  const { shortName } = chain;
   const name = typeof shortName === 'string' && SHORT_NAME_RE.test(shortName) ? shortName : null;
-  return [Number(entry.chainId), { rpc: publicRpcUri(chain), shortName: name }];
+  return [id, { rpc: publicRpcUri(chain), shortName: name }];
 }
 
 /** Each chain in the chain list of the Safe Config Service, by chain ID; at most
@@ -336,7 +347,10 @@ export async function configChains(signal: AbortSignal): Promise<Map<number, Con
       throw fail(`more than MAX_CONFIG_PAGES = ${MAX_CONFIG_PAGES} pages`);
     }
     const page = await configPage(url, signal, fail);
-    for (const chain of page.results) chains.set(...configEntry(chain));
+    for (const chain of page.results) {
+      const entry = configEntry(chain);
+      if (entry !== null) chains.set(entry[0], entry[1]);
+    }
     url = page.next;
   }
   return chains;
