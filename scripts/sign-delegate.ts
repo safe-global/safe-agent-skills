@@ -1,11 +1,17 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { parseArgs } from 'node:util';
-import { hashTypedData, recoverAddress } from 'viem';
 import type { Address, Hex } from 'viem';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
+import {
+  checkDelegateSignature, deadlineOf, delegateTypedData, normaliseV, totpAt,
+} from '../src/delegate.ts';
+import type { DelegateAction, Scope, SignatureCheck } from '../src/delegate.ts';
 import { addressArg, api, chainIdOf, isEntry, loadKey } from './lib.ts';
 import type { ApiResult } from './lib.ts';
+
+export { checkDelegateSignature, deadlineOf, delegateTypedData, normaliseV, totpAt };
+export type { DelegateAction, Scope, SignatureCheck };
 
 const HOUR = 3600;
 const KEY_RE = /^0x[0-9a-fA-F]{64}$/;
@@ -18,59 +24,7 @@ const USAGE = `usage:
   sign-delegate.ts remove --chain <slug> --safe <address> --delegator <address>
       [--key-file <path>]`;
 
-export type DelegateAction = 'add' | 'edit' | 'delete';
-
-/** The Safe Queue Service typed data: the domain binds the chain and the Safe. */
-export function delegateTypedData(
-  delegate: Address, totp: number, chainId: number, safe: Address, action: DelegateAction = 'add',
-) {
-  return {
-    types: {
-      EIP712Domain: [
-        { name: 'name', type: 'string' },
-        { name: 'version', type: 'string' },
-        { name: 'chainId', type: 'uint256' },
-        { name: 'safe', type: 'address' },
-      ],
-      Delegate: [
-        { name: 'delegateAddress', type: 'address' },
-        { name: 'totp', type: 'uint256' },
-        { name: 'action', type: 'string' },
-      ],
-    },
-    primaryType: 'Delegate',
-    domain: { name: 'Safe Queue Service', version: '1.0', chainId: BigInt(chainId), safe },
-    message: { delegateAddress: delegate, totp: BigInt(totp), action },
-  } as const;
-}
-
-export const totpAt = (seconds: number) => Math.floor(seconds / HOUR);
-/** The service accepts the current and the previous hourly TOTP: valid until this second. */
-export const deadlineOf = (totp: number) => (totp + 2) * HOUR;
 const iso = (seconds: number) => new Date(seconds * 1000).toISOString().replace('.000Z', 'Z');
-
-type SignatureStatus = 'valid' | 'expired' | 'future' | 'mismatch';
-export type SignatureCheck = { status: SignatureStatus; deadline?: number };
-export type Scope = { chainId: number; safe: Address };
-
-function statusAt(totp: number, current: number): SignatureStatus {
-  if (totp > current) return 'future';
-  return totp >= current - 1 ? 'valid' : 'expired';
-}
-
-/** Finds the hour the delegator signed in: the current or previous one is valid. */
-export async function checkDelegateSignature(
-  signature: Hex, delegate: Address, delegator: Address, scope: Scope, now: number,
-): Promise<SignatureCheck> {
-  const current = totpAt(now);
-  for (let totp = current + 1; totp >= current - 48; totp--) {
-    const hash = hashTypedData(delegateTypedData(delegate, totp, scope.chainId, scope.safe));
-    const signer = await recoverAddress({ hash, signature }).catch(() => null);
-    if (signer !== delegator) continue;
-    return { status: statusAt(totp, current), deadline: deadlineOf(totp) };
-  }
-  return { status: 'mismatch' };
-}
 
 function die(message: string, code = 2): never {
   process.stderr.write(`sign-delegate: ${message}\n`);
@@ -91,12 +45,6 @@ function newKey(out: string | undefined) {
     die(`cannot create ${out}: ${message}`);
   }
   console.log(privateKeyToAccount(key).address);
-}
-
-/** Wallets may return v as 0 or 1; the service reads only 27 or 28 as an owner signature. */
-export function normaliseV(signature: Hex): Hex {
-  const v = Number.parseInt(signature.slice(-2), 16);
-  return v < 27 ? (`${signature.slice(0, -2)}${(v + 27).toString(16)}` as Hex) : signature;
 }
 
 function typedData(chain: string, safe: Address, delegate: Address) {
