@@ -10,6 +10,7 @@ import { CliError } from '../src/errors.ts';
 import {
   readRegularFileSync, resolveNewOutPath, writeFileAtomicSync, writeFileExclusiveSync,
 } from '../src/fs-safe.ts';
+import { addressArg, loadKey, readPrivateKeyFile } from '../src/lib.ts';
 
 const DIR = mkdtempSync(join(tmpdir(), 'safe-fs-safe-'));
 
@@ -110,4 +111,22 @@ test('resolveNewOutPath validates new paths, existing files, missing dirs, and E
     (err: unknown) => err instanceof CliError && err.code === 'usage'
       && err.message.includes('ENOTDIR'),
   );
+});
+
+test('addressArg, readPrivateKeyFile, and loadKey throw CliError usage (exit 2)', () => {
+  const isUsage = (err: unknown) => err instanceof CliError && err.code === 'usage' && err.exit === 2;
+  assert.throws(() => addressArg('safe', '0x1234'), isUsage);
+
+  const openKey = join(DIR, 'open.key');
+  writeFileSync(openKey, `0x${'11'.repeat(32)}\n`, { mode: 0o644 });
+  chmodSync(openKey, 0o644);
+  assert.throws(() => readPrivateKeyFile(openKey), isUsage);
+
+  const prev = process.env.SAFE_DELEGATE_PRIVATE_KEY;
+  delete process.env.SAFE_DELEGATE_PRIVATE_KEY;
+  try {
+    assert.throws(() => loadKey(undefined), isUsage);
+  } finally {
+    if (prev !== undefined) process.env.SAFE_DELEGATE_PRIVATE_KEY = prev;
+  }
 });

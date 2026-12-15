@@ -1,15 +1,22 @@
-// C0 controls but \t and \n, DEL, C1 controls, and the bidi and invisible format characters.
-// A terminal acts on them, and JSON.stringify keeps all but C0 raw.
+// C0 controls except \t and \n, DEL, C1 controls, line/paragraph separators, and all
+// Unicode Format characters (Cf — includes U+00AD, bidi controls, U+206A-U+206F, and
+// invisible Tag characters U+E0001 / U+E0020-U+E007F).
 const UNSAFE =
   // eslint-disable-next-line no-control-regex -- it matches the control characters to escape them
-  /[\x00-\x08\x0b-\x1f\x7f-\x9f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/g;
+  /[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029\p{Cf}]/gu;
 
-/** Writes each unsafe character as \xHH (text, below U+0100) or \uHHHH (JSON, or above). */
+const hex4 = (n: number) => `\\u${n.toString(16).padStart(4, '0')}`;
+
+/** Escapes unsafe control and format characters; JSON mode emits valid UTF-16 \uHHHH escapes. */
 export function escapeUnsafe(text: string, json: boolean): string {
   return text.replace(UNSAFE, (c) => {
-    const code = c.charCodeAt(0);
-    const [prefix, width] = code < 0x100 && !json ? ['\\x', 2] : ['\\u', 4];
-    return `${prefix}${code.toString(16).padStart(width, '0')}`;
+    const cp = c.codePointAt(0) ?? 0;
+    if (cp > 0xffff) {
+      return json ? `${hex4(c.charCodeAt(0))}${hex4(c.charCodeAt(1))}`
+        : `\\u{${cp.toString(16)}}`;
+    }
+    if (cp < 0x100 && !json) return `\\x${cp.toString(16).padStart(2, '0')}`;
+    return hex4(cp);
   });
 }
 
