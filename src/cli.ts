@@ -285,7 +285,9 @@ export async function main(argv: string[], commands: Command[], io: Io): Promise
   } catch (error) {
     const raw = asCliError(error);
     const e = written && EXIT[raw.code] === 2
-      ? new CliError('server_error', `${raw.message} (outcome unknown after write)`)
+      ? new CliError('server_error', [...raw.lines, 'outcome unknown after write'], {
+          data: raw.data, retryable: raw.retryable, fixCommand: raw.fixCommand,
+        })
       : raw;
     const errObj = {
       code: e.code,

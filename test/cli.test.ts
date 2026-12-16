@@ -268,15 +268,29 @@ test('main upgrades exit-2 CliError to exit-5 server_error after ctx.markWritten
     name: 'mutate', writes: true, summary: 'Mutates remote state.', options: {},
     run(_values, ctx) {
       ctx.markWritten?.();
-      return Promise.reject(new CliError('refused', 'remote write timed out'));
+      return Promise.reject(new CliError('refused', ['step 1 done', 'step 2 failed'], {
+        data: { partial: true }, retryable: false, fixCommand: 'safe status',
+      }));
     },
   };
-  const res = await call(['mutate', '--yes', '--json'], false, [cmd]);
-  assert.equal(res.code, 5);
-  const parsed = JSON.parse(res.stdout) as { ok: boolean; error: { code: string; message: string } };
+  const jsonRes = await call(['mutate', '--yes', '--json'], false, [cmd]);
+  assert.equal(jsonRes.code, 5);
+  const parsed = JSON.parse(jsonRes.stdout) as {
+    ok: boolean;
+    error: { code: string; message: string; retryable?: boolean; fixCommand?: string };
+    data: unknown;
+  };
   assert.equal(parsed.ok, false);
   assert.equal(parsed.error.code, 'server_error');
-  assert.match(parsed.error.message, /outcome unknown after write/);
+  assert.equal(parsed.error.message, 'step 1 done\nstep 2 failed\noutcome unknown after write');
+  assert.equal(parsed.error.retryable, false);
+  assert.equal(parsed.error.fixCommand, 'safe status');
+  assert.deepEqual(parsed.data, { partial: true });
+
+  const textRes = await call(['mutate', '--yes'], false, [cmd]);
+  assert.equal(textRes.code, 5);
+  assert.equal(textRes.stderr, 'safe: step 1 done\nstep 2 failed\noutcome unknown after write\n');
+  assert.ok(!textRes.stderr.includes('\\n'));
 });
 
 test('a hidden answer: raw mode, not echoed; shown: echoed; Ctrl-C or the end give null',
