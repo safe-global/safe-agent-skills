@@ -6,7 +6,8 @@ import { gzipSync } from 'node:zlib';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const SHIPPED = ['LICENSE', 'README.md', 'package-lock.json', 'package.json', 'scripts/lib.ts',
-  'scripts/propose.ts', 'scripts/safe-api.sh', 'scripts/sign-delegate.ts'];
+  'scripts/propose.ts', 'scripts/safe-api.sh', 'scripts/sign-delegate.ts', 'src/errors.ts',
+  'src/fs-safe.ts', 'src/lib.ts'];
 const MTIME = Date.UTC(2026, 0, 1) / 1000;
 const OUT = process.argv[2] ?? join(ROOT, 'dist');
 const { version } = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as

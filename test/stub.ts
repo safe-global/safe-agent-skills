@@ -19,6 +19,7 @@ export const DIR = mkdtempSync(join(tmpdir(), 'scripts-'));
 const ROOT = join(DIR, 'safe agent é');
 mkdirSync(ROOT);
 cpSync(join(REPO, 'scripts'), join(ROOT, 'scripts'), { recursive: true });
+cpSync(join(REPO, 'src'), join(ROOT, 'src'), { recursive: true });
 cpSync(join(REPO, 'package.json'), join(ROOT, 'package.json'));
 symlinkSync(join(REPO, 'node_modules'), join(ROOT, 'node_modules'));
 

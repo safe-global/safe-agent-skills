@@ -58,6 +58,9 @@ test('pack.ts writes reproducible archives and a discovery index that matches th
       for (const [, name] of body.toString().matchAll(/from '\.\/([\w.-]+\.ts)'/g)) {
         assert.ok(files.has(`scripts/${name}`), `${skill.name}: ${path} imports ${name}`);
       }
+      for (const [, name] of body.toString().matchAll(/from '\.\.\/src\/([\w.-]+\.ts)'/g)) {
+        assert.ok(files.has(`src/${name}`), `${skill.name}: ${path} imports ../src/${name}`);
+      }
     }
     for (const script of files.get('SKILL.md')!.toString().match(/scripts\/[\w.-]+/g)!) {
       assert.ok(files.has(script), `${skill.name}: ${script} missing`);
