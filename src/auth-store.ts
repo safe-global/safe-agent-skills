@@ -423,6 +423,17 @@ function parseQuota(headers: Headers): AuthQuota | null {
   return { limit, remaining, resetInSeconds: parseHeaderNum(headers, 'x-ratelimit-reset') };
 }
 
+const ANONYMOUS_KEY_ERROR =
+  'API key was not recognized by Safe API (response missing X-Consumer-Id / ' +
+  'X-RateLimit-Plan headers; treated as anonymous traffic). Check for typos or ' +
+  're-enable/create a key at https://developer.safe.global.';
+
+function hasAuthenticatedHeaders(headers: Headers): boolean {
+  const consumerId = headers.get('x-consumer-id')?.trim() ?? '';
+  const plan = headers.get('x-ratelimit-plan')?.trim() ?? '';
+  return consumerId !== '' || plan !== '';
+}
+
 function verifyResponseStatus(res: Response): VerifyReply {
   if (res.status === 401 || res.status === 403) {
     return { ok: false, code: 'refused', error: `API key rejected by Safe API (HTTP ${res.status}). ` +
@@ -439,93 +450,10 @@ function verifyResponseStatus(res: Response): VerifyReply {
       error: `Safe API verification failed (HTTP ${res.status}).`,
     };
   }
+  if (!hasAuthenticatedHeaders(res.headers)) {
+    return { ok: false, code: 'refused', error: ANONYMOUS_KEY_ERROR };
+  }
   return { ok: true, quota: parseQuota(res.headers) };
-}
-
-const ANONYMOUS_KEY_ERROR =
-  'API key was not recognized by Safe API (treated as anonymous traffic). ' +
-  'Check for typos or create a key at https://developer.safe.global.';
-
-function sameBucketCandidate(q1: AuthQuota | null, q2: AuthQuota | null): boolean {
-  if (q1 === null || q2 === null || q1.limit !== q2.limit) return false;
-  if ((q1.resetInSeconds === null) !== (q2.resetInSeconds === null)) return false;
-  if (q1.resetInSeconds !== null && q2.resetInSeconds !== null
-    && Math.abs(q1.resetInSeconds - q2.resetInSeconds) > 5) {
-    return false;
-  }
-  return (q1.remaining === 0 && q2.remaining === 0) || q1.remaining - q2.remaining >= 1;
-}
-
-async function tieBreakWithKey(
-  url: string, key: string, userAgent: string, signal: AbortSignal,
-  anonStatus: number, anonQuota: AuthQuota | null, key1Quota: AuthQuota | null,
-): Promise<VerifyReply> {
-  const res3 = await safeFetch(url, {
-    method: 'GET',
-    headers: { Accept: 'application/json', Authorization: `Bearer ${key}`, 'User-Agent': userAgent },
-    signal,
-  });
-  await res3.body?.cancel().catch(() => undefined);
-  if (res3.status === 401 || res3.status === 403 || res3.status === 429) {
-    return { ok: false, code: 'refused', error: ANONYMOUS_KEY_ERROR };
-  }
-  if (res3.status < 200 || res3.status >= 300) {
-    return {
-      ok: false,
-      code: res3.status >= 500 ? 'server_error' : 'refused',
-      error: `Safe API verification check failed (HTTP ${res3.status}).`,
-    };
-  }
-  const key2Quota = parseQuota(res3.headers);
-  if (anonStatus === 429) return { ok: true, quota: key2Quota ?? key1Quota };
-  if (anonQuota === null || key2Quota === null) {
-    return {
-      ok: false, code: 'refused',
-      error: 'Safe API did not return distinguishable quota headers; cannot verify the API key.',
-    };
-  }
-  const allZero = key1Quota?.remaining === 0 && anonQuota.remaining === 0
-    && key2Quota.remaining === 0;
-  if (allZero || key2Quota.remaining < anonQuota.remaining) {
-    return { ok: false, code: 'refused', error: ANONYMOUS_KEY_ERROR };
-  }
-  return { ok: true, quota: key2Quota };
-}
-
-async function checkAnonymousFallback(
-  url: string, key: string, userAgent: string, signal: AbortSignal, key1Quota: AuthQuota | null,
-): Promise<VerifyReply> {
-  const anon = await safeFetch(url, {
-    method: 'GET',
-    headers: { Accept: 'application/json', 'User-Agent': userAgent },
-    signal,
-  });
-  await anon.body?.cancel().catch(() => undefined);
-  if (anon.status === 401 || anon.status === 403) return { ok: true, quota: key1Quota };
-  if (anon.status === 429) {
-    if (key1Quota !== null && key1Quota.remaining <= 5) {
-      return tieBreakWithKey(url, key, userAgent, signal, anon.status, null, key1Quota);
-    }
-    return { ok: true, quota: key1Quota };
-  }
-  if (anon.status < 200 || anon.status >= 300) {
-    return {
-      ok: false,
-      code: anon.status >= 500 ? 'server_error' : 'refused',
-      error: `Safe API anonymous comparison check failed (HTTP ${anon.status}).`,
-    };
-  }
-  const anonQuota = parseQuota(anon.headers);
-  if (key1Quota === null && anonQuota === null) {
-    return {
-      ok: false, code: 'refused',
-      error: 'Safe API accepted an unauthenticated request without quota headers; cannot verify the API key.',
-    };
-  }
-  if (sameBucketCandidate(key1Quota, anonQuota)) {
-    return tieBreakWithKey(url, key, userAgent, signal, anon.status, anonQuota, key1Quota);
-  }
-  return { ok: true, quota: key1Quota };
 }
 
 function isAllowedVerifyUrl(raw: string): boolean {
@@ -561,8 +489,7 @@ export async function verifyApiKey(key: string, verifyUrl?: string): Promise<Ver
     });
     const reply = verifyResponseStatus(res);
     await res.body?.cancel().catch(() => undefined);
-    if (!reply.ok) return reply;
-    return await checkAnonymousFallback(url, key, userAgent, signal, reply.quota);
+    return reply;
   } catch (error) {
     const msg = error instanceof Error ? error.message : String(error);
     return { ok: false, code: 'network_error', error: `could not reach Safe API: ${msg}` };

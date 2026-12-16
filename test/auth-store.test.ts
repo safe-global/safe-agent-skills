@@ -36,6 +36,8 @@ test('verifyApiKey rejects non-loopback http URLs and reports status/quota clean
     if (req.headers.authorization === 'Bearer ok_key') {
       res.writeHead(200, {
         'Content-Type': 'application/json',
+        'x-consumer-id': 'consumer-1',
+        'x-ratelimit-plan': 'builder',
         'x-ratelimit-limit': '500',
         'x-ratelimit-remaining': '499',
         'x-ratelimit-reset': '60',
@@ -102,6 +104,8 @@ test('verifyAndStoreApiKey persists to config, keychain, and 1Password and strip
       const server = createServer((req, res) => {
         res.writeHead(req.headers.authorization === 'Bearer live_key' ? 200 : 401, {
           'Content-Type': 'application/json',
+          'x-consumer-id': 'consumer-1',
+          'x-ratelimit-plan': 'builder',
           'x-ratelimit-limit': '100',
           'x-ratelimit-remaining': '98',
         });
@@ -187,6 +191,8 @@ test('auth-store validates before network, strips excess fields, cleans corrupt 
         hits += 1;
         res.writeHead(req.headers.authorization === 'Bearer live_key' ? 200 : 401, {
           'Content-Type': 'application/json',
+          'x-consumer-id': 'consumer-1',
+          'x-ratelimit-plan': 'builder',
         });
         res.end('{}');
       });
@@ -351,30 +357,52 @@ test('auth-store validates before network, strips excess fields, cleans corrupt 
     });
   });
 
-test('verifyApiKey detects anonymous-bucket fallback and honors SAFE_AGENT_SKILL_TEST',
+test('verifyApiKey checks X-Consumer-Id / X-RateLimit-Plan in one request and honors test UA',
   async () => {
-    let anonRemaining = 900;
+    let requests = 0;
     let lastUa = '';
     const server = createServer((req, res) => {
+      requests += 1;
       lastUa = String(req.headers['user-agent'] ?? '');
-      if (req.headers.authorization === 'Bearer real_key') {
+      const auth = req.headers.authorization;
+      if (auth === 'Bearer both_headers') {
+        res.writeHead(200, {
+          'Content-Type': 'application/json',
+          'x-consumer-id': '1a2b3c4d',
+          'x-ratelimit-plan': 'builder',
+          'x-ratelimit-limit': '50000',
+          'x-ratelimit-remaining': '49999',
+          'x-ratelimit-reset': '2500000',
+        });
+      } else if (auth === 'Bearer consumer_only') {
+        res.writeHead(200, {
+          'Content-Type': 'application/json',
+          'x-consumer-id': '1a2b3c4d',
+          'x-ratelimit-limit': '50000',
+          'x-ratelimit-remaining': '49998',
+        });
+      } else if (auth === 'Bearer plan_only') {
+        res.writeHead(200, {
+          'Content-Type': 'application/json',
+          'x-ratelimit-plan': 'growth',
+        });
+      } else if (auth === 'Bearer whitespace_headers') {
+        res.writeHead(200, {
+          'Content-Type': 'application/json',
+          'x-consumer-id': '   ',
+          'x-ratelimit-plan': '',
+          'x-ratelimit-limit': '5000',
+          'x-ratelimit-remaining': '889',
+        });
+      } else {
+        // Gateway treats unknown keys as anonymous traffic (no X-Consumer-Id / X-RateLimit-Plan).
         res.writeHead(200, {
           'Content-Type': 'application/json',
           'x-ratelimit-limit': '5000',
-          'x-ratelimit-remaining': '4999',
-          'x-ratelimit-reset': '2500000',
+          'x-ratelimit-remaining': '889',
+          'x-ratelimit-reset': '1363500',
         });
-        res.end('{}');
-        return;
       }
-      // Gateway treats both missing and unknown keys as shared anonymous IP bucket.
-      anonRemaining -= 1;
-      res.writeHead(200, {
-        'Content-Type': 'application/json',
-        'x-ratelimit-limit': '5000',
-        'x-ratelimit-remaining': String(anonRemaining),
-        'x-ratelimit-reset': '1363500',
-      });
       res.end('{}');
     });
     await new Promise<void>((r) => { server.listen(0, '127.0.0.1', r); });
@@ -383,109 +411,43 @@ test('verifyApiKey detects anonymous-bucket fallback and honors SAFE_AGENT_SKILL
     const prevTest = process.env.SAFE_AGENT_SKILL_TEST;
     try {
       process.env.SAFE_AGENT_SKILL_TEST = '1';
+
+      requests = 0;
       const fake = await verifyApiKey('mistyped_key', verifyUrl);
+      assert.equal(requests, 1);
       assert.equal(fake.ok, false);
       assert.equal(fake.code, 'refused');
-      assert.match(fake.error, /anonymous traffic/);
+      assert.match(fake.error, /X-Consumer-Id/);
+      assert.match(fake.error, /X-RateLimit-Plan/);
       assert.match(lastUa, /; test\)$/);
 
-      const real = await verifyApiKey('real_key', verifyUrl);
-      assert.deepEqual(real, {
-        ok: true, quota: { limit: 5000, remaining: 4999, resetInSeconds: 2500000 },
+      requests = 0;
+      const blank = await verifyApiKey('whitespace_headers', verifyUrl);
+      assert.equal(requests, 1);
+      assert.equal(blank.ok, false);
+      assert.equal(blank.code, 'refused');
+
+      requests = 0;
+      const both = await verifyApiKey('both_headers', verifyUrl);
+      assert.equal(requests, 1);
+      assert.deepEqual(both, {
+        ok: true, quota: { limit: 50000, remaining: 49999, resetInSeconds: 2500000 },
       });
+
+      requests = 0;
+      const consumerOnly = await verifyApiKey('consumer_only', verifyUrl);
+      assert.equal(requests, 1);
+      assert.deepEqual(consumerOnly, {
+        ok: true, quota: { limit: 50000, remaining: 49998, resetInSeconds: null },
+      });
+
+      requests = 0;
+      const planOnly = await verifyApiKey('plan_only', verifyUrl);
+      assert.equal(requests, 1);
+      assert.deepEqual(planOnly, { ok: true, quota: null });
     } finally {
       if (prevTest === undefined) delete process.env.SAFE_AGENT_SKILL_TEST;
       else process.env.SAFE_AGENT_SKILL_TEST = prevTest;
-      server.close();
-    }
-  });
-
-test('verifyApiKey tie-breaker rescues brand-new valid keys and catches 429/no-reset fake keys',
-  async () => {
-    let mode: 'new_valid' | 'last_anon_429' | 'no_reset_fake' | 'nat_drop_fake' = 'new_valid';
-    let validRemaining = 5000;
-    let anonRemaining = 4998;
-    const server = createServer((req, res) => {
-      const auth = req.headers.authorization;
-      if (mode === 'new_valid') {
-        if (auth === 'Bearer brand_new_valid') {
-          validRemaining -= 1;
-          res.writeHead(200, {
-            'x-ratelimit-limit': '5000',
-            'x-ratelimit-remaining': String(validRemaining),
-            'x-ratelimit-reset': '1000',
-          });
-          res.end('{}');
-          return;
-        }
-        anonRemaining -= 1;
-        res.writeHead(200, {
-          'x-ratelimit-limit': '5000',
-          'x-ratelimit-remaining': String(anonRemaining),
-          'x-ratelimit-reset': '997',
-        });
-        res.end('{}');
-        return;
-      }
-      if (mode === 'last_anon_429') {
-        if (anonRemaining > 0) {
-          anonRemaining -= 1;
-          res.writeHead(200, {
-            'x-ratelimit-limit': '5000',
-            'x-ratelimit-remaining': String(anonRemaining),
-            'x-ratelimit-reset': '1000',
-          });
-          res.end('{}');
-          return;
-        }
-        res.writeHead(429);
-        res.end('{}');
-        return;
-      }
-      if (mode === 'no_reset_fake') {
-        anonRemaining -= 1;
-        res.writeHead(200, {
-          'x-ratelimit-limit': '100',
-          'x-ratelimit-remaining': String(anonRemaining),
-        });
-        res.end('{}');
-        return;
-      }
-      // nat_drop_fake: 10 concurrent NAT requests drain shared anon bucket between probes.
-      anonRemaining -= 10;
-      res.writeHead(200, {
-        'x-ratelimit-limit': '5000',
-        'x-ratelimit-remaining': String(anonRemaining),
-        'x-ratelimit-reset': '1000',
-      });
-      res.end('{}');
-    });
-    await new Promise<void>((r) => { server.listen(0, '127.0.0.1', r); });
-    const { port } = server.address() as AddressInfo;
-    const verifyUrl = `http://127.0.0.1:${port}/api/v1/about/`;
-    try {
-      const valid = await verifyApiKey('brand_new_valid', verifyUrl);
-      assert.equal(valid.ok, true);
-      assert.equal(valid.quota?.remaining, 4998);
-
-      mode = 'last_anon_429';
-      anonRemaining = 1;
-      const drainedFake = await verifyApiKey('fake_key', verifyUrl);
-      assert.equal(drainedFake.ok, false);
-      assert.equal(drainedFake.code, 'refused');
-
-      mode = 'no_reset_fake';
-      anonRemaining = 100;
-      const noResetFake = await verifyApiKey('fake_key', verifyUrl);
-      assert.equal(noResetFake.ok, false);
-      assert.equal(noResetFake.code, 'refused');
-
-      mode = 'nat_drop_fake';
-      anonRemaining = 500;
-      const natFake = await verifyApiKey('fake_key', verifyUrl);
-      assert.equal(natFake.ok, false);
-      assert.equal(natFake.code, 'refused');
-    } finally {
       server.close();
     }
   });
