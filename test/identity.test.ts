@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import pkg from '../package.json' with { type: 'json' };
 import {
-  APP, classifyMcpClient, identity, setMcpContext, withRunComment,
+  APP, classifyMcpClient, identity, publicUserAgent, setMcpContext, withRunComment,
 } from '../src/identity.ts';
 
 const REPO = 'https://github.com/safe-global/safe-agent-skills';
@@ -91,6 +91,8 @@ test('MCP context tags User-Agent with mcp + allowlisted client and survives exp
       assert.equal(identity('cli', false).userAgent, `${name} (+${REPO}; mcp; claude; export)`);
     });
     assert.equal(identity('cli', false).userAgent, `${name} (+${REPO}; mcp; claude)`);
+    assert.equal(publicUserAgent('cli'), `${name} (+${REPO})`);
+    assert.equal(publicUserAgent('skill'), `safe-agent-skill/1.0 (+${REPO})`);
   } finally {
     setMcpContext(false);
   }

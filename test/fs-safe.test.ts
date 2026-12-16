@@ -10,7 +10,10 @@ import { CliError } from '../src/errors.ts';
 import {
   readRegularFileSync, resolveNewOutPath, writeFileAtomicSync, writeFileExclusiveSync,
 } from '../src/fs-safe.ts';
-import { addressArg, loadKey, readPrivateKeyFile } from '../src/lib.ts';
+import {
+  addressArg, cut, fieldText, isObject, loadKey, parseJson, quote, readPrivateKeyFile,
+} from '../src/lib.ts';
+import { readText } from '../src/net.ts';
 
 const DIR = mkdtempSync(join(tmpdir(), 'safe-fs-safe-'));
 
@@ -129,4 +132,21 @@ test('addressArg, readPrivateKeyFile, and loadKey throw CliError usage (exit 2)'
   } finally {
     if (prev !== undefined) process.env.SAFE_DELEGATE_PRIVATE_KEY = prev;
   }
+});
+
+test('shared lib/net helpers validate objects, parse JSON, bound text, and read streams', async () => {
+  assert.equal(isObject({ a: 1 }), true);
+  assert.equal(isObject([1]), false);
+  assert.equal(isObject(null), false);
+  assert.equal(fieldText(42, 'none'), '42');
+  assert.equal(fieldText(undefined, 'none'), 'none');
+  assert.deepEqual(parseJson('{"ok":true}'), { ok: true });
+  assert.equal(parseJson('{bad'), undefined);
+  assert.equal(cut('short'), 'short');
+  assert.match(cut('a'.repeat(1005)), /\.\.\. \(cut, 1005 characters\)$/);
+  assert.equal(quote('hi\n"x"'), '"hi\\n\\"x\\""');
+
+  assert.equal(await readText(new Response('hello').body, 10), 'hello');
+  assert.equal(await readText(new Response('hello world').body, 5), null);
+  assert.equal(await readText(null, 5), '');
 });

@@ -53,6 +53,11 @@ function agentComments(test: boolean): string[] {
   ];
 }
 
+/** Minimal User-Agent without MCP/client tags, for third-party hosts such as public RPC nodes. */
+export function publicUserAgent(app: App): string {
+  return `${NAMES[app]} (+${REPO_URL})`;
+}
+
 /** Who calls: the User-Agent of each request and the origin fields of a proposal. */
 export function identity(app: App, test: boolean): Identity {
   const name = NAMES[app];

@@ -6,6 +6,34 @@ import { CliError } from './errors.ts';
 import { readRegularFileSync } from './fs-safe.ts';
 
 const KEY_FILE_MAX_BYTES = 16_384;
+const MAX_TEXT_CHARS = 1000;
+
+export const isObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/** A field of a service answer as String() gives it, absent for null and undefined; the
+ * callers compare the text with an expected value. */
+export const fieldText = (value: unknown, absent: string): string =>
+  // eslint-disable-next-line @typescript-eslint/no-base-to-string -- unchecked service JSON
+  String(value ?? absent);
+
+export function parseJson(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+}
+
+/** Untrusted text for a message, cut to MAX_TEXT_CHARS with its full length; show formats the
+ * part that is kept. */
+export function cut(text: string, show: (part: string) => string = String): string {
+  if (text.length <= MAX_TEXT_CHARS) return show(text);
+  return `${show(text.slice(0, MAX_TEXT_CHARS))}... (cut, ${text.length} characters)`;
+}
+
+/** Untrusted text on one line: cut as by cut(), with the kept part quoted as JSON. */
+export const quote = (text: string) => cut(text, JSON.stringify);
 
 /** True when node runs this module as its script; import.meta.main is missing before 24.2. */
 export function isEntry(moduleUrl: string): boolean {
