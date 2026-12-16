@@ -1,5 +1,5 @@
 import {
-  existsSync, mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync, writeFileSync,
+  chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync, writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -153,17 +153,42 @@ test('resolveOpBinary rejects node_modules/.bin/op and cwd/op; execOnePasswordCr
     const project = join(dir, 'proj');
     const nmBin = join(project, 'node_modules', '.bin');
     const safeBin = join(dir, 'trusted-bin');
-    mkdirSync(nmBin, { recursive: true, mode: 0o700 });
-    mkdirSync(safeBin, { recursive: true, mode: 0o700 });
+    const fakeHome = join(dir, 'home');
+    const homeLocalBin = join(fakeHome, '.local', 'bin');
+    const groupWritableBin = join(dir, 'group-writable');
+    for (const d of [nmBin, safeBin, homeLocalBin, groupWritableBin]) {
+      mkdirSync(d, { recursive: true, mode: 0o755 });
+      chmodSync(d, 0o755);
+    }
+    chmodSync(groupWritableBin, 0o775);
     const fakeOp = join(nmBin, 'op');
-    writeFileSync(fakeOp, '#!/bin/sh\necho hijacked\n', { mode: 0o700 });
     const cwdOp = join(project, 'op');
-    writeFileSync(cwdOp, '#!/bin/sh\necho cwd\n', { mode: 0o700 });
     const goodOp = join(safeBin, 'op');
-    writeFileSync(goodOp, '#!/bin/sh\necho ok\n', { mode: 0o700 });
+    const homeOp = join(homeLocalBin, 'op');
+    const gwOp = join(groupWritableBin, 'op');
+    for (const bin of [fakeOp, cwdOp, goodOp, homeOp, gwOp]) {
+      writeFileSync(bin, '#!/bin/sh\necho ok\n', { mode: 0o755 });
+      chmodSync(bin, 0o755);
+    }
 
-    const resolved = resolveOpBinary(`${nmBin}:${project}:${safeBin}`, project);
-    assert.ok(!resolved.includes('node_modules') && !resolved.startsWith(project));
+    assert.equal(resolveOpBinary(`${nmBin}:${project}:${safeBin}`, project, fakeHome, []), goodOp);
+    assert.equal(resolveOpBinary('', '/', fakeHome, [goodOp]), goodOp);
+    assert.equal(resolveOpBinary('', safeBin, fakeHome, [goodOp]), goodOp);
+    assert.equal(resolveOpBinary(homeLocalBin, fakeHome, fakeHome, []), homeOp);
+    assert.equal(resolveOpBinary(homeLocalBin, '/', fakeHome, []), homeOp);
+
+    assert.throws(
+      () => resolveOpBinary(groupWritableBin, project, fakeHome, []),
+      /refusing untrusted 1Password CLI.*parent directory is group- or world-writable/,
+    );
+    assert.throws(
+      () => resolveOpBinary(nmBin, project, fakeHome, []),
+      /refusing untrusted 1Password CLI.*node_modules/,
+    );
+    assert.throws(
+      () => resolveOpBinary('', project, fakeHome, []),
+      /1Password CLI \(op\) is not installed/,
+    );
 
     const enoentExec: ExecRunner = () => {
       throw Object.assign(new Error('not found'), { code: 'ENOENT' });

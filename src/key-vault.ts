@@ -1,7 +1,8 @@
 import { execFileSync } from 'node:child_process';
 import { createCipheriv, createDecipheriv, randomBytes, scryptSync } from 'node:crypto';
-import { closeSync, constants, fstatSync, fsyncSync, mkdirSync, openSync, realpathSync,
-  statSync, unlinkSync, writeSync } from 'node:fs';
+import { closeSync, constants, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync,
+  realpathSync, statSync, unlinkSync, writeSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { delimiter, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { addAbortSignal } from 'node:stream';
 import { getAddress, isAddress } from 'viem';
@@ -216,32 +217,100 @@ function isInsideDir(target: string, dir: string): boolean {
   return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
 }
 
-function isSafePath(target: string, cwd: string): boolean {
-  return isAbsolute(target) && !target.split(sep).includes('node_modules') &&
-    !isInsideDir(target, cwd);
+function realOrRaw(path: string): string {
+  try { return realpathSync(path); } catch { return path; }
 }
 
-function isTrustedExecutable(candidate: string, cwd: string): boolean {
-  if (!isSafePath(candidate, cwd)) return false;
+function checkPathSafety(
+  target: string, cwd: string, allowCwd: boolean, prefix: string,
+): string | null {
+  if (!isAbsolute(target)) return `${prefix} is not an absolute path`;
+  if (target.split(sep).includes('node_modules')) return `${prefix} is inside node_modules`;
+  if (!allowCwd && isInsideDir(target, cwd)) {
+    return `${prefix} is inside the current working directory`;
+  }
+  return null;
+}
+
+type OpCandidateCheck =
+  | { status: 'ok' }
+  | { status: 'missing' }
+  | { status: 'rejected'; reason: string };
+
+function checkResolvedTarget(
+  real: string, resolvedCwd: string, allowCwd: boolean,
+): OpCandidateCheck {
+  const realErr = checkPathSafety(real, resolvedCwd, allowCwd, 'resolved target');
+  if (realErr !== null) return { status: 'rejected', reason: realErr };
+  if ((statSync(dirname(real)).mode & 0o022) !== 0) {
+    return { status: 'rejected', reason: 'resolved target directory is group- or world-writable' };
+  }
+  const st = statSync(real);
+  if (!st.isFile()) return { status: 'missing' };
+  if ((st.mode & 0o111) === 0) return { status: 'rejected', reason: 'binary is not executable' };
+  if ((st.mode & 0o022) !== 0) {
+    return { status: 'rejected', reason: 'binary is group- or world-writable' };
+  }
+  return { status: 'ok' };
+}
+
+function inspectOpCandidate(
+  candidate: string, resolvedCwd: string, allowCwd: boolean,
+): OpCandidateCheck {
   try {
-    if ((statSync(dirname(candidate)).mode & 0o022) !== 0) return false;
-    const real = realpathSync(candidate);
-    if (!isSafePath(real, cwd)) return false;
-    const st = statSync(real);
-    return st.isFile() && (st.mode & 0o111) !== 0 && (st.mode & 0o022) === 0;
+    if (lstatSync(candidate).isDirectory()) return { status: 'missing' };
   } catch {
-    return false;
+    return { status: 'missing' };
+  }
+  const pathErr = checkPathSafety(candidate, resolvedCwd, allowCwd, 'path');
+  if (pathErr !== null) return { status: 'rejected', reason: pathErr };
+  try {
+    if ((statSync(dirname(candidate)).mode & 0o022) !== 0) {
+      return { status: 'rejected', reason: 'parent directory is group- or world-writable' };
+    }
+    return checkResolvedTarget(realpathSync(candidate), resolvedCwd, allowCwd);
+  } catch {
+    return { status: 'missing' };
   }
 }
 
+function collectOpCandidates(
+  trustedPaths: readonly string[], pathEnv: string, allowPathInCwd: boolean,
+): Array<{ path: string; allowCwd: boolean }> {
+  const seen = new Set<string>();
+  const out: Array<{ path: string; allowCwd: boolean }> = [];
+  const add = (path: string, allowCwd: boolean) => {
+    if (seen.has(path)) return;
+    seen.add(path);
+    out.push({ path, allowCwd });
+  };
+  for (const path of trustedPaths) add(path, true);
+  for (const dir of pathEnv.split(delimiter)) {
+    if (dir !== '' && isAbsolute(dir)) add(join(dir, 'op'), allowPathInCwd);
+  }
+  return out;
+}
+
 /** Resolves the 1Password CLI binary from trusted absolute locations, never node_modules/.bin. */
-export function resolveOpBinary(pathEnv = process.env.PATH ?? '', cwd = process.cwd()): string {
-  let resolvedCwd = cwd;
-  try { resolvedCwd = realpathSync(cwd); } catch { /* keep raw cwd */ }
-  const dirs = pathEnv.split(delimiter).filter((d) => d !== '' && isAbsolute(d));
-  const candidates = [...TRUSTED_OP_PATHS, ...dirs.map((d) => join(d, 'op'))];
-  for (const candidate of candidates) {
-    if (isTrustedExecutable(candidate, resolvedCwd)) return candidate;
+export function resolveOpBinary(
+  pathEnv = process.env.PATH ?? '',
+  cwd = process.cwd(),
+  homeDir = homedir(),
+  trustedPaths: readonly string[] = TRUSTED_OP_PATHS,
+): string {
+  const resolvedCwd = realOrRaw(cwd);
+  const allowPathInCwd = resolvedCwd === '/' || resolvedCwd === realOrRaw(homeDir);
+  const candidates = collectOpCandidates(trustedPaths, pathEnv, allowPathInCwd);
+  let firstRejected: { path: string; reason: string } | null = null;
+  for (const { path, allowCwd } of candidates) {
+    const check = inspectOpCandidate(path, resolvedCwd, allowCwd);
+    if (check.status === 'ok') return path;
+    if (check.status === 'rejected' && firstRejected === null) {
+      firstRejected = { path, reason: check.reason };
+    }
+  }
+  if (firstRejected !== null) {
+    throw usage(`refusing untrusted 1Password CLI at ${firstRejected.path}: ${firstRejected.reason}`);
   }
   throw usage(OP_NOT_INSTALLED);
 }
