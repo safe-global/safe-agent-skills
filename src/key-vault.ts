@@ -1,9 +1,9 @@
 import { execFileSync } from 'node:child_process';
 import { createCipheriv, createDecipheriv, randomBytes, scryptSync } from 'node:crypto';
-import { closeSync, constants, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync,
+import { accessSync, closeSync, constants, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync,
   realpathSync, statSync, unlinkSync, writeSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { delimiter, dirname, isAbsolute, join, relative, sep } from 'node:path';
+import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { addAbortSignal } from 'node:stream';
 import { getAddress, isAddress } from 'viem';
 import type { Address, Hex } from 'viem';
@@ -214,11 +214,11 @@ export function validateKeychainName(name: string): string {
 
 function isInsideDir(target: string, dir: string): boolean {
   const rel = relative(dir, target);
-  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
+  return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
 }
 
 function realOrRaw(path: string): string {
-  try { return realpathSync(path); } catch { return path; }
+  try { return realpathSync(path); } catch { return resolve(path); }
 }
 
 function checkPathSafety(
@@ -240,16 +240,20 @@ type OpCandidateCheck =
 function checkResolvedTarget(
   real: string, resolvedCwd: string, allowCwd: boolean,
 ): OpCandidateCheck {
-  const realErr = checkPathSafety(real, resolvedCwd, allowCwd, 'resolved target');
-  if (realErr !== null) return { status: 'rejected', reason: realErr };
-  if ((statSync(dirname(real)).mode & 0o022) !== 0) {
-    return { status: 'rejected', reason: 'resolved target directory is group- or world-writable' };
-  }
   const st = statSync(real);
   if (!st.isFile()) return { status: 'missing' };
-  if ((st.mode & 0o111) === 0) return { status: 'rejected', reason: 'binary is not executable' };
-  if ((st.mode & 0o022) !== 0) {
-    return { status: 'rejected', reason: 'binary is group- or world-writable' };
+  const realErr = checkPathSafety(real, resolvedCwd, allowCwd, 'resolved target');
+  if (realErr !== null) return { status: 'rejected', reason: realErr };
+  if ((statSync(dirname(real)).mode & 0o002) !== 0) {
+    return { status: 'rejected', reason: 'resolved target directory is world-writable' };
+  }
+  if ((st.mode & 0o002) !== 0) {
+    return { status: 'rejected', reason: 'binary is world-writable' };
+  }
+  try {
+    accessSync(real, constants.X_OK);
+  } catch {
+    return { status: 'rejected', reason: 'binary is not executable' };
   }
   return { status: 'ok' };
 }
@@ -265,8 +269,13 @@ function inspectOpCandidate(
   const pathErr = checkPathSafety(candidate, resolvedCwd, allowCwd, 'path');
   if (pathErr !== null) return { status: 'rejected', reason: pathErr };
   try {
-    if ((statSync(dirname(candidate)).mode & 0o022) !== 0) {
-      return { status: 'rejected', reason: 'parent directory is group- or world-writable' };
+    const realParent = realpathSync(dirname(candidate));
+    const parentErr = checkPathSafety(
+      join(realParent, basename(candidate)), resolvedCwd, allowCwd, 'path',
+    );
+    if (parentErr !== null) return { status: 'rejected', reason: parentErr };
+    if ((statSync(realParent).mode & 0o002) !== 0) {
+      return { status: 'rejected', reason: 'parent directory is world-writable' };
     }
     return checkResolvedTarget(realpathSync(candidate), resolvedCwd, allowCwd);
   } catch {
@@ -299,7 +308,8 @@ export function resolveOpBinary(
   trustedPaths: readonly string[] = TRUSTED_OP_PATHS,
 ): string {
   const resolvedCwd = realOrRaw(cwd);
-  const allowPathInCwd = resolvedCwd === '/' || resolvedCwd === realOrRaw(homeDir);
+  const resolvedHome = realOrRaw(homeDir);
+  const allowPathInCwd = resolvedCwd === '/' || isInsideDir(resolvedHome, resolvedCwd);
   const candidates = collectOpCandidates(trustedPaths, pathEnv, allowPathInCwd);
   let firstRejected: { path: string; reason: string } | null = null;
   for (const { path, allowCwd } of candidates) {
@@ -332,10 +342,10 @@ export function execOnePasswordRead(
 /** Creates a 1Password item via stdin JSON template (secret never in argv). */
 export function execOnePasswordCreate(
   vault: string, template: Record<string, unknown>, exec: ExecRunner = defaultExec, opBin?: string,
-): void {
+): string {
   const bin = opBin ?? (exec === defaultExec ? resolveOpBinary() : '/usr/local/bin/op');
   try {
-    exec(bin, ['item', 'create', '--vault', vault, '--format', 'json', '-'],
+    return exec(bin, ['item', 'create', '--vault', vault, '--format', 'json', '-'],
       JSON.stringify(template));
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw usage(OP_NOT_INSTALLED);

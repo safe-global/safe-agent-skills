@@ -152,38 +152,72 @@ test('resolveOpBinary rejects node_modules/.bin/op and cwd/op; execOnePasswordCr
   try {
     const project = join(dir, 'proj');
     const nmBin = join(project, 'node_modules', '.bin');
+    const dotDotBin = join(project, '..bin');
     const safeBin = join(dir, 'trusted-bin');
     const fakeHome = join(dir, 'home');
     const homeLocalBin = join(fakeHome, '.local', 'bin');
     const groupWritableBin = join(dir, 'group-writable');
-    for (const d of [nmBin, safeBin, homeLocalBin, groupWritableBin]) {
+    const worldWritableBin = join(dir, 'world-writable');
+    const dirLinkBin = join(dir, 'dir-link-bin');
+    const nestedDir = join(worldWritableBin, 'subdir');
+    for (const d of [
+      nmBin, dotDotBin, safeBin, homeLocalBin, groupWritableBin, worldWritableBin, dirLinkBin,
+      nestedDir,
+    ]) {
       mkdirSync(d, { recursive: true, mode: 0o755 });
       chmodSync(d, 0o755);
     }
     chmodSync(groupWritableBin, 0o775);
+    chmodSync(worldWritableBin, 0o777);
     const fakeOp = join(nmBin, 'op');
     const cwdOp = join(project, 'op');
+    const dotDotOp = join(dotDotBin, 'op');
     const goodOp = join(safeBin, 'op');
     const homeOp = join(homeLocalBin, 'op');
     const gwOp = join(groupWritableBin, 'op');
-    for (const bin of [fakeOp, cwdOp, goodOp, homeOp, gwOp]) {
+    const wwOp = join(worldWritableBin, 'op');
+    for (const bin of [fakeOp, cwdOp, dotDotOp, goodOp, homeOp, gwOp, wwOp]) {
       writeFileSync(bin, '#!/bin/sh\necho ok\n', { mode: 0o755 });
       chmodSync(bin, 0o755);
     }
+    chmodSync(gwOp, 0o775);
+    // Symlinked alias to project containing a symlinked op -> goodOp (macOS /tmp -> /private/tmp case).
+    const projectAlias = join(dir, 'proj-alias');
+    symlinkSync(project, projectAlias);
+    const cwdSymlinkDir = join(project, 'sub');
+    mkdirSync(cwdSymlinkDir, { mode: 0o755 });
+    symlinkSync(goodOp, join(cwdSymlinkDir, 'op'));
+    // Symlink to a directory inside a world-writable dir must be treated as missing, not rejected.
+    symlinkSync(nestedDir, join(dirLinkBin, 'op'));
 
     assert.equal(resolveOpBinary(`${nmBin}:${project}:${safeBin}`, project, fakeHome, []), goodOp);
     assert.equal(resolveOpBinary('', '/', fakeHome, [goodOp]), goodOp);
     assert.equal(resolveOpBinary('', safeBin, fakeHome, [goodOp]), goodOp);
     assert.equal(resolveOpBinary(homeLocalBin, fakeHome, fakeHome, []), homeOp);
     assert.equal(resolveOpBinary(homeLocalBin, '/', fakeHome, []), homeOp);
+    assert.equal(resolveOpBinary(homeLocalBin, dir, fakeHome, []), homeOp);
+    // Standard macOS Homebrew (/opt/homebrew/bin) & Linux umask 0002 (~/.local/bin) are 0o775.
+    assert.equal(resolveOpBinary(groupWritableBin, project, fakeHome, []), gwOp);
 
     assert.throws(
-      () => resolveOpBinary(groupWritableBin, project, fakeHome, []),
-      /refusing untrusted 1Password CLI.*parent directory is group- or world-writable/,
+      () => resolveOpBinary(worldWritableBin, project, fakeHome, []),
+      /refusing untrusted 1Password CLI.*parent directory is world-writable/,
+    );
+    assert.throws(
+      () => resolveOpBinary(dotDotBin, project, fakeHome, []),
+      /refusing untrusted 1Password CLI.*inside the current working directory/,
+    );
+    assert.throws(
+      () => resolveOpBinary(join(projectAlias, 'sub'), project, fakeHome, []),
+      /refusing untrusted 1Password CLI.*inside the current working directory/,
     );
     assert.throws(
       () => resolveOpBinary(nmBin, project, fakeHome, []),
       /refusing untrusted 1Password CLI.*node_modules/,
+    );
+    assert.throws(
+      () => resolveOpBinary(dirLinkBin, project, fakeHome, []),
+      /1Password CLI \(op\) is not installed/,
     );
     assert.throws(
       () => resolveOpBinary('', project, fakeHome, []),
