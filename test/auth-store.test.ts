@@ -165,22 +165,21 @@ test('auth-store validates before network, strips excess fields, cleans corrupt 
           && !err.message.includes('--key-ref'),
       );
 
-      // 3. Legacy api-key-source.json fallback and shadowing by auth.json.
+      // 3. In-process cache hits for stable exec runner and invalidates on chmod/rewrite/XDG/clear.
       clearApiKeySource();
-      const legacyFile = join(dirname(configPath()), 'api-key-source.json');
-      mkdirSync(dirname(legacyFile), { recursive: true, mode: 0o700 });
-      writeFileSync(
-        legacyFile,
-        `${JSON.stringify({ backend: 'onepassword', ref: 'op://Vault/Legacy/api_key' })}\n`,
-        { mode: 0o600 },
-      );
-      assert.deepEqual(authSourceInfo(), {
-        source: 'onepassword', target: 'op://Vault/Legacy/api_key',
-      });
-      saveAuthPointer({ backend: 'keychain', account: 'primary' });
-      assert.deepEqual(authSourceInfo(), {
-        source: 'keychain', target: 'safe-cli-api-key/primary',
-      });
+      saveAuthPointer({ backend: 'onepassword', ref: 'op://Vault/Item/api_key' });
+      let readCalls = 0;
+      const stableExec = () => { readCalls += 1; return `cached_secret_${readCalls}\n`; };
+      assert.equal(readStoredApiKey(stableExec), 'cached_secret_1');
+      assert.equal(readStoredApiKey(stableExec), 'cached_secret_1');
+      assert.equal(readCalls, 1);
+      chmodSync(authFile, 0o644);
+      assert.throws(() => readStoredApiKey(stableExec), /open to other users/);
+      chmodSync(authFile, 0o600);
+      saveAuthPointer({ backend: 'onepassword', ref: 'op://Vault/Item2/api_key' });
+      assert.equal(readStoredApiKey(stableExec), 'cached_secret_2');
+      assert.equal(readCalls, 2);
+      clearApiKeySource();
 
       // 4. verifyAndStoreApiKey rejects invalid local constraints before any HTTP request.
       let hits = 0;
@@ -215,13 +214,63 @@ test('auth-store validates before network, strips excess fields, cleans corrupt 
         assert.equal(hugeKey.ok, false);
         assert.equal(hits, 0);
 
-        // 5. storeInOnePassword uses returned unique item id when present.
+        // 5. storeInOnePassword uses returned unique item id and edits in place on rotation.
+        const opCalls: string[][] = [];
+        const opExec = (_bin: string, args: string[]) => {
+          opCalls.push(args);
+          return args[1] === 'create' ? JSON.stringify({ id: 'item_abc123' }) : '{}';
+        };
         const opWithId = await verifyAndStoreApiKey(
           { apiKey: 'live_key', storage: 'onepassword', target: 'Private/Safe API' },
-          { verifyUrl, exec: () => JSON.stringify({ id: 'item_abc123' }) },
+          { verifyUrl, exec: opExec },
         );
         assert.equal(opWithId.ok, true);
         assert.equal(opWithId.result.target, 'op://Private/item_abc123/api_key');
+        const opRotate = await verifyAndStoreApiKey(
+          { apiKey: 'live_key', storage: 'onepassword', target: 'Private/Safe API' },
+          { verifyUrl, exec: opExec },
+        );
+        assert.equal(opRotate.ok, true);
+        assert.equal(opRotate.result.target, 'op://Private/item_abc123/api_key');
+        assert.equal(opCalls.filter((a) => a[1] === 'create').length, 1);
+        assert.equal(opCalls.filter((a) => a[1] === 'edit' && a[2] === 'item_abc123').length, 1);
+
+        // 5b. Keychain/1Password timeout preserves server_error + outcomeUnknown (vs usage).
+        const timeoutRes = await verifyAndStoreApiKey(
+          { apiKey: 'live_key', storage: 'keychain', target: 'prod' },
+          {
+            verifyUrl, platform: 'darwin',
+            exec: () => { throw Object.assign(new Error('ETIMEDOUT'), { code: 'ETIMEDOUT' }); },
+          },
+        );
+        assert.equal(timeoutRes.ok, false);
+        assert.equal(timeoutRes.code, 'server_error');
+        assert.equal(timeoutRes.outcomeUnknown, true);
+        assert.equal(linuxKc.code, 'usage');
+        assert.equal(linuxKc.outcomeUnknown, undefined);
+
+        // 5c. Pointer write failure after op item create rolls back via op item delete.
+        clearApiKeySource();
+        const rbCalls: string[][] = [];
+        const authPath = join(dirname(configPath()), 'auth.json');
+        mkdirSync(authPath, { recursive: true, mode: 0o700 });
+        try {
+          const failedPtr = await verifyAndStoreApiKey(
+            { apiKey: 'live_key', storage: 'onepassword', target: 'Private/Rollback Test' },
+            {
+              verifyUrl,
+              exec: (_bin, args) => {
+                rbCalls.push(args);
+                return args[1] === 'create' ? JSON.stringify({ id: 'item_rb1' }) : '';
+              },
+            },
+          );
+          assert.equal(failedPtr.ok, false);
+          assert.equal(failedPtr.code, 'usage');
+          assert.ok(rbCalls.some((a) => a[1] === 'delete' && a[2] === 'item_rb1'));
+        } finally {
+          rmSync(authPath, { recursive: true, force: true });
+        }
 
         // 6. Corrupt or 0644 config.json is cleaned up when migrating to keychain.
         writeFileSync(
@@ -253,4 +302,53 @@ test('auth-store validates before network, strips excess fields, cleans corrupt 
         server.close();
       }
     });
+  });
+
+test('verifyApiKey detects anonymous-bucket fallback and honors SAFE_AGENT_SKILL_TEST',
+  async () => {
+    let anonRemaining = 900;
+    let lastUa = '';
+    const server = createServer((req, res) => {
+      lastUa = String(req.headers['user-agent'] ?? '');
+      if (req.headers.authorization === 'Bearer real_key') {
+        res.writeHead(200, {
+          'Content-Type': 'application/json',
+          'x-ratelimit-limit': '5000',
+          'x-ratelimit-remaining': '4999',
+          'x-ratelimit-reset': '2500000',
+        });
+        res.end('{}');
+        return;
+      }
+      // Gateway treats both missing and unknown keys as shared anonymous IP bucket.
+      anonRemaining -= 1;
+      res.writeHead(200, {
+        'Content-Type': 'application/json',
+        'x-ratelimit-limit': '5000',
+        'x-ratelimit-remaining': String(anonRemaining),
+        'x-ratelimit-reset': '1363500',
+      });
+      res.end('{}');
+    });
+    await new Promise<void>((r) => { server.listen(0, '127.0.0.1', r); });
+    const { port } = server.address() as AddressInfo;
+    const verifyUrl = `http://127.0.0.1:${port}/api/v1/about/`;
+    const prevTest = process.env.SAFE_AGENT_SKILL_TEST;
+    try {
+      process.env.SAFE_AGENT_SKILL_TEST = '1';
+      const fake = await verifyApiKey('mistyped_key', verifyUrl);
+      assert.equal(fake.ok, false);
+      assert.equal(fake.code, 'refused');
+      assert.match(fake.error, /anonymous traffic/);
+      assert.match(lastUa, /; test\)$/);
+
+      const real = await verifyApiKey('real_key', verifyUrl);
+      assert.deepEqual(real, {
+        ok: true, quota: { limit: 5000, remaining: 4999, resetInSeconds: 2500000 },
+      });
+    } finally {
+      if (prevTest === undefined) delete process.env.SAFE_AGENT_SKILL_TEST;
+      else process.env.SAFE_AGENT_SKILL_TEST = prevTest;
+      server.close();
+    }
   });
