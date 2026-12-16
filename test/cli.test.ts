@@ -254,6 +254,31 @@ test('Ctrl-C at a terminal prompt means no', async () => {
   assert.equal(await answer, false);
 });
 
+test('ask drains buffered typeahead typed before the confirmation prompt', async () => {
+  const output = Object.assign(new PassThrough(), { isTTY: true, columns: 80 });
+  const input = new PassThrough();
+  input.write('y\n');
+  const answer = ask('Proceed? [y/N] ', input, output);
+  input.write('n\n');
+  assert.equal(await answer, false);
+});
+
+test('main upgrades exit-2 CliError to exit-5 server_error after ctx.markWritten()', async () => {
+  const cmd: Command = {
+    name: 'mutate', writes: true, summary: 'Mutates remote state.', options: {},
+    run(_values, ctx) {
+      ctx.markWritten?.();
+      return Promise.reject(new CliError('refused', 'remote write timed out'));
+    },
+  };
+  const res = await call(['mutate', '--yes', '--json'], false, [cmd]);
+  assert.equal(res.code, 5);
+  const parsed = JSON.parse(res.stdout) as { ok: boolean; error: { code: string; message: string } };
+  assert.equal(parsed.ok, false);
+  assert.equal(parsed.error.code, 'server_error');
+  assert.match(parsed.error.message, /outcome unknown after write/);
+});
+
 test('a hidden answer: raw mode, not echoed; shown: echoed; Ctrl-C or the end give null',
   async () => {
     for (const hidden of [true, false]) {
@@ -265,7 +290,7 @@ test('a hidden answer: raw mode, not echoed; shown: echoed; Ctrl-C or the end gi
         setRawMode: (mode: boolean) => modes.push(mode) && input });
       const answer = prompt('Key: ', input, output, hidden);
       input.end(' s3cr3t-key \r');
-      assert.equal(await answer, 's3cr3t-key');
+      assert.equal(await answer, hidden ? ' s3cr3t-key ' : 's3cr3t-key');
       const text = stripVTControlCharacters(screen);
       assert.deepEqual([text.slice(0, 5), text.includes('s3cr3t')], ['Key: ', !hidden], screen);
       // Raw mode; readline echoes into the muted screen. The raw output must not hold the key.

@@ -15,7 +15,7 @@ export type Option = { type: 'string' | 'boolean'; description: string;
 export type Io = { out(text: string): void; err(text: string): void; isTTY: boolean;
   confirm(question: string): Promise<boolean>;
   answer?: (question: string, hidden: boolean) => Promise<string | null> };
-export type Context = { io: Io; json: boolean; yes: boolean };
+export type Context = { io: Io; json: boolean; yes: boolean; markWritten?: () => void };
 export type Values = Record<string, string | boolean | string[] | boolean[] | undefined>;
 /** text: one element per line; in an element main() shows \n and \t as escapes. */
 export type Result = { data: unknown; text: string[] };
@@ -232,7 +232,9 @@ function escapedIo(io: Io): Io {
     answer: answer && ((question, hidden) => answer(escapeLine(question), hidden)) };
 }
 
-async function dispatch(argv: string[], commands: Command[], io: Io, json: boolean) {
+async function dispatch(
+  argv: string[], commands: Command[], io: Io, json: boolean, markWritten: () => void,
+) {
   const words = leadingWords(argv);
   if (words.length === 0) return topLevel(argv, commands);
   const command = find(words, commands);
@@ -250,7 +252,7 @@ async function dispatch(argv: string[], commands: Command[], io: Io, json: boole
   defaultSafe(command, values, commandIo);
   checkRequired(command, values);
   checkWrite(command, values, io, json);
-  return command.run(values, { io: commandIo, json, yes: values.yes === true });
+  return command.run(values, { io: commandIo, json, yes: values.yes === true, markWritten });
 }
 
 /**
@@ -274,13 +276,17 @@ function asCliError(error: unknown): CliError {
  */
 export async function main(argv: string[], commands: Command[], io: Io): Promise<number> {
   const json = argv.some((arg) => arg === '--json' || arg.startsWith('--json='));
+  let written = false;
   try {
-    const result = await dispatch(argv, commands, io, json);
+    const result = await dispatch(argv, commands, io, json, () => { written = true; });
     if (json) io.out(`${stringify({ ok: true, data: result.data ?? null })}\n`);
     else if (result.text.length > 0) io.out(`${result.text.map(escapeLine).join('\n')}\n`);
     return 0;
   } catch (error) {
-    const e = asCliError(error);
+    const raw = asCliError(error);
+    const e = written && EXIT[raw.code] === 2
+      ? new CliError('server_error', `${raw.message} (outcome unknown after write)`)
+      : raw;
     const errObj = {
       code: e.code,
       message: e.message,
@@ -303,10 +309,33 @@ export const COMMANDS: Command[] = [{
   },
 }];
 
-/** Asks on output and reads one line; hidden: the typed text is not echoed. The end of the
+const TYPEAHEAD_FLUSH_MS = 20;
+
+/** Discards buffered typeahead so text typed or pasted before a prompt cannot answer it. */
+async function drainInput(input: NodeJS.ReadableStream): Promise<void> {
+  while (input.read() !== null) { /* discard buffered chunks */ }
+  const tty = input as Partial<NodeJS.ReadStream> & { fd?: unknown };
+  if (tty.isTTY !== true || typeof tty.fd !== 'number' || typeof tty.setRawMode !== 'function') {
+    return;
+  }
+  const discard = () => { /* drop kernel-buffered TTY typeahead */ };
+  tty.setRawMode(true);
+  input.on('data', discard);
+  input.resume();
+  try {
+    await new Promise<void>((resolve) => { setTimeout(resolve, TYPEAHEAD_FLUSH_MS); });
+  } finally {
+    input.off('data', discard);
+    input.pause();
+    tty.setRawMode(false);
+  }
+}
+
+/** Asks on output and reads one line; hidden: not echoed and spaces preserved. The end of the
  * input and Ctrl-C give null. */
 export async function prompt(question: string, input: NodeJS.ReadableStream,
   output: NodeJS.WritableStream, hidden: boolean): Promise<string | null> {
+  await drainInput(input);
   // Hidden: readline echoes the keys itself in terminal mode, into a screen muted after the
   // question.
   let muted = false;
@@ -319,11 +348,12 @@ export async function prompt(question: string, input: NodeJS.ReadableStream,
   const { promise, resolve } = Promise.withResolvers<string | null>();
   rl.once('close', () => { resolve(null); });
   rl.once('SIGINT', () => { rl.close(); });
-  // ponytail: Node has no tcflush, so a line typed before the question counts as the answer.
   rl.question(question, resolve);
   muted = true;
   try {
-    return (await promise)?.trim() ?? null;
+    const raw = await promise;
+    if (raw === null) return null;
+    return hidden ? raw : raw.trim();
   } finally {
     rl.close();
     if (hidden) output.write('\n');
