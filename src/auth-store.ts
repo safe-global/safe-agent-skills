@@ -50,7 +50,7 @@ const BACKENDS = new Set<ApiKeyBackend>(['keychain', 'onepassword', 'config']);
 let cachedKey:
   {
     path: string; mtimeMs: number; ino: number; size: number;
-    platform: string; exec: ExecRunner; expiresAt: number; key: string;
+    platform: string; exec: ExecRunner; opBin: string | undefined; expiresAt: number; key: string;
   }
   | undefined;
 
@@ -161,7 +161,9 @@ function readApiKeySource(): { source: ApiKeySource; path: string; mtimeMs: numb
   return { source: parseSource(path, read.value.text), path, mtimeMs: read.value.mtimeMs };
 }
 
-function loadKeyFromSource(source: ApiKeySource, exec: ExecRunner, platform: string): string {
+function loadKeyFromSource(
+  source: ApiKeySource, exec: ExecRunner, platform: string, opBin?: string,
+): string {
   if (source.backend === 'keychain') {
     const key = readKeychainSecret({
       service: API_KEY_KEYCHAIN_SERVICE, account: source.account, label: 'API key',
@@ -171,7 +173,7 @@ function loadKeyFromSource(source: ApiKeySource, exec: ExecRunner, platform: str
     if (!TOKEN_RE.test(key)) throw refused('stored Keychain API key is not a valid bearer token');
     return key;
   }
-  const key = execOnePasswordRead(source.ref, exec);
+  const key = execOnePasswordRead(source.ref, exec, undefined, opBin);
   if (!TOKEN_RE.test(key)) throw refused('stored 1Password API key is not a valid bearer token');
   return key;
 }
@@ -186,30 +188,34 @@ function isCacheFileValid(path: string, mtimeMs: number, ino: number, size: numb
   }
 }
 
-function cachedApiKeyHit(exec: ExecRunner, platform: string): string | undefined {
+function cachedApiKeyHit(
+  exec: ExecRunner, platform: string, opBin: string | undefined,
+): string | undefined {
   if (cachedKey === undefined || Date.now() >= cachedKey.expiresAt) return undefined;
   if (cachedKey.path !== authPointerPath()) return undefined;
-  if (cachedKey.exec !== exec || cachedKey.platform !== platform) return undefined;
+  if (cachedKey.exec !== exec || cachedKey.platform !== platform || cachedKey.opBin !== opBin) {
+    return undefined;
+  }
   return isCacheFileValid(cachedKey.path, cachedKey.mtimeMs, cachedKey.ino, cachedKey.size)
     ? cachedKey.key : undefined;
 }
 
 /** Reads the Safe API key from auth.json (Keychain or 1Password) when configured. */
 export function readStoredApiKey(
-  exec: ExecRunner = defaultExec, platform: string = process.platform,
+  exec: ExecRunner = defaultExec, platform: string = process.platform, opBin?: string,
 ): string | undefined {
-  const hit = cachedApiKeyHit(exec, platform);
+  const hit = cachedApiKeyHit(exec, platform, opBin);
   if (hit !== undefined) return hit;
   cachedKey = undefined;
   const entry = readApiKeySource();
   if (entry === null) return undefined;
-  const key = loadKeyFromSource(entry.source, exec, platform);
+  const key = loadKeyFromSource(entry.source, exec, platform, opBin);
   try {
     const st = lstatSync(entry.path);
     if (!st.isSymbolicLink() && st.isFile() && st.mtimeMs === entry.mtimeMs) {
       cachedKey = {
         path: entry.path, mtimeMs: entry.mtimeMs, ino: st.ino, size: st.size,
-        platform, exec, expiresAt: Date.now() + KEY_CACHE_TTL_MS, key,
+        platform, exec, opBin, expiresAt: Date.now() + KEY_CACHE_TTL_MS, key,
       };
     }
   } catch { /* skip caching if pointer disappeared mid-read */ }
@@ -244,14 +250,9 @@ function existingOnePasswordItem(vault: string): { ref: string; item: string } |
   }
 }
 
-function opBinaryFor(exec: ExecRunner): string {
-  return exec === defaultExec ? resolveOpBinary() : '/usr/local/bin/op';
-}
-
 function execOnePasswordEdit(
-  vault: string, item: string, template: Record<string, unknown>, exec: ExecRunner,
+  vault: string, item: string, template: Record<string, unknown>, exec: ExecRunner, bin: string,
 ): void {
-  const bin = opBinaryFor(exec);
   try {
     exec(bin, ['item', 'edit', item, '--vault', vault, '--format', 'json'],
       JSON.stringify(template));
@@ -265,9 +266,8 @@ function execOnePasswordEdit(
 }
 
 function fetchOnePasswordItem(
-  vault: string, item: string, exec: ExecRunner,
+  vault: string, item: string, exec: ExecRunner, bin: string,
 ): Record<string, unknown> | null {
-  const bin = opBinaryFor(exec);
   try {
     const out = exec(bin, ['item', 'get', item, '--vault', vault, '--format', 'json']);
     const parsed: unknown = JSON.parse(out);
@@ -299,33 +299,34 @@ function patchOnePasswordFields(
 }
 
 function storeInOnePassword(
-  key: string, spec: string, exec: ExecRunner,
-): { ref: string; vault: string; createdId: string | null } {
+  key: string, spec: string, exec: ExecRunner, opBin?: string,
+): { ref: string; vault: string; createdId: string | null; opBin: string } {
   const { vault, title } = parseOnePasswordSpec(spec, '1Password target');
+  const bin = opBin ?? resolveOpBinary();
   cachedKey = undefined;
   const existing = existingOnePasswordItem(vault);
   if (existing !== null && existing.item !== '') {
-    const fetched = fetchOnePasswordItem(vault, existing.item, exec);
+    const fetched = fetchOnePasswordItem(vault, existing.item, exec, bin);
     if (fetched !== null && fetched.title === title) {
-      execOnePasswordEdit(vault, existing.item, patchOnePasswordFields(fetched, key), exec);
+      execOnePasswordEdit(vault, existing.item, patchOnePasswordFields(fetched, key), exec, bin);
       const canonicalId = typeof fetched.id === 'string' && OP_ID_RE.test(fetched.id)
         ? fetched.id : null;
       const ref = canonicalId !== null ? `op://${vault}/${canonicalId}/api_key` : existing.ref;
-      return { ref, vault, createdId: null };
+      return { ref, vault, createdId: null, opBin: bin };
     }
   }
   const template = {
     title, category: 'API_CREDENTIAL',
     fields: [{ id: 'api_key', label: 'api_key', type: 'CONCEALED', value: key }],
   };
-  const out = execOnePasswordCreate(vault, template, exec);
+  const out = execOnePasswordCreate(vault, template, exec, bin);
   try {
     const parsed: unknown = JSON.parse(out);
     if (isObject(parsed) && typeof parsed.id === 'string' && OP_ID_RE.test(parsed.id)) {
-      return { ref: `op://${vault}/${parsed.id}/api_key`, vault, createdId: parsed.id };
+      return { ref: `op://${vault}/${parsed.id}/api_key`, vault, createdId: parsed.id, opBin: bin };
     }
   } catch { /* fall back to vault/title ref */ }
-  return { ref: `op://${vault}/${title}/api_key`, vault, createdId: null };
+  return { ref: `op://${vault}/${title}/api_key`, vault, createdId: null, opBin: bin };
 }
 
 function stripPlaintextApiKey(
@@ -355,7 +356,7 @@ function clearPointerAfterConfigSave(): void {
 
 function writePointerAfterVaultWrite(
   source: ApiKeySource,
-  rollback?: { exec: ExecRunner; vault: string; createdId: string | null; ref: string },
+  rollback?: { exec: ExecRunner; opBin: string; vault: string; createdId: string | null; ref: string },
 ): void {
   try {
     writeApiKeySource(source);
@@ -363,7 +364,7 @@ function writePointerAfterVaultWrite(
     const msg = error instanceof Error ? error.message : String(error);
     if (rollback !== undefined && rollback.createdId !== null) {
       try {
-        rollback.exec(opBinaryFor(rollback.exec),
+        rollback.exec(rollback.opBin,
           ['item', 'delete', rollback.createdId, '--vault', rollback.vault]);
         throw error;
       } catch (rbErr) {
@@ -383,7 +384,7 @@ function writePointerAfterVaultWrite(
 }
 
 function persistApiKey(
-  sub: ParsedSubmission, exec: ExecRunner, platform: string,
+  sub: ParsedSubmission, exec: ExecRunner, platform: string, opBin?: string,
 ): { target: string; safe: Address | null } {
   const saved = configForInit();
   const existing = saved.config;
@@ -402,10 +403,10 @@ function persistApiKey(
     stripPlaintextApiKey(needsConfigRewrite, nextSafe);
     return { target: `${API_KEY_KEYCHAIN_SERVICE}/${account}`, safe: nextSafe ?? null };
   }
-  const stored = storeInOnePassword(sub.apiKey, sub.target, exec);
+  const stored = storeInOnePassword(sub.apiKey, sub.target, exec, opBin);
   writePointerAfterVaultWrite(
     { backend: 'onepassword', ref: stored.ref },
-    { exec, vault: stored.vault, createdId: stored.createdId, ref: stored.ref },
+    { exec, opBin: stored.opBin, vault: stored.vault, createdId: stored.createdId, ref: stored.ref },
   );
   stripPlaintextApiKey(needsConfigRewrite, nextSafe);
   return { target: stored.ref, safe: nextSafe ?? null };
@@ -550,7 +551,7 @@ function formatSummary(res: StoreResult): string {
 /** Validates, verifies live against Safe API, and persists an API key (never returns the key). */
 export async function verifyAndStoreApiKey(
   raw: Record<string, unknown>,
-  opts: { verifyUrl?: string; exec?: ExecRunner; platform?: string } = {},
+  opts: { verifyUrl?: string; exec?: ExecRunner; platform?: string; opBin?: string } = {},
 ): Promise<
   | { ok: true; result: StoreResult; message: string }
   | { ok: false; code: ErrorCode; error: string; outcomeUnknown?: boolean }
@@ -561,7 +562,7 @@ export async function verifyAndStoreApiKey(
   const check = await verifyApiKey(sub.apiKey, opts.verifyUrl);
   if (!check.ok) return { ok: false, code: check.code, error: check.error };
   try {
-    const saved = persistApiKey(sub, opts.exec ?? defaultExec, platform);
+    const saved = persistApiKey(sub, opts.exec ?? defaultExec, platform, opts.opBin);
     const result: StoreResult = {
       verified: true, backend: sub.storage, target: saved.target, safe: saved.safe,
       quota: check.quota,

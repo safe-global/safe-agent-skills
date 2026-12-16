@@ -19,6 +19,7 @@ import type { ExecRunner } from '../src/key-vault.ts';
 import { endpoint } from '../src/rpc.ts';
 
 const PASS = 'correct-horse-battery-staple';
+const TEST_OP = '/usr/local/bin/op';
 
 test('encryptKey and decryptKey round-trip and reject wrong passphrase or tampered AAD', () => {
   const key = generatePrivateKey();
@@ -57,11 +58,11 @@ test('1Password helpers validate refs, pass secrets on stdin only, and read keys
     if (args[0] === 'read') return `${key}\n`;
     return '{"id":"item-1"}';
   };
-  const ref = writeOnePassword('Treasury/Safe Proposer', key, addr, exec);
+  const ref = writeOnePassword('Treasury/Safe Proposer', key, addr, exec, TEST_OP);
   assert.equal(ref, 'op://Treasury/Safe Proposer/private_key');
   assert.ok(!seenCalls[0]?.args.join(' ').includes(key.slice(2)), 'secret must not be in argv');
   assert.ok(seenCalls[0]?.input?.includes(key));
-  assert.equal(readOnePassword(ref, exec), key);
+  assert.equal(readOnePassword(ref, exec, TEST_OP), key);
 });
 
 function mockKeychainExec(store: Map<string, string>): ExecRunner {
@@ -231,11 +232,11 @@ test('resolveOpBinary rejects node_modules/.bin/op and cwd/op; execOnePasswordCr
       throw Object.assign(new Error('ETIMEDOUT'), { code: 'ETIMEDOUT' });
     };
     assert.throws(
-      () => execOnePasswordCreate('Vault', { title: 't' }, enoentExec),
+      () => execOnePasswordCreate('Vault', { title: 't' }, enoentExec, TEST_OP),
       (err: unknown) => err instanceof CliError && err.code === 'usage' && err.exit === 2,
     );
     assert.throws(
-      () => execOnePasswordCreate('Vault', { title: 't' }, timeoutExec),
+      () => execOnePasswordCreate('Vault', { title: 't' }, timeoutExec, TEST_OP),
       (err: unknown) => err instanceof CliError && err.code === 'server_error' && err.exit === 5,
     );
     assert.throws(
@@ -245,7 +246,30 @@ test('resolveOpBinary rejects node_modules/.bin/op and cwd/op; execOnePasswordCr
       }),
       (err: unknown) => err instanceof CliError && err.code === 'server_error' && err.exit === 5,
     );
-    assert.equal(execOnePasswordRead('op://V/I/f', () => 'val\n'), 'val');
+    assert.equal(execOnePasswordRead('op://V/I/f', () => 'val\n', undefined, TEST_OP), 'val');
+
+    // Non-defaultExec wrapper runners without explicit opBin still run resolveOpBinary() checks.
+    let hostOp: string | null = null;
+    try { hostOp = resolveOpBinary(); } catch { hostOp = null; }
+    let seenBin: string | null = null;
+    const wrappedExec: ExecRunner = (cmd) => { seenBin = cmd; return 'ok\n'; };
+    if (hostOp === null) {
+      assert.throws(
+        () => execOnePasswordRead('op://V/I/f', wrappedExec),
+        (err: unknown) => err instanceof CliError && err.code === 'usage',
+      );
+      assert.throws(
+        () => execOnePasswordCreate('Vault', { title: 't' }, wrappedExec),
+        (err: unknown) => err instanceof CliError && err.code === 'usage',
+      );
+      assert.equal(seenBin, null);
+    } else {
+      assert.equal(execOnePasswordRead('op://V/I/f', wrappedExec), 'ok');
+      assert.equal(seenBin, hostOp);
+      seenBin = null;
+      assert.equal(execOnePasswordCreate('Vault', { title: 't' }, wrappedExec), 'ok\n');
+      assert.equal(seenBin, hostOp);
+    }
     assert.equal(
       readKeychainSecret({
         service: 'svc', account: 'acct', label: 'k', notDarwinMessage: 'mac',

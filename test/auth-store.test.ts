@@ -11,6 +11,9 @@ import {
 } from '../src/auth-store.ts';
 import { configPath, saveConfig } from '../src/config.ts';
 import { CliError } from '../src/errors.ts';
+import { resolveOpBinary } from '../src/key-vault.ts';
+
+const TEST_OP = '/usr/local/bin/op';
 
 function withTempHome<T>(fn: (dir: string) => Promise<T> | T): Promise<T> {
   const dir = mkdtempSync(join(tmpdir(), 'safe-auth-store-'));
@@ -86,13 +89,28 @@ test('auth pointer persistence rejects extra keys and chmod 644 permission regre
     );
 
     saveAuthPointer({ backend: 'onepassword', ref: 'op://Vault/Item/api_key' });
-    assert.equal(readStoredApiKey(() => 'op_secret_1\n'), 'op_secret_1');
+    assert.equal(readStoredApiKey(() => 'op_secret_1\n', undefined, TEST_OP), 'op_secret_1');
     chmodSync(authFile, 0o644);
     assert.throws(
-      () => readStoredApiKey(() => 'op_secret_1\n'),
+      () => readStoredApiKey(() => 'op_secret_1\n', undefined, TEST_OP),
       (err: unknown) => err instanceof CliError && /open to other users/.test(err.message),
     );
     chmodSync(authFile, 0o600);
+    // Custom wrapper runner without opBin must still run resolveOpBinary().
+    let hostOp: string | null = null;
+    try { hostOp = resolveOpBinary(); } catch { hostOp = null; }
+    let seenBin: string | null = null;
+    const wrapped = (cmd: string) => { seenBin = cmd; return 'op_secret_1\n'; };
+    if (hostOp === null) {
+      assert.throws(
+        () => readStoredApiKey(wrapped),
+        (err: unknown) => err instanceof CliError && err.code === 'usage',
+      );
+      assert.equal(seenBin, null);
+    } else {
+      assert.equal(readStoredApiKey(wrapped), 'op_secret_1');
+      assert.equal(seenBin, hostOp);
+    }
     clearApiKeySource();
     assert.equal(authSourceInfo(), null);
   });
@@ -128,7 +146,7 @@ test('verifyAndStoreApiKey persists to config, keychain, and 1Password and strip
 
         const op = await verifyAndStoreApiKey(
           { apiKey: 'live_key', storage: 'onepassword', target: 'Private/Safe API' },
-          { verifyUrl, exec: () => '{}' },
+          { verifyUrl, exec: () => '{}', opBin: TEST_OP },
         );
         assert.equal(op.ok, true);
         assert.equal(op.result.target, 'op://Private/Safe API/api_key');
@@ -174,14 +192,14 @@ test('auth-store validates before network, strips excess fields, cleans corrupt 
       saveAuthPointer({ backend: 'onepassword', ref: 'op://Vault/Item/api_key' });
       let readCalls = 0;
       const stableExec = () => { readCalls += 1; return `cached_secret_${readCalls}\n`; };
-      assert.equal(readStoredApiKey(stableExec), 'cached_secret_1');
-      assert.equal(readStoredApiKey(stableExec), 'cached_secret_1');
+      assert.equal(readStoredApiKey(stableExec, undefined, TEST_OP), 'cached_secret_1');
+      assert.equal(readStoredApiKey(stableExec, undefined, TEST_OP), 'cached_secret_1');
       assert.equal(readCalls, 1);
       chmodSync(authFile, 0o644);
-      assert.throws(() => readStoredApiKey(stableExec), /open to other users/);
+      assert.throws(() => readStoredApiKey(stableExec, undefined, TEST_OP), /open to other users/);
       chmodSync(authFile, 0o600);
       saveAuthPointer({ backend: 'onepassword', ref: 'op://Vault/Item2/api_key' });
-      assert.equal(readStoredApiKey(stableExec), 'cached_secret_2');
+      assert.equal(readStoredApiKey(stableExec, undefined, TEST_OP), 'cached_secret_2');
       assert.equal(readCalls, 2);
       clearApiKeySource();
 
@@ -243,14 +261,14 @@ test('auth-store validates before network, strips excess fields, cleans corrupt 
         };
         const opWithId = await verifyAndStoreApiKey(
           { apiKey: 'live_key', storage: 'onepassword', target: 'Private/Safe API' },
-          { verifyUrl, exec: opExec },
+          { verifyUrl, exec: opExec, opBin: TEST_OP },
         );
         assert.equal(opWithId.ok, true);
         assert.equal(opWithId.result.target, 'op://Private/item_abc123/api_key');
 
         const opRotate = await verifyAndStoreApiKey(
           { apiKey: 'live_key', storage: 'onepassword', target: 'Private/Safe API' },
-          { verifyUrl, exec: opExec },
+          { verifyUrl, exec: opExec, opBin: TEST_OP },
         );
         assert.equal(opRotate.ok, true);
         assert.equal(opRotate.result.target, 'op://Private/item_abc123/api_key');
@@ -266,7 +284,7 @@ test('auth-store validates before network, strips excess fields, cleans corrupt 
         // Different title in same vault creates a new item instead of overwriting "Safe API".
         const opOther = await verifyAndStoreApiKey(
           { apiKey: 'live_key', storage: 'onepassword', target: 'Private/Prod Key' },
-          { verifyUrl, exec: opExec },
+          { verifyUrl, exec: opExec, opBin: TEST_OP },
         );
         assert.equal(opOther.ok, true);
         assert.equal(opOther.result.target, 'op://Private/item_new456/api_key');
@@ -275,7 +293,7 @@ test('auth-store validates before network, strips excess fields, cleans corrupt 
         deletedItem = true;
         const opRecreate = await verifyAndStoreApiKey(
           { apiKey: 'live_key', storage: 'onepassword', target: 'Private/Prod Key' },
-          { verifyUrl, exec: opExec },
+          { verifyUrl, exec: opExec, opBin: TEST_OP },
         );
         assert.equal(opRecreate.ok, true);
 
@@ -302,7 +320,7 @@ test('auth-store validates before network, strips excess fields, cleans corrupt 
           const failedPtr = await verifyAndStoreApiKey(
             { apiKey: 'live_key', storage: 'onepassword', target: 'Private/Rollback Test' },
             {
-              verifyUrl,
+              verifyUrl, opBin: TEST_OP,
               exec: (_bin, args) => {
                 rbCalls.push(args);
                 return args[1] === 'create' ? JSON.stringify({ id: 'item_rb1' }) : '';
