@@ -1,8 +1,8 @@
 import { execFileSync } from 'node:child_process';
 import { createCipheriv, createDecipheriv, randomBytes, scryptSync } from 'node:crypto';
-import { closeSync, constants, fstatSync, fsyncSync, mkdirSync, openSync, unlinkSync,
-  writeSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { closeSync, constants, fstatSync, fsyncSync, mkdirSync, openSync, realpathSync,
+  statSync, unlinkSync, writeSync } from 'node:fs';
+import { delimiter, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { addAbortSignal } from 'node:stream';
 import { getAddress, isAddress } from 'viem';
 import type { Address, Hex } from 'viem';
@@ -10,8 +10,7 @@ import { privateKeyToAccount } from 'viem/accounts';
 import type { Context, Option, Values } from './cli.ts';
 import { CliError } from './errors.ts';
 import { writeFileExclusiveSync } from './fs-safe.ts';
-import { loadKey, readPrivateKeyFile } from './lib.ts';
-import { isObject } from './rpc.ts';
+import { isObject, loadKey, readPrivateKeyFile } from './lib.ts';
 
 export type KeystoreV1 = {
   format: 'safe-cli-keystore-v1';
@@ -51,6 +50,10 @@ const KEY_DIR_MODE = 0o700;
 const KEY_FILE_MODE = 0o600;
 const OP_NOT_INSTALLED = '1Password CLI (op) is not installed; install with: ' +
   'brew install --cask 1password-cli';
+const TRUSTED_OP_PATHS = [
+  '/opt/homebrew/bin/op', '/usr/local/bin/op', '/usr/bin/op', '/bin/op',
+  '/run/current-system/sw/bin/op',
+];
 
 export const KEY_SOURCE_OPTIONS = {
   'key-file': { type: 'string',
@@ -208,12 +211,49 @@ export function validateKeychainName(name: string): string {
   return name;
 }
 
+function isInsideDir(target: string, dir: string): boolean {
+  const rel = relative(dir, target);
+  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
+}
+
+function isSafePath(target: string, cwd: string): boolean {
+  return isAbsolute(target) && !target.split(sep).includes('node_modules') &&
+    !isInsideDir(target, cwd);
+}
+
+function isTrustedExecutable(candidate: string, cwd: string): boolean {
+  if (!isSafePath(candidate, cwd)) return false;
+  try {
+    if ((statSync(dirname(candidate)).mode & 0o022) !== 0) return false;
+    const real = realpathSync(candidate);
+    if (!isSafePath(real, cwd)) return false;
+    const st = statSync(real);
+    return st.isFile() && (st.mode & 0o111) !== 0 && (st.mode & 0o022) === 0;
+  } catch {
+    return false;
+  }
+}
+
+/** Resolves the 1Password CLI binary from trusted absolute locations, never node_modules/.bin. */
+export function resolveOpBinary(pathEnv = process.env.PATH ?? '', cwd = process.cwd()): string {
+  let resolvedCwd = cwd;
+  try { resolvedCwd = realpathSync(cwd); } catch { /* keep raw cwd */ }
+  const dirs = pathEnv.split(delimiter).filter((d) => d !== '' && isAbsolute(d));
+  const candidates = [...TRUSTED_OP_PATHS, ...dirs.map((d) => join(d, 'op'))];
+  for (const candidate of candidates) {
+    if (isTrustedExecutable(candidate, resolvedCwd)) return candidate;
+  }
+  throw usage(OP_NOT_INSTALLED);
+}
+
 /** Reads a raw secret string from 1Password via `op read --no-newline` (no shell). */
 export function execOnePasswordRead(
   ref: string, exec: ExecRunner = defaultExec, failMessage = `1Password read failed for ${ref}`,
+  opBin?: string,
 ): string {
+  const bin = opBin ?? (exec === defaultExec ? resolveOpBinary() : '/usr/local/bin/op');
   try {
-    return exec('op', ['read', '--no-newline', ref]).trim();
+    return exec(bin, ['read', '--no-newline', ref]).trim();
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw usage(OP_NOT_INSTALLED);
     throw refused(failMessage);
@@ -222,14 +262,16 @@ export function execOnePasswordRead(
 
 /** Creates a 1Password item via stdin JSON template (secret never in argv). */
 export function execOnePasswordCreate(
-  vault: string, template: Record<string, unknown>, exec: ExecRunner = defaultExec,
+  vault: string, template: Record<string, unknown>, exec: ExecRunner = defaultExec, opBin?: string,
 ): void {
+  const bin = opBin ?? (exec === defaultExec ? resolveOpBinary() : '/usr/local/bin/op');
   try {
-    exec('op', ['item', 'create', '--vault', vault, '--format', 'json', '-'],
+    exec(bin, ['item', 'create', '--vault', vault, '--format', 'json', '-'],
       JSON.stringify(template));
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw usage(OP_NOT_INSTALLED);
-    throw refused(`1Password item creation failed in vault "${vault}"`);
+    throw new CliError('server_error',
+      `1Password item creation failed in vault "${vault}" (outcome unknown)`);
   }
 }
 
@@ -253,8 +295,11 @@ export function readKeychainSecret(opts: {
 /** Writes a secret string to macOS Keychain via `security -i` stdin (secret not in argv). */
 export function writeKeychainSecret(opts: {
   service: string; account: string; secret: string; label: string; update: boolean;
-  exec?: ExecRunner;
+  exec?: ExecRunner; platform?: string;
 }): void {
+  if ((opts.platform ?? process.platform) !== 'darwin') {
+    throw usage('macOS Keychain is only available on macOS');
+  }
   const service = validateKeychainName(opts.service);
   const account = validateKeychainName(opts.account);
   if (!KEYCHAIN_SECRET_RE.test(opts.secret)) {
@@ -265,7 +310,8 @@ export function writeKeychainSecret(opts: {
   try {
     (opts.exec ?? defaultExec)('/usr/bin/security', ['-i'], cmd);
   } catch {
-    throw refused(`failed to store ${opts.label} "${account}" in macOS Keychain`);
+    throw new CliError('server_error',
+      `failed to store ${opts.label} "${account}" in macOS Keychain (outcome unknown)`);
   }
 }
 
@@ -343,6 +389,7 @@ export function writeKeychain(name: string, key: Hex, exec: ExecRunner = default
   }
   writeKeychainSecret({
     service: KEYCHAIN_SERVICE, account, secret: key, label: 'proposer key', update: false, exec,
+    platform,
   });
 }
 

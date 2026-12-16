@@ -1,14 +1,19 @@
-import { existsSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  existsSync, mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync, writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { PassThrough } from 'node:stream';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
+import { prompt } from '../src/cli.ts';
 import { CliError } from '../src/errors.ts';
 import {
-  decryptKey, encryptKey, isKeystoreJson, parseOnePasswordSpec, readKeychain, readOnePassword,
-  shredFile, validateKeychainName, validateOpRef, writeKeychain, writeKeychainSecret,
-  writeOnePassword,
+  decryptKey, defaultExec, encryptKey, execOnePasswordCreate, execOnePasswordRead, isKeystoreJson,
+  parseOnePasswordSpec, readKeychain, readKeychainSecret, readOnePassword, readPassphrase,
+  resolveOpBinary, resolveProposerKey, shredFile, validateKeychainName, validateOpRef,
+  writeEncryptedKeyFile, writeKeychain, writeKeychainSecret, writeOnePassword,
 } from '../src/key-vault.ts';
 import type { ExecRunner } from '../src/key-vault.ts';
 import { endpoint } from '../src/rpc.ts';
@@ -98,12 +103,19 @@ test('vault validators reject flag injection, unsafe keychain secrets, and scryp
   const noop: ExecRunner = () => '';
   assert.throws(() => writeKeychainSecret({
     service: 'svc', account: 'acct', secret: 'tok; evil', label: 'k', update: true, exec: noop,
+    platform: 'darwin',
   }), isUsage);
   assert.throws(() => writeKeychainSecret({
     service: 'svc', account: 'acct', secret: 'tok\nevil', label: 'k', update: true, exec: noop,
+    platform: 'darwin',
   }), isUsage);
   assert.throws(() => writeKeychainSecret({
     service: '-s', account: 'acct', secret: 'valid-token', label: 'k', update: true, exec: noop,
+    platform: 'darwin',
+  }), isUsage);
+  assert.throws(() => writeKeychainSecret({
+    service: 'svc', account: 'acct', secret: 'valid-token', label: 'k', update: true, exec: noop,
+    platform: 'linux',
   }), isUsage);
   const store = encryptKey(generatePrivateKey(), PASS, 1024);
   assert.throws(
@@ -131,6 +143,101 @@ test('shredFile wraps OS errors as usage CliError, bounds size, and unlinks regu
     shredFile(regular);
     assert.equal(existsSync(regular), false);
   } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('resolveOpBinary rejects node_modules/.bin/op and cwd/op; execOnePasswordCreate exits 5 on failure', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'safe-op-bin-'));
+  try {
+    const project = join(dir, 'proj');
+    const nmBin = join(project, 'node_modules', '.bin');
+    const safeBin = join(dir, 'trusted-bin');
+    mkdirSync(nmBin, { recursive: true, mode: 0o700 });
+    mkdirSync(safeBin, { recursive: true, mode: 0o700 });
+    const fakeOp = join(nmBin, 'op');
+    writeFileSync(fakeOp, '#!/bin/sh\necho hijacked\n', { mode: 0o700 });
+    const cwdOp = join(project, 'op');
+    writeFileSync(cwdOp, '#!/bin/sh\necho cwd\n', { mode: 0o700 });
+    const goodOp = join(safeBin, 'op');
+    writeFileSync(goodOp, '#!/bin/sh\necho ok\n', { mode: 0o700 });
+
+    const resolved = resolveOpBinary(`${nmBin}:${project}:${safeBin}`, project);
+    assert.ok(!resolved.includes('node_modules') && !resolved.startsWith(project));
+
+    const enoentExec: ExecRunner = () => {
+      throw Object.assign(new Error('not found'), { code: 'ENOENT' });
+    };
+    const timeoutExec: ExecRunner = () => {
+      throw Object.assign(new Error('ETIMEDOUT'), { code: 'ETIMEDOUT' });
+    };
+    assert.throws(
+      () => execOnePasswordCreate('Vault', { title: 't' }, enoentExec),
+      (err: unknown) => err instanceof CliError && err.code === 'usage' && err.exit === 2,
+    );
+    assert.throws(
+      () => execOnePasswordCreate('Vault', { title: 't' }, timeoutExec),
+      (err: unknown) => err instanceof CliError && err.code === 'server_error' && err.exit === 5,
+    );
+    assert.throws(
+      () => writeKeychainSecret({
+        service: 'svc', account: 'acct', secret: 'valid-token', label: 'k', update: false,
+        exec: timeoutExec, platform: 'darwin',
+      }),
+      (err: unknown) => err instanceof CliError && err.code === 'server_error' && err.exit === 5,
+    );
+    assert.equal(execOnePasswordRead('op://V/I/f', () => 'val\n'), 'val');
+    assert.equal(
+      readKeychainSecret({
+        service: 'svc', account: 'acct', label: 'k', notDarwinMessage: 'mac',
+        exec: () => 'sec\n', platform: 'darwin',
+      }),
+      'sec',
+    );
+    assert.equal(defaultExec(process.execPath, ['-e', 'process.stdout.write("hi")']), 'hi');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('readPassphrase preserves trailing spaces across TTY prompt & env; writeEncryptedKeyFile & resolveProposerKey', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'safe-ks-'));
+  const prevPass = process.env.SAFE_KEYSTORE_PASSPHRASE;
+  delete process.env.SAFE_KEYSTORE_PASSPHRASE;
+  try {
+    const spacedPass = '  correct horse battery  ';
+    const key = generatePrivateKey();
+    const store = encryptKey(key, spacedPass, 1024);
+    const outPath = join(dir, 'nested', 'proposer.json');
+    writeEncryptedKeyFile(outPath, store);
+    assert.equal(statSync(outPath).mode & 0o777, 0o600);
+    assert.throws(() => { writeEncryptedKeyFile(outPath, store); }, /never replaced/);
+
+    const input = new PassThrough();
+    const output = new PassThrough();
+    const ctx = {
+      json: false, yes: false,
+      io: {
+        out: () => {}, err: () => {}, isTTY: true,
+        confirm: () => Promise.resolve(false),
+        answer: (q: string, h: boolean) => prompt(q, input, output, h),
+      },
+    };
+    const passPromise = readPassphrase(ctx, false, false);
+    input.end(`${spacedPass}\n`);
+    const fromPrompt = await passPromise;
+    assert.equal(fromPrompt, spacedPass);
+    assert.equal(decryptKey(store, fromPrompt), key);
+
+    process.env.SAFE_KEYSTORE_PASSPHRASE = spacedPass;
+    assert.equal(await resolveProposerKey({ 'key-file': outPath }, ctx), key);
+    await assert.rejects(
+      () => resolveProposerKey({ 'key-file': outPath, 'key-ref': 'op://V/I/f' }, ctx),
+      /at most one/,
+    );
+  } finally {
+    if (prevPass === undefined) delete process.env.SAFE_KEYSTORE_PASSPHRASE;
+    else process.env.SAFE_KEYSTORE_PASSPHRASE = prevPass;
     rmSync(dir, { recursive: true, force: true });
   }
 });
