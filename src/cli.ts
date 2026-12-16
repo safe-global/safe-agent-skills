@@ -270,6 +270,15 @@ function asCliError(error: unknown): CliError {
   return new CliError('internal', `internal error: ${text}`);
 }
 
+function upgradePostWriteError(raw: CliError): CliError {
+  const baseLines = raw.lines.every((l) => l === '') ? [] : raw.lines;
+  return new CliError('server_error', [...baseLines, 'outcome unknown after write'], {
+    data: raw.data,
+    retryable: raw.retryable === true ? false : raw.retryable,
+    fixCommand: raw.fixCommand,
+  });
+}
+
 /**
  * Runs one command line and returns the exit code. With --json, stdout gets exactly one
  * JSON object, success or failure; without it, errors go to stderr.
@@ -284,11 +293,7 @@ export async function main(argv: string[], commands: Command[], io: Io): Promise
     return 0;
   } catch (error) {
     const raw = asCliError(error);
-    const e = written && EXIT[raw.code] === 2
-      ? new CliError('server_error', [...raw.lines, 'outcome unknown after write'], {
-          data: raw.data, retryable: raw.retryable, fixCommand: raw.fixCommand,
-        })
-      : raw;
+    const e = written && EXIT[raw.code] === 2 ? upgradePostWriteError(raw) : raw;
     const errObj = {
       code: e.code,
       message: e.message,

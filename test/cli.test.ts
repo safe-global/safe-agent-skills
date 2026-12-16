@@ -291,6 +291,33 @@ test('main upgrades exit-2 CliError to exit-5 server_error after ctx.markWritten
   assert.equal(textRes.code, 5);
   assert.equal(textRes.stderr, 'safe: step 1 done\nstep 2 failed\noutcome unknown after write\n');
   assert.ok(!textRes.stderr.includes('\\n'));
+
+  const retryableCmd: Command = {
+    name: 'mutate-retry', writes: true, summary: 'Mutates remote state.', options: {},
+    run(_values, ctx) {
+      ctx.markWritten?.();
+      return Promise.reject(new CliError('refused', 'post-write check failed', { retryable: true }));
+    },
+  };
+  const retryRes = await call(['mutate-retry', '--yes', '--json'], false, [retryableCmd]);
+  assert.equal(retryRes.code, 5);
+  const retryParsed = JSON.parse(retryRes.stdout) as { error: { retryable?: boolean } };
+  assert.equal(retryParsed.error.retryable, false);
+
+  const emptyCmd: Command = {
+    name: 'mutate-empty', writes: true, summary: 'Mutates remote state.', options: {},
+    run(_values, ctx) {
+      ctx.markWritten?.();
+      return Promise.reject(new CliError('refused', ''));
+    },
+  };
+  const emptyJson = await call(['mutate-empty', '--yes', '--json'], false, [emptyCmd]);
+  assert.equal(emptyJson.code, 5);
+  const emptyParsed = JSON.parse(emptyJson.stdout) as { error: Record<string, unknown> };
+  assert.equal('retryable' in emptyParsed.error, false);
+  assert.equal(emptyParsed.error.message, 'outcome unknown after write');
+  const emptyText = await call(['mutate-empty', '--yes'], false, [emptyCmd]);
+  assert.equal(emptyText.stderr, 'safe: outcome unknown after write\n');
 });
 
 test('a hidden answer: raw mode, not echoed; shown: echoed; Ctrl-C or the end give null',
