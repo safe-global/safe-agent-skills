@@ -200,18 +200,18 @@ export function readStoredApiKey(
 ): string | undefined {
   const hit = cachedApiKeyHit(exec, platform);
   if (hit !== undefined) return hit;
+  cachedKey = undefined;
   const entry = readApiKeySource();
-  if (entry === null) {
-    cachedKey = undefined;
-    return undefined;
-  }
+  if (entry === null) return undefined;
   const key = loadKeyFromSource(entry.source, exec, platform);
   try {
     const st = lstatSync(entry.path);
-    cachedKey = {
-      path: entry.path, mtimeMs: entry.mtimeMs, ino: st.ino, size: st.size,
-      platform, exec, expiresAt: Date.now() + KEY_CACHE_TTL_MS, key,
-    };
+    if (!st.isSymbolicLink() && st.isFile() && st.mtimeMs === entry.mtimeMs) {
+      cachedKey = {
+        path: entry.path, mtimeMs: entry.mtimeMs, ino: st.ino, size: st.size,
+        platform, exec, expiresAt: Date.now() + KEY_CACHE_TTL_MS, key,
+      };
+    }
   } catch { /* skip caching if pointer disappeared mid-read */ }
   return key;
 }
@@ -222,6 +222,7 @@ function storeInKeychain(key: string, account: string, exec: ExecRunner, platfor
   }
   const validAccount = validateKeychainName(account);
   if (!TOKEN_RE.test(key)) throw usage('API key is not a valid bearer token');
+  cachedKey = undefined;
   writeKeychainSecret({
     service: API_KEY_KEYCHAIN_SERVICE, account: validAccount, secret: key,
     label: 'API key', update: true, exec, platform,
@@ -263,19 +264,60 @@ function execOnePasswordEdit(
   }
 }
 
+function fetchOnePasswordItem(
+  vault: string, item: string, exec: ExecRunner,
+): Record<string, unknown> | null {
+  const bin = opBinaryFor(exec);
+  try {
+    const out = exec(bin, ['item', 'get', item, '--vault', vault, '--format', 'json']);
+    const parsed: unknown = JSON.parse(out);
+    return isObject(parsed) ? parsed : null;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      throw usage('1Password CLI (op) is not installed');
+    }
+    return null;
+  }
+}
+
+function patchOnePasswordFields(
+  fetched: Record<string, unknown>, key: string,
+): Record<string, unknown> {
+  const existingFields = Array.isArray(fetched.fields) ? fetched.fields : [];
+  let replaced = false;
+  const fields = existingFields.map((entry: unknown) => {
+    if (isObject(entry) && (entry.id === 'api_key' || entry.label === 'api_key')) {
+      replaced = true;
+      return { ...entry, value: key };
+    }
+    return entry;
+  });
+  if (!replaced) {
+    fields.push({ id: 'api_key', label: 'api_key', type: 'CONCEALED', value: key });
+  }
+  return { ...fetched, fields };
+}
+
 function storeInOnePassword(
   key: string, spec: string, exec: ExecRunner,
 ): { ref: string; vault: string; createdId: string | null } {
   const { vault, title } = parseOnePasswordSpec(spec, '1Password target');
+  cachedKey = undefined;
+  const existing = existingOnePasswordItem(vault);
+  if (existing !== null && existing.item !== '') {
+    const fetched = fetchOnePasswordItem(vault, existing.item, exec);
+    if (fetched !== null && fetched.title === title) {
+      execOnePasswordEdit(vault, existing.item, patchOnePasswordFields(fetched, key), exec);
+      const canonicalId = typeof fetched.id === 'string' && OP_ID_RE.test(fetched.id)
+        ? fetched.id : null;
+      const ref = canonicalId !== null ? `op://${vault}/${canonicalId}/api_key` : existing.ref;
+      return { ref, vault, createdId: null };
+    }
+  }
   const template = {
     title, category: 'API_CREDENTIAL',
     fields: [{ id: 'api_key', label: 'api_key', type: 'CONCEALED', value: key }],
   };
-  const existing = existingOnePasswordItem(vault);
-  if (existing !== null && existing.item !== '') {
-    execOnePasswordEdit(vault, existing.item, template, exec);
-    return { ref: existing.ref, vault, createdId: null };
-  }
   const out = execOnePasswordCreate(vault, template, exec);
   try {
     const parsed: unknown = JSON.parse(out);
@@ -289,7 +331,26 @@ function storeInOnePassword(
 function stripPlaintextApiKey(
   needsRewrite: boolean, nextSafe: Address | undefined,
 ): void {
-  if (needsRewrite) saveConfig({ safe: nextSafe });
+  if (!needsRewrite) return;
+  try {
+    saveConfig({ safe: nextSafe });
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : String(error);
+    throw new CliError('server_error',
+      `stored API key and auth pointer, but failed to clean up ${configPath()}: ${msg} ` +
+      '(outcome unknown)');
+  }
+}
+
+function clearPointerAfterConfigSave(): void {
+  try {
+    clearApiKeySource();
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : String(error);
+    throw new CliError('server_error',
+      `saved API key to ${configPath()}, but failed to remove ${authPointerPath()}: ${msg} ` +
+      '(outcome unknown)');
+  }
 }
 
 function writePointerAfterVaultWrite(
@@ -331,7 +392,7 @@ function persistApiKey(
     saved.open !== undefined || saved.why !== undefined;
   if (sub.storage === 'config') {
     saveConfig({ apiKey: sub.apiKey, safe: nextSafe });
-    clearApiKeySource();
+    clearPointerAfterConfigSave();
     return { target: configPath(), safe: nextSafe ?? null };
   }
   if (sub.storage === 'keychain') {
@@ -381,25 +442,71 @@ function verifyResponseStatus(res: Response): VerifyReply {
   return { ok: true, quota: parseQuota(res.headers) };
 }
 
-function isSameQuotaBucket(q1: AuthQuota | null, q2: AuthQuota | null): boolean {
+const ANONYMOUS_KEY_ERROR =
+  'API key was not recognized by Safe API (treated as anonymous traffic). ' +
+  'Check for typos or create a key at https://developer.safe.global.';
+
+function sameBucketCandidate(q1: AuthQuota | null, q2: AuthQuota | null): boolean {
   if (q1 === null || q2 === null || q1.limit !== q2.limit) return false;
-  if (q1.resetInSeconds === null || q2.resetInSeconds === null) return false;
-  const resetDelta = Math.abs(q1.resetInSeconds - q2.resetInSeconds);
-  const remainingDrop = q1.remaining - q2.remaining;
-  return resetDelta <= 5 && remainingDrop >= 1 && remainingDrop <= 5;
+  if ((q1.resetInSeconds === null) !== (q2.resetInSeconds === null)) return false;
+  if (q1.resetInSeconds !== null && q2.resetInSeconds !== null
+    && Math.abs(q1.resetInSeconds - q2.resetInSeconds) > 5) {
+    return false;
+  }
+  return (q1.remaining === 0 && q2.remaining === 0) || q1.remaining - q2.remaining >= 1;
+}
+
+async function tieBreakWithKey(
+  url: string, key: string, userAgent: string, signal: AbortSignal,
+  anonStatus: number, anonQuota: AuthQuota | null, key1Quota: AuthQuota | null,
+): Promise<VerifyReply> {
+  const res3 = await safeFetch(url, {
+    method: 'GET',
+    headers: { Accept: 'application/json', Authorization: `Bearer ${key}`, 'User-Agent': userAgent },
+    signal,
+  });
+  await res3.body?.cancel().catch(() => undefined);
+  if (res3.status === 401 || res3.status === 403 || res3.status === 429) {
+    return { ok: false, code: 'refused', error: ANONYMOUS_KEY_ERROR };
+  }
+  if (res3.status < 200 || res3.status >= 300) {
+    return {
+      ok: false,
+      code: res3.status >= 500 ? 'server_error' : 'refused',
+      error: `Safe API verification check failed (HTTP ${res3.status}).`,
+    };
+  }
+  const key2Quota = parseQuota(res3.headers);
+  if (anonStatus === 429) return { ok: true, quota: key2Quota ?? key1Quota };
+  if (anonQuota === null || key2Quota === null) {
+    return {
+      ok: false, code: 'refused',
+      error: 'Safe API did not return distinguishable quota headers; cannot verify the API key.',
+    };
+  }
+  const allZero = key1Quota?.remaining === 0 && anonQuota.remaining === 0
+    && key2Quota.remaining === 0;
+  if (allZero || key2Quota.remaining < anonQuota.remaining) {
+    return { ok: false, code: 'refused', error: ANONYMOUS_KEY_ERROR };
+  }
+  return { ok: true, quota: key2Quota };
 }
 
 async function checkAnonymousFallback(
-  url: string, userAgent: string, keyQuota: AuthQuota | null,
+  url: string, key: string, userAgent: string, signal: AbortSignal, key1Quota: AuthQuota | null,
 ): Promise<VerifyReply> {
   const anon = await safeFetch(url, {
     method: 'GET',
     headers: { Accept: 'application/json', 'User-Agent': userAgent },
-    signal: AbortSignal.timeout(VERIFY_TIMEOUT_MS),
+    signal,
   });
   await anon.body?.cancel().catch(() => undefined);
-  if (anon.status === 401 || anon.status === 403 || anon.status === 429) {
-    return { ok: true, quota: keyQuota };
+  if (anon.status === 401 || anon.status === 403) return { ok: true, quota: key1Quota };
+  if (anon.status === 429) {
+    if (key1Quota !== null && key1Quota.remaining <= 5) {
+      return tieBreakWithKey(url, key, userAgent, signal, anon.status, null, key1Quota);
+    }
+    return { ok: true, quota: key1Quota };
   }
   if (anon.status < 200 || anon.status >= 300) {
     return {
@@ -409,20 +516,16 @@ async function checkAnonymousFallback(
     };
   }
   const anonQuota = parseQuota(anon.headers);
-  if (keyQuota === null && anonQuota === null) {
+  if (key1Quota === null && anonQuota === null) {
     return {
       ok: false, code: 'refused',
       error: 'Safe API accepted an unauthenticated request without quota headers; cannot verify the API key.',
     };
   }
-  if (isSameQuotaBucket(keyQuota, anonQuota)) {
-    return {
-      ok: false, code: 'refused',
-      error: 'API key was not recognized by Safe API (treated as anonymous traffic). ' +
-        'Check for typos or create a key at https://developer.safe.global.',
-    };
+  if (sameBucketCandidate(key1Quota, anonQuota)) {
+    return tieBreakWithKey(url, key, userAgent, signal, anon.status, anonQuota, key1Quota);
   }
-  return { ok: true, quota: keyQuota };
+  return { ok: true, quota: key1Quota };
 }
 
 function isAllowedVerifyUrl(raw: string): boolean {
@@ -445,6 +548,7 @@ export async function verifyApiKey(key: string, verifyUrl?: string): Promise<Ver
       error: 'verification URL must use https:// (or loopback http://).' };
   }
   const userAgent = identity(APP, process.env.SAFE_AGENT_SKILL_TEST === '1').userAgent;
+  const signal = AbortSignal.timeout(VERIFY_TIMEOUT_MS);
   try {
     const res = await safeFetch(url, {
       method: 'GET',
@@ -453,12 +557,12 @@ export async function verifyApiKey(key: string, verifyUrl?: string): Promise<Ver
         Authorization: `Bearer ${key}`,
         'User-Agent': userAgent,
       },
-      signal: AbortSignal.timeout(VERIFY_TIMEOUT_MS),
+      signal,
     });
     const reply = verifyResponseStatus(res);
     await res.body?.cancel().catch(() => undefined);
     if (!reply.ok) return reply;
-    return await checkAnonymousFallback(url, userAgent, reply.quota);
+    return await checkAnonymousFallback(url, key, userAgent, signal, reply.quota);
   } catch (error) {
     const msg = error instanceof Error ? error.message : String(error);
     return { ok: false, code: 'network_error', error: `could not reach Safe API: ${msg}` };

@@ -214,11 +214,26 @@ test('auth-store validates before network, strips excess fields, cleans corrupt 
         assert.equal(hugeKey.ok, false);
         assert.equal(hits, 0);
 
-        // 5. storeInOnePassword uses returned unique item id and edits in place on rotation.
-        const opCalls: string[][] = [];
-        const opExec = (_bin: string, args: string[]) => {
-          opCalls.push(args);
-          return args[1] === 'create' ? JSON.stringify({ id: 'item_abc123' }) : '{}';
+        // 5. storeInOnePassword uses item id, edits in place preserving fields when title matches,
+        // creates a new item when title differs or existing item was deleted.
+        const opCalls: Array<{ args: string[]; input?: string }> = [];
+        let deletedItem = false;
+        const opExec = (_bin: string, args: string[], input?: string) => {
+          opCalls.push({ args, input });
+          if (args[1] === 'create') {
+            return JSON.stringify({ id: opCalls.length === 1 ? 'item_abc123' : 'item_new456' });
+          }
+          if (args[1] === 'get') {
+            if (deletedItem) throw new Error('item not found');
+            return JSON.stringify({
+              id: 'item_abc123', title: 'Safe API', category: 'LOGIN',
+              fields: [
+                { id: 'notes', label: 'notes', value: 'keep me' },
+                { id: 'api_key', label: 'api_key', type: 'CONCEALED', value: 'old' },
+              ],
+            });
+          }
+          return '{}';
         };
         const opWithId = await verifyAndStoreApiKey(
           { apiKey: 'live_key', storage: 'onepassword', target: 'Private/Safe API' },
@@ -226,14 +241,37 @@ test('auth-store validates before network, strips excess fields, cleans corrupt 
         );
         assert.equal(opWithId.ok, true);
         assert.equal(opWithId.result.target, 'op://Private/item_abc123/api_key');
+
         const opRotate = await verifyAndStoreApiKey(
           { apiKey: 'live_key', storage: 'onepassword', target: 'Private/Safe API' },
           { verifyUrl, exec: opExec },
         );
         assert.equal(opRotate.ok, true);
         assert.equal(opRotate.result.target, 'op://Private/item_abc123/api_key');
-        assert.equal(opCalls.filter((a) => a[1] === 'create').length, 1);
-        assert.equal(opCalls.filter((a) => a[1] === 'edit' && a[2] === 'item_abc123').length, 1);
+        const editCall = opCalls.find((c) => c.args[1] === 'edit' && c.args[2] === 'item_abc123');
+        assert.ok(editCall?.input);
+        const editDoc = JSON.parse(editCall.input) as {
+          category: string; fields: Array<{ id: string; value: string }>;
+        };
+        assert.equal(editDoc.category, 'LOGIN');
+        assert.equal(editDoc.fields.find((f) => f.id === 'notes')?.value, 'keep me');
+        assert.equal(editDoc.fields.find((f) => f.id === 'api_key')?.value, 'live_key');
+
+        // Different title in same vault creates a new item instead of overwriting "Safe API".
+        const opOther = await verifyAndStoreApiKey(
+          { apiKey: 'live_key', storage: 'onepassword', target: 'Private/Prod Key' },
+          { verifyUrl, exec: opExec },
+        );
+        assert.equal(opOther.ok, true);
+        assert.equal(opOther.result.target, 'op://Private/item_new456/api_key');
+
+        // Deleted item in 1Password falls back to create instead of bricking onboarding.
+        deletedItem = true;
+        const opRecreate = await verifyAndStoreApiKey(
+          { apiKey: 'live_key', storage: 'onepassword', target: 'Private/Prod Key' },
+          { verifyUrl, exec: opExec },
+        );
+        assert.equal(opRecreate.ok, true);
 
         // 5b. Keychain/1Password timeout preserves server_error + outcomeUnknown (vs usage).
         const timeoutRes = await verifyAndStoreApiKey(
@@ -268,6 +306,15 @@ test('auth-store validates before network, strips excess fields, cleans corrupt 
           assert.equal(failedPtr.ok, false);
           assert.equal(failedPtr.code, 'usage');
           assert.ok(rbCalls.some((a) => a[1] === 'delete' && a[2] === 'item_rb1'));
+
+          // 5d. Post-write cleanup failure after saving config.json returns server_error + outcomeUnknown.
+          const cleanupFail = await verifyAndStoreApiKey(
+            { apiKey: 'live_key', storage: 'config' },
+            { verifyUrl },
+          );
+          assert.equal(cleanupFail.ok, false);
+          assert.equal(cleanupFail.code, 'server_error');
+          assert.equal(cleanupFail.outcomeUnknown, true);
         } finally {
           rmSync(authPath, { recursive: true, force: true });
         }
@@ -349,6 +396,96 @@ test('verifyApiKey detects anonymous-bucket fallback and honors SAFE_AGENT_SKILL
     } finally {
       if (prevTest === undefined) delete process.env.SAFE_AGENT_SKILL_TEST;
       else process.env.SAFE_AGENT_SKILL_TEST = prevTest;
+      server.close();
+    }
+  });
+
+test('verifyApiKey tie-breaker rescues brand-new valid keys and catches 429/no-reset fake keys',
+  async () => {
+    let mode: 'new_valid' | 'last_anon_429' | 'no_reset_fake' | 'nat_drop_fake' = 'new_valid';
+    let validRemaining = 5000;
+    let anonRemaining = 4998;
+    const server = createServer((req, res) => {
+      const auth = req.headers.authorization;
+      if (mode === 'new_valid') {
+        if (auth === 'Bearer brand_new_valid') {
+          validRemaining -= 1;
+          res.writeHead(200, {
+            'x-ratelimit-limit': '5000',
+            'x-ratelimit-remaining': String(validRemaining),
+            'x-ratelimit-reset': '1000',
+          });
+          res.end('{}');
+          return;
+        }
+        anonRemaining -= 1;
+        res.writeHead(200, {
+          'x-ratelimit-limit': '5000',
+          'x-ratelimit-remaining': String(anonRemaining),
+          'x-ratelimit-reset': '997',
+        });
+        res.end('{}');
+        return;
+      }
+      if (mode === 'last_anon_429') {
+        if (anonRemaining > 0) {
+          anonRemaining -= 1;
+          res.writeHead(200, {
+            'x-ratelimit-limit': '5000',
+            'x-ratelimit-remaining': String(anonRemaining),
+            'x-ratelimit-reset': '1000',
+          });
+          res.end('{}');
+          return;
+        }
+        res.writeHead(429);
+        res.end('{}');
+        return;
+      }
+      if (mode === 'no_reset_fake') {
+        anonRemaining -= 1;
+        res.writeHead(200, {
+          'x-ratelimit-limit': '100',
+          'x-ratelimit-remaining': String(anonRemaining),
+        });
+        res.end('{}');
+        return;
+      }
+      // nat_drop_fake: 10 concurrent NAT requests drain shared anon bucket between probes.
+      anonRemaining -= 10;
+      res.writeHead(200, {
+        'x-ratelimit-limit': '5000',
+        'x-ratelimit-remaining': String(anonRemaining),
+        'x-ratelimit-reset': '1000',
+      });
+      res.end('{}');
+    });
+    await new Promise<void>((r) => { server.listen(0, '127.0.0.1', r); });
+    const { port } = server.address() as AddressInfo;
+    const verifyUrl = `http://127.0.0.1:${port}/api/v1/about/`;
+    try {
+      const valid = await verifyApiKey('brand_new_valid', verifyUrl);
+      assert.equal(valid.ok, true);
+      assert.equal(valid.quota?.remaining, 4998);
+
+      mode = 'last_anon_429';
+      anonRemaining = 1;
+      const drainedFake = await verifyApiKey('fake_key', verifyUrl);
+      assert.equal(drainedFake.ok, false);
+      assert.equal(drainedFake.code, 'refused');
+
+      mode = 'no_reset_fake';
+      anonRemaining = 100;
+      const noResetFake = await verifyApiKey('fake_key', verifyUrl);
+      assert.equal(noResetFake.ok, false);
+      assert.equal(noResetFake.code, 'refused');
+
+      mode = 'nat_drop_fake';
+      anonRemaining = 500;
+      const natFake = await verifyApiKey('fake_key', verifyUrl);
+      assert.equal(natFake.ok, false);
+      assert.equal(natFake.code, 'refused');
+    } finally {
       server.close();
     }
   });
