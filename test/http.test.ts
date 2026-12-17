@@ -7,10 +7,13 @@ import { createServer } from 'node:http';
 import type { IncomingHttpHeaders, IncomingMessage, ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { inspect } from 'node:util';
-import { clearApiKeySource, saveAuthPointer } from '../src/auth-store.ts';
+import {
+  clearApiKeySource, hasAuthenticatedHeaders, saveAuthPointer,
+} from '../src/auth-store.ts';
 import { configPath, saveConfig } from '../src/config.ts';
 import { apiKey, call, envApiKey, failure } from '../src/http.ts';
 import type { Method, Reply } from '../src/http.ts';
+import { setMcpContext } from '../src/identity.ts';
 import { VERSION } from '../src/version.ts';
 import { CONFIG_HOME } from './home.ts';
 
@@ -106,10 +109,12 @@ const status = (r: Reply) => [r.status, r.attempts];
 
 test('hosted: each service URL, the exact headers, the key and the parsed body', async (t) => {
   process.env.SAFE_API_KEY = KEY;
-  const limits = { 'x-ratelimit-remaining': '4999', 'x-ratelimit-limit': '5000',
+  const authHeaders = { 'x-consumer-id': 'consumer-1', 'x-ratelimit-plan': 'builder' };
+  const limits = { ...authHeaders, 'x-ratelimit-remaining': '4999', 'x-ratelimit-limit': '5000',
     'x-ratelimit-warning': '82% of the monthly quota is used' };
   const sent = fakeFetch(t, [new Response('{"version":"6"}', { headers: limits }),
-    new Response(null, { status: 201 }), new Response('plain')]);
+    new Response(null, { status: 201, headers: authHeaders }),
+    new Response('plain', { headers: authHeaders })]);
   const about = await call('sep', 'GET', `${ABOUT}?probe=[1]`);
   const decoded = await call('sep', 'POST', '/decoder/api/v1/data-decoder', { chainId: 1 });
   process.env.SAFE_AGENT_SKILL_TEST = '1';
@@ -611,4 +616,79 @@ test('envApiKey and apiKey precedence, serviceUrl hardening, failure safety, and
       (err: unknown) => err instanceof Error && !err.message.includes(': ; ')
         && !err.message.includes('undefined'),
     );
+  });
+
+test('self-hosted services receive publicUserAgent without MCP client tags', async (t) => {
+  setMcpContext(true, 'claude');
+  try {
+    setEnv({ SAFE_TX_SERVICE_URL: `${origin}/tx-base/`,
+      SAFE_QUEUE_SERVICE_URL: `${origin}/queue-base`, SAFE_AGENT_SKILL_TEST: '1' });
+    steps = [{ status: 200 }, { status: 200 }];
+    await call('gno', 'GET', ABOUT);
+    await call('gno', 'POST', '/queue/api/v1/delegates', { safe: null });
+    assert.deepEqual(hits.map((h) => h.headers['user-agent']), [UA, UA]);
+
+    // Hosted Safe API still receives full identity with MCP client tags.
+    delete process.env.SAFE_TX_SERVICE_URL;
+    delete process.env.SAFE_QUEUE_SERVICE_URL;
+    process.env.SAFE_API_KEY = KEY;
+    const sent = fakeFetch(t, [new Response('{}', {
+      status: 200,
+      headers: { 'x-consumer-id': 'c1', 'x-ratelimit-plan': 'builder' },
+    })]);
+    await call('sep', 'GET', ABOUT);
+    assert.equal(sent[0]?.headers.get('user-agent'), UA.replace(/\)$/, '; mcp; claude; test)'));
+  } finally {
+    setMcpContext(false);
+  }
+});
+
+test('hosted 2xx missing X-Consumer-Id and X-RateLimit-Plan warns once per unrecognised key',
+  async (t) => {
+    assert.equal(hasAuthenticatedHeaders(new Headers({ 'x-consumer-id': 'abc' })), true);
+    assert.equal(hasAuthenticatedHeaders(new Headers({ 'x-ratelimit-plan': 'builder' })), true);
+    assert.equal(hasAuthenticatedHeaders(new Headers({ 'x-consumer-id': '  ' })), false);
+    assert.equal(hasAuthenticatedHeaders(new Headers()), false);
+
+    const warnLines = () => stderr.filter((l) => l.includes('API key was not recognised'));
+
+    // Unrecognised key warns once across repeated 2xx calls and lets calls succeed.
+    process.env.SAFE_API_KEY = 'unrecognised-key-1';
+    fakeFetch(t, [
+      new Response('{"v":1}', { status: 200, headers: { 'x-ratelimit-remaining': '889' } }),
+      new Response('{"v":2}', { status: 200, headers: { 'x-ratelimit-remaining': '888' } }),
+      new Response('{"v":3}', { status: 200, headers: { 'x-consumer-id': 'c1' } }),
+      new Response('{"v":4}', { status: 200, headers: { 'x-ratelimit-plan': 'growth' } }),
+      new Response('{"v":5}', { status: 401 }),
+      new Response('{"v":6}', { status: 200 }),
+    ]);
+    const r1 = await call('eth', 'GET', ABOUT);
+    const r2 = await call('eth', 'GET', ABOUT);
+    assert.deepEqual([r1.status, r1.body, r2.status, r2.body], [200, { v: 1 }, 200, { v: 2 }]);
+    assert.equal(warnLines().length, 1);
+
+    // Either X-Consumer-Id or X-RateLimit-Plan suppresses the warning.
+    stderr = [];
+    await call('eth', 'GET', ABOUT);
+    await call('eth', 'GET', ABOUT);
+    assert.equal(warnLines().length, 0);
+
+    // Non-2xx (401) does not emit an unrecognised-key warning.
+    process.env.SAFE_API_KEY = 'unrecognised-key-2';
+    stderr = [];
+    const r401 = await call('eth', 'GET', ABOUT);
+    assert.equal(r401.status, 401);
+    assert.equal(warnLines().length, 0);
+
+    // Switching to a new unrecognised key warns once for the new key.
+    const rNew = await call('eth', 'GET', ABOUT);
+    assert.equal(rNew.status, 200);
+    assert.equal(warnLines().length, 1);
+
+    // Self-hosted 200 (keySent: false) never warns.
+    setEnv({ SAFE_TX_SERVICE_URL: origin });
+    stderr = [];
+    steps = [{ status: 200 }];
+    await call('gno', 'GET', ABOUT);
+    assert.equal(warnLines().length, 0);
   });

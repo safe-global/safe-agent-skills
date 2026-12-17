@@ -1,10 +1,11 @@
+import { createHash } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { authSourceInfo, readStoredApiKey } from './auth-store.ts';
+import { authSourceInfo, hasAuthenticatedHeaders, readStoredApiKey } from './auth-store.ts';
 import { TOKEN_RE, config, configPath } from './config.ts';
 import { CliError } from './errors.ts';
 import type { ErrorCode } from './errors.ts';
 import { escapeLine } from './escape.ts';
-import { APP, identity } from './identity.ts';
+import { APP, identity, publicUserAgent } from './identity.ts';
 import { readText, safeFetch } from './net.ts';
 import { raceAbort } from './rpc.ts';
 
@@ -54,6 +55,7 @@ type Prepared = {
   url: string;
   init: Omit<RequestInit, 'redirect' | 'signal'>;
   keySent: boolean;
+  keyTag: string | null;
   signal?: AbortSignal;
 };
 type Answer = { status: number; headers: Headers; body: unknown };
@@ -164,12 +166,14 @@ function prepare(chain: string, method: Method, path: string, body: unknown): Pr
   const { url, key } = target(chain, path);
   const payload = serialize(body);
   const test = process.env.SAFE_AGENT_SKILL_TEST === '1';
+  const userAgent = key !== null ? identity(APP, test).userAgent : publicUserAgent(APP);
   const headers: Record<string, string> =
-    { 'User-Agent': identity(APP, test).userAgent, Accept: 'application/json' };
+    { 'User-Agent': userAgent, Accept: 'application/json' };
   if (payload !== undefined) headers['Content-Type'] = 'application/json';
   if (key !== null) headers.Authorization = `Bearer ${key}`;
   const init: Omit<RequestInit, 'redirect' | 'signal'> = { method, headers, body: payload };
-  return { line: `${chain} ${method} ${path}`, method, url, init, keySent: key !== null };
+  const keyTag = key === null ? null : createHash('sha256').update(key).digest('hex');
+  return { line: `${chain} ${method} ${path}`, method, url, init, keySent: key !== null, keyTag };
 }
 
 // fetch refuses the ports of the bad-port list of the Fetch standard before it connects.
@@ -305,6 +309,21 @@ function parseBody(text: string): unknown {
   }
 }
 
+let warnedUnrecognisedKeyTag: string | null = null;
+
+function noteUnrecognisedKey(p: Prepared, status: number, headers: Headers): void {
+  if (!p.keySent || p.keyTag === null || status < 200 || status >= 300) return;
+  if (hasAuthenticatedHeaders(headers)) {
+    if (warnedUnrecognisedKeyTag === p.keyTag) warnedUnrecognisedKeyTag = null;
+    return;
+  }
+  if (warnedUnrecognisedKeyTag === p.keyTag) return;
+  warnedUnrecognisedKeyTag = p.keyTag;
+  note('WARNING: API key was not recognised by Safe API (response missing X-Consumer-Id ' +
+    'and X-RateLimit-Plan headers; running on unauthenticated quota). Check for typos or ' +
+    're-enable/create a key at https://developer.safe.global.');
+}
+
 /** The reply of the last attempt, with its status lines; throws when no response arrived. */
 function settle(p: Prepared, outcome: Outcome, attempts: number): Reply {
   if ('fatal' in outcome) throw outcome.fatal;
@@ -314,6 +333,7 @@ function settle(p: Prepared, outcome: Outcome, attempts: number): Reply {
   }
   const { status, headers, body } = outcome;
   noteStatus(p.line, status, headers);
+  noteUnrecognisedKey(p, status, headers);
   return { status, headers, body, attempts, keySent: p.keySent };
 }
 

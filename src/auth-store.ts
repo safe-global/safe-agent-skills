@@ -429,7 +429,7 @@ const ANONYMOUS_KEY_ERROR =
   'X-RateLimit-Plan headers; treated as anonymous traffic). Check for typos or ' +
   're-enable/create a key at https://developer.safe.global.';
 
-function hasAuthenticatedHeaders(headers: Headers): boolean {
+export function hasAuthenticatedHeaders(headers: Headers): boolean {
   const consumerId = headers.get('x-consumer-id')?.trim() ?? '';
   const plan = headers.get('x-ratelimit-plan')?.trim() ?? '';
   return consumerId !== '' || plan !== '';
