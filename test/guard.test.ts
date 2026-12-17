@@ -292,7 +292,21 @@ test('extractMovements captures native/ERC-20 flows and ignores value on delegat
     { operation: 1, to: TARGET, value: 12345n, data: xfer },
   ]);
   assert.deepEqual(extractMovements({ to: MULTISEND_141, value: 0n, data: batch, operation: 1 }), [
-    { kind: 'erc20-transferFrom', asset: TOKEN, from: SAFE, to: SPENDER, amount: '200' },
-    { kind: 'erc20-approve', asset: TOKEN, to: SPENDER, amount: '300' },
+    { kind: 'token-transferFrom', asset: TOKEN, from: SAFE, to: SPENDER, amountOrTokenId: '200' },
+    { kind: 'token-approve', asset: TOKEN, to: SPENDER, amountOrTokenId: '300' },
+  ]);
+
+  // ERC-721 transferFrom/approve share identical selectors with ERC-20 and report amountOrTokenId.
+  const nftXfer = encodeFunctionData({
+    abi: erc20Abi, functionName: 'transferFrom', args: [SAFE, SPENDER, 7n],
+  });
+  const nftApprove = encodeFunctionData({
+    abi: erc20Abi, functionName: 'approve', args: [SPENDER, 7n],
+  });
+  assert.deepEqual(extractMovements({ to: TOKEN, value: 0n, data: nftXfer, operation: 0 }), [
+    { kind: 'token-transferFrom', asset: TOKEN, from: SAFE, to: SPENDER, amountOrTokenId: '7' },
+  ]);
+  assert.deepEqual(extractMovements({ to: TOKEN, value: 0n, data: nftApprove, operation: 0 }), [
+    { kind: 'token-approve', asset: TOKEN, to: SPENDER, amountOrTokenId: '7' },
   ]);
 });

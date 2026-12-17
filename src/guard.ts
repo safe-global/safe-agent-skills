@@ -209,20 +209,32 @@ export function adminRisks(tx: Tx): string[] {
   });
 }
 
-export type Movement = {
-  kind: 'native' | 'erc20-transfer' | 'erc20-transferFrom' | 'erc20-approve';
-  asset: Address | 'native';
-  to: Address;
-  from?: Address;
-  amount: string;
-};
+export type Movement =
+  | {
+    kind: 'native' | 'erc20-transfer';
+    asset: Address | 'native';
+    to: Address;
+    amount: string;
+  }
+  | {
+    kind: 'token-transferFrom' | 'token-approve';
+    asset: Address;
+    to: Address;
+    from?: Address;
+    amountOrTokenId: string;
+  };
 
 const SEL_TRANSFER = selector('function transfer(address to, uint256 value)');
 const SEL_TRANSFER_FROM = selector(
   'function transferFrom(address from, address to, uint256 value)');
 const SEL_APPROVE = selector('function approve(address spender, uint256 value)');
 
-function erc20Movement(to: Address, data: Hex): Movement | null {
+/**
+ * Decodes static token call selectors. transfer(address,uint256) is ERC-20 only, whereas
+ * transferFrom(address,address,uint256) and approve(address,uint256) share identical 4-byte
+ * selectors across ERC-20 (amount) and ERC-721 (tokenId), so they report amountOrTokenId.
+ */
+function tokenMovement(to: Address, data: Hex): Movement | null {
   const hex = data.slice(2).toLowerCase();
   const sel = hex.slice(0, 8);
   if (sel === SEL_TRANSFER && hex.length >= 136) {
@@ -230,12 +242,12 @@ function erc20Movement(to: Address, data: Hex): Movement | null {
       amount: word(hex, 1).toString() };
   }
   if (sel === SEL_TRANSFER_FROM && hex.length >= 200) {
-    return { kind: 'erc20-transferFrom', asset: to, from: wordAddress(hex, 0),
-      to: wordAddress(hex, 1), amount: word(hex, 2).toString() };
+    return { kind: 'token-transferFrom', asset: to, from: wordAddress(hex, 0),
+      to: wordAddress(hex, 1), amountOrTokenId: word(hex, 2).toString() };
   }
   if (sel === SEL_APPROVE && hex.length >= 136) {
-    return { kind: 'erc20-approve', asset: to, to: wordAddress(hex, 0),
-      amount: word(hex, 1).toString() };
+    return { kind: 'token-approve', asset: to, to: wordAddress(hex, 0),
+      amountOrTokenId: word(hex, 1).toString() };
   }
   return null;
 }
@@ -246,7 +258,7 @@ function callMovements(
   if (c.operation !== 0) return [];
   const out: Movement[] = c.value > 0n
     ? [{ kind: 'native', asset: 'native', to: c.to, amount: c.value.toString() }] : [];
-  const tok = erc20Movement(c.to, c.data);
+  const tok = tokenMovement(c.to, c.data);
   return tok === null ? out : [...out, tok];
 }
 

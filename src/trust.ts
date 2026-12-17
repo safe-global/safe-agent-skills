@@ -6,7 +6,11 @@ declare const UNTRUSTED_BRAND: unique symbol;
 /** Compile-time brand for external API/onchain strings that must never be treated as trusted. */
 export type Untrusted<T> = T & { readonly [UNTRUSTED_BRAND]: true };
 
-export type InjectionScan = { suspected: boolean; matchedRules: string[] };
+export type InjectionScan = {
+  suspected: boolean;
+  truncated: boolean;
+  matchedRules: string[];
+};
 export type SecuritySignal = { field: string; rules: string[]; preview: string };
 export type TrustEnvelope<TTrusted, TUntrusted> = {
   trusted: TTrusted;
@@ -58,12 +62,19 @@ const INJECTION_RULES: readonly { name: string; pattern: RegExp }[] = [
 /** Brands an external value as Untrusted<T> for compile-time taint tracking. */
 export const asUntrusted = <T>(value: T): Untrusted<T> => value as Untrusted<T>;
 
+function escapeUntrustedChar(ch: string): string {
+  if (ch === '\\') return '\\\\';
+  if (ch === '[') return '\\x5b';
+  if (ch === ']') return '\\x5d';
+  return escapeLine(ch);
+}
+
 /** Formats an untrusted string with explicit escaping, length bound, and quarantine delimiter. */
 export function formatUntrusted(value: Untrusted<string>): string {
   let out = '';
   let clipped = false;
   for (const ch of value) {
-    const piece = escapeLine(ch);
+    const piece = escapeUntrustedChar(ch);
     if (out.length + piece.length > MAX_PREVIEW_CHARS) {
       clipped = true;
       break;
@@ -82,7 +93,8 @@ function boundScanText(text: string): string {
 
 /** Deterministically scans bounded external text for prompt-injection or CLI-hijack patterns. */
 export function scanUntrustedText(text: string): InjectionScan {
-  const bounded = boundScanText(text);
+  const truncated = text.length > MAX_SCAN_CHARS;
+  const bounded = truncated ? boundScanText(text) : text;
   const matchedRules: string[] = [];
   const stripped = bounded.replace(STRIP_FORMAT_RE, '');
   if (stripped !== bounded) matchedRules.push('hidden_unicode');
@@ -90,7 +102,8 @@ export function scanUntrustedText(text: string): InjectionScan {
   for (const rule of INJECTION_RULES) {
     if (rule.pattern.test(normalized)) matchedRules.push(rule.name);
   }
-  return { suspected: matchedRules.length > 0, matchedRules };
+  if (truncated) matchedRules.push('scan_truncated');
+  return { suspected: matchedRules.length > 0, truncated, matchedRules };
 }
 
 /** Scans up to MAX_SIGNAL_ENTRIES external fields and returns only suspected security signals. */
@@ -108,6 +121,14 @@ export function collectSecuritySignals(
     if (scan.suspected) {
       signals.push({ field, rules: scan.matchedRules, preview: formatUntrusted(asUntrusted(raw)) });
     }
+  }
+  if (entries.length > MAX_SIGNAL_ENTRIES) {
+    signals.push({
+      field: '*',
+      rules: ['entries_truncated'],
+      preview: `${entries.length - MAX_SIGNAL_ENTRIES} field(s) beyond MAX_SIGNAL_ENTRIES ` +
+        `(${MAX_SIGNAL_ENTRIES}) were not scanned`,
+    });
   }
   return signals;
 }
