@@ -330,7 +330,7 @@ export function execOnePasswordRead(
   ref: string, exec: ExecRunner = defaultExec, failMessage = `1Password read failed for ${ref}`,
   opBin?: string,
 ): string {
-  const bin = opBin ?? (exec === defaultExec ? resolveOpBinary() : '/usr/local/bin/op');
+  const bin = opBin ?? resolveOpBinary();
   try {
     return exec(bin, ['read', '--no-newline', ref]).trim();
   } catch (error) {
@@ -343,7 +343,7 @@ export function execOnePasswordRead(
 export function execOnePasswordCreate(
   vault: string, template: Record<string, unknown>, exec: ExecRunner = defaultExec, opBin?: string,
 ): string {
-  const bin = opBin ?? (exec === defaultExec ? resolveOpBinary() : '/usr/local/bin/op');
+  const bin = opBin ?? resolveOpBinary();
   try {
     return exec(bin, ['item', 'create', '--vault', vault, '--format', 'json', '-'],
       JSON.stringify(template));
@@ -395,10 +395,13 @@ export function writeKeychainSecret(opts: {
 }
 
 /** Reads a proposer private key from 1Password via `op read` (never invokes a shell). */
-export function readOnePassword(ref: string, exec: ExecRunner = defaultExec): Hex {
+export function readOnePassword(
+  ref: string, exec: ExecRunner = defaultExec, opBin?: string,
+): Hex {
   const valid = validateOpRef(ref);
   const key = execOnePasswordRead(
     valid, exec, `1Password read failed for ${valid}: ensure op is signed in and item exists`,
+    opBin,
   );
   if (!KEY_RE.test(key)) {
     throw refused(`1Password item ${valid} does not contain a valid 32-byte hex private key`);
@@ -421,7 +424,7 @@ export function parseOnePasswordSpec(
 
 /** Stores a proposer private key in 1Password via stdin JSON template (secret never in argv). */
 export function writeOnePassword(spec: string, key: Hex, address: Address,
-  exec: ExecRunner = defaultExec): string {
+  exec: ExecRunner = defaultExec, opBin?: string): string {
   const { vault, title } = parseOnePasswordSpec(spec, '--onepassword / --to-onepassword');
   execOnePasswordCreate(vault, {
     title, category: 'PASSWORD',
@@ -429,7 +432,7 @@ export function writeOnePassword(spec: string, key: Hex, address: Address,
       { id: 'private_key', label: 'private_key', type: 'CONCEALED', value: key },
       { id: 'address', label: 'address', type: 'STRING', value: address },
     ],
-  }, exec);
+  }, exec, opBin);
   return `op://${vault}/${title}/private_key`;
 }
 
