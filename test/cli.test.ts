@@ -320,6 +320,64 @@ test('main upgrades exit-2 CliError to exit-5 server_error after ctx.markWritten
   assert.equal(emptyText.stderr, 'safe: outcome unknown after write\n');
 });
 
+test('main strips retryable: true on non-exit-2 CliErrors after ctx.markWritten()', async () => {
+  const cases: Array<['rate_limited' | 'rejected' | 'network_error' | 'server_error', number]> = [
+    ['rate_limited', 3],
+    ['rejected', 4],
+    ['network_error', 5],
+    ['server_error', 5],
+  ];
+  for (const [code, expectedExit] of cases) {
+    const cmd: Command = {
+      name: 'mutate-err', writes: true, summary: 'Mutates remote state.', options: {},
+      run(_values, ctx) {
+        ctx.markWritten?.();
+        return Promise.reject(new CliError(code, 'post-write failure', {
+          data: { tx: '0x1' }, retryable: true, fixCommand: 'safe status',
+        }));
+      },
+    };
+    const res = await call(['mutate-err', '--yes', '--json'], false, [cmd]);
+    assert.equal(res.code, expectedExit);
+    const parsed = JSON.parse(res.stdout) as {
+      ok: boolean;
+      error: { code: string; message: string; retryable?: boolean; fixCommand?: string };
+      data: unknown;
+    };
+    assert.equal(parsed.ok, false);
+    assert.equal(parsed.error.code, code);
+    assert.equal(parsed.error.message, 'post-write failure');
+    assert.equal(parsed.error.retryable, false);
+    assert.equal(parsed.error.fixCommand, 'safe status');
+    assert.deepEqual(parsed.data, { tx: '0x1' });
+  }
+
+  // Non-exit-2 error with retryable omitted after write stays omitted
+  const omittedCmd: Command = {
+    name: 'mutate-omit', writes: true, summary: 'Mutates remote state.', options: {},
+    run(_values, ctx) {
+      ctx.markWritten?.();
+      return Promise.reject(new CliError('network_error', 'timeout'));
+    },
+  };
+  const omittedRes = await call(['mutate-omit', '--yes', '--json'], false, [omittedCmd]);
+  assert.equal(omittedRes.code, 5);
+  const omittedParsed = JSON.parse(omittedRes.stdout) as { error: Record<string, unknown> };
+  assert.equal('retryable' in omittedParsed.error, false);
+
+  // Pre-write retryable: true is preserved
+  const preWriteCmd: Command = {
+    name: 'pre-write', writes: true, summary: 'Fails before write.', options: {},
+    run() {
+      return Promise.reject(new CliError('rate_limited', 'try later', { retryable: true }));
+    },
+  };
+  const preRes = await call(['pre-write', '--yes', '--json'], false, [preWriteCmd]);
+  assert.equal(preRes.code, 3);
+  const preParsed = JSON.parse(preRes.stdout) as { error: { retryable?: boolean } };
+  assert.equal(preParsed.error.retryable, true);
+});
+
 test('a hidden answer: raw mode, not echoed; shown: echoed; Ctrl-C or the end give null',
   async () => {
     for (const hidden of [true, false]) {

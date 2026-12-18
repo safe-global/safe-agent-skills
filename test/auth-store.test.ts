@@ -1,4 +1,6 @@
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync,
+} from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -469,3 +471,34 @@ test('verifyApiKey checks X-Consumer-Id / X-RateLimit-Plan in one request and ho
       server.close();
     }
   });
+
+test('readStoredApiKey skips caching if auth.json becomes open-to-others mid-read', async () => {
+  await withTempHome(() => {
+    const authPath = saveAuthPointer({ backend: 'keychain', account: 'toctou-test' });
+    const before = statSync(authPath);
+    let execCalls = 0;
+    const exec = () => {
+      execCalls += 1;
+      if (execCalls === 1) {
+        // Simulate chmod 644 during vault read while preserving mtimeMs (chmod updates ctime only)
+        chmodSync(authPath, 0o644);
+        utimesSync(authPath, before.atime, before.mtime);
+      }
+      return 'tok_from_keychain_123\n';
+    };
+
+    // First read loads secret, sees 0644 in lstatSync, and must NOT populate cachedKey
+    assert.equal(readStoredApiKey(exec, 'darwin'), 'tok_from_keychain_123');
+    assert.equal(execCalls, 1);
+
+    // Restore 0600 with identical mtimeMs: if cachedKey had been populated, this would be a cache hit
+    chmodSync(authPath, 0o600);
+    utimesSync(authPath, before.atime, before.mtime);
+    assert.equal(readStoredApiKey(exec, 'darwin'), 'tok_from_keychain_123');
+    assert.equal(execCalls, 2);
+
+    // Now cachedKey IS populated from the 0600 file, so a third read hits cache
+    assert.equal(readStoredApiKey(exec, 'darwin'), 'tok_from_keychain_123');
+    assert.equal(execCalls, 2);
+  });
+});
