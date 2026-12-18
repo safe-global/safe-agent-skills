@@ -1,3 +1,8 @@
+import {
+  getMultiSendCallOnlyDeployments, getMultiSendDeployments, getSafeL2SingletonDeployments,
+  getSafeSingletonDeployments, getSimulateTxAccessorDeployments,
+} from '@safe-global/safe-deployments';
+import type { SingletonDeploymentV2 } from '@safe-global/safe-deployments';
 import { getAddress } from 'viem';
 import type { Address, Hex } from 'viem';
 import { CliError } from './errors.ts';
@@ -6,6 +11,7 @@ import type { RpcEndpoint } from './rpc.ts';
 
 /** zksync: an EraVM build of safe-deployments; evm: any other. */
 export type Flavour = 'evm' | 'zksync';
+export type BatchContract = { name: 'MultiSend' | 'MultiSendCallOnly'; version: string };
 
 /** Linked-list sentinel address used by Safe owners and modules storage. */
 export const SENTINEL: Address = '0x0000000000000000000000000000000000000001';
@@ -13,46 +19,81 @@ export const SENTINEL: Address = '0x0000000000000000000000000000000000000001';
 export const GUARD_SLOT: Hex =
   '0x4a204f620c8c5ccdca3fd54d003badd85ba500436a431f0cbda4f558c93c34c8';
 
-// The zksync Safe and SafeL2 singletons of safe-deployments: 1.3.0 and 1.4.1 (no other version).
-const ZKSYNC_SINGLETONS = new Set(['0xB00ce5CCcdEf57e539ddcEd01DF43a13855d9910',
-  '0x1727c2c531cf966f902E5927b98490fDFb3b2b70', '0xC35F063962328aC65cED5D4c3fC5dEf8dec68dFa',
-  '0x610fcA2e0279Fa1F8C00c8c2F71dF522AD469380'].map((a) => a.toLowerCase()));
 const SLOT_ADDRESS_RE = /^0x0{24}[0-9a-fA-F]{40}$/;
+const SINGLETON_VERSIONS = ['1.3.0', '1.4.1', '1.5.0'] as const;
+const ACCESSOR_VERSIONS = ['1.4.1', '1.3.0', '1.5.0'] as const;
+const MULTISEND_VERSIONS = ['1.1.1', '1.3.0', '1.4.1', '1.5.0'] as const;
+const MSCO_VERSIONS = ['1.3.0', '1.4.1', '1.5.0'] as const;
+
+type DeploymentLoader = (filter: { version: string; network?: string }) =>
+  SingletonDeploymentV2 | undefined;
+
+function uniqueAddresses(raw: readonly (string | undefined)[]): Address[] {
+  const seen = new Set<string>();
+  const out: Address[] = [];
+  for (const item of raw) {
+    if (item === undefined) continue;
+    const addr = getAddress(item);
+    const key = addr.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      out.push(addr);
+    }
+  }
+  return out;
+}
+
+function addressesOf(d: SingletonDeploymentV2 | undefined, flavour: Flavour): Address[] {
+  if (d === undefined) return [];
+  if (flavour === 'zksync') return uniqueAddresses([d.deployments.zksync?.address]);
+  return uniqueAddresses([d.deployments.canonical?.address, d.deployments.eip155?.address]);
+}
+
+function chainAddressesOf(
+  d: SingletonDeploymentV2 | undefined, flavour: Flavour, chainId: number,
+): Address[] {
+  if (d === undefined) return [];
+  const raw = d.networkAddresses[String(chainId)];
+  if (raw === undefined) return [];
+  const onChain = new Set((Array.isArray(raw) ? raw : [raw]).map((a) => a.toLowerCase()));
+  return addressesOf(d, flavour).filter((addr) => onChain.has(addr.toLowerCase()));
+}
+
+function versionMap(
+  versions: readonly string[], load: DeploymentLoader, flavour: Flavour,
+): ReadonlyMap<string, readonly Address[]> {
+  const entries: [string, readonly Address[]][] = [];
+  for (const version of versions) {
+    const addrs = addressesOf(load({ version }), flavour);
+    if (addrs.length > 0) entries.push([version, addrs]);
+  }
+  return new Map(entries);
+}
+
+const ZKSYNC_SINGLETONS = new Set(
+  SINGLETON_VERSIONS.flatMap((version) => [
+    ...addressesOf(getSafeSingletonDeployments({ version }), 'zksync'),
+    ...addressesOf(getSafeL2SingletonDeployments({ version }), 'zksync'),
+  ]).map((a) => a.toLowerCase()),
+);
 
 /** The SimulateTxAccessor deployments of each flavour, in the order of preference. */
 export const ACCESSORS: Record<Flavour, readonly Address[]> = {
-  evm: ['0x3d4BA2E0884aa488718476ca2FB8Efc291A46199', '0x59AD6735bCd8152B84860Cb256dD9e96b85F69Da',
-    '0x727a77a074D1E6c4530e814F89E618a3298FC044'],
-  zksync: ['0xdd35026932273768A3e31F4efF7313B5B7A7199d',
-    '0x4191E2e12E8BC5002424CE0c51f9947b02675a44'],
+  evm: uniqueAddresses(ACCESSOR_VERSIONS.flatMap((version) =>
+    addressesOf(getSimulateTxAccessorDeployments({ version }), 'evm'))),
+  zksync: uniqueAddresses(ACCESSOR_VERSIONS.flatMap((version) =>
+    addressesOf(getSimulateTxAccessorDeployments({ version }), 'zksync'))),
 };
 
-// MultiSend (multi_send.json) and MultiSendCallOnly (multi_send_call_only.json) in safe-deployments
-// v1.1.1 (MultiSend only), v1.3.0, v1.4.1 and v1.5.0, by the Safe version: evm is canonical, then
-// eip155; zksync is the EraVM build (none in v1.5.0). MultiSend also runs inner delegatecalls.
 const MULTISEND: Record<Flavour, ReadonlyMap<string, readonly Address[]>> = {
-  evm: new Map<string, readonly Address[]>([
-    ['1.1.1', ['0x8D29bE29923b68abfDD21e541b9374737B49cdAD']],
-    ['1.3.0', ['0xA238CBeb142c10Ef7Ad8442C6D1f9E89e07e7761',
-      '0x998739BFdAAdde7C933B942a68053933098f9EDa']],
-    ['1.4.1', ['0x38869bf66a61cF6bDB996A6aE40D5853Fd43B526']],
-    ['1.5.0', ['0x218543288004CD07832472D464648173c77D7eB7']]]),
-  zksync: new Map<string, readonly Address[]>([
-    ['1.3.0', ['0x0dFcccB95225ffB03c6FBB2559B530C2B7C8A912']],
-    ['1.4.1', ['0x309D0B190FeCCa8e1D5D8309a16F7e3CB133E885']]]),
-};
-export const MULTISEND_CALL_ONLY: Record<Flavour, ReadonlyMap<string, readonly Address[]>> = {
-  evm: new Map<string, readonly Address[]>([
-    ['1.3.0', ['0x40A2aCCbd92BCA938b02010E17A5b8929b49130D',
-      '0xA1dabEF33b3B82c7814B6D82A79e50F4AC44102B']],
-    ['1.4.1', ['0x9641d764fc13c8B624c04430C7356C1C7C8102e2']],
-    ['1.5.0', ['0xA83c336B20401Af773B6219BA5027174338D1836']]]),
-  zksync: new Map<string, readonly Address[]>([
-    ['1.3.0', ['0xf220D3b4DFb23C4ade8C88E526C1353AbAcbC38F']],
-    ['1.4.1', ['0x0408EF011960d02349d50286D20531229BCef773']]]),
+  evm: versionMap(MULTISEND_VERSIONS, getMultiSendDeployments, 'evm'),
+  zksync: versionMap(MULTISEND_VERSIONS, getMultiSendDeployments, 'zksync'),
 };
 
-type BatchContract = { name: 'MultiSend' | 'MultiSendCallOnly'; version: string };
+export const MULTISEND_CALL_ONLY: Record<Flavour, ReadonlyMap<string, readonly Address[]>> = {
+  evm: versionMap(MSCO_VERSIONS, getMultiSendCallOnlyDeployments, 'evm'),
+  zksync: versionMap(MSCO_VERSIONS, getMultiSendCallOnlyDeployments, 'zksync'),
+};
 
 /** Each official MultiSend and MultiSendCallOnly of both flavours, by its lower-case address. */
 export const BATCH_CONTRACTS: ReadonlyMap<string, BatchContract> = new Map(
@@ -60,6 +101,33 @@ export const BATCH_CONTRACTS: ReadonlyMap<string, BatchContract> = new Map(
     ([name, table]) => Object.values(table).flatMap((byVersion) => [...byVersion].flatMap(
       ([version, addresses]) =>
         addresses.map((a) => [a.toLowerCase(), { name, version }] as const)))));
+
+/** Official SimulateTxAccessor addresses deployed on chainId for flavour, in preference order. */
+export function accessorsFor(flavour: Flavour, chainId: number): readonly Address[] {
+  return uniqueAddresses(ACCESSOR_VERSIONS.flatMap((version) =>
+    chainAddressesOf(getSimulateTxAccessorDeployments({ version }), flavour, chainId)));
+}
+
+/** Official MultiSendCallOnly addresses deployed on chainId for flavour and Safe version. */
+export function multiSendCallOnlyFor(
+  flavour: Flavour, version: string, chainId: number,
+): readonly Address[] {
+  if (!(MSCO_VERSIONS as readonly string[]).includes(version)) return [];
+  return chainAddressesOf(getMultiSendCallOnlyDeployments({ version }), flavour, chainId);
+}
+
+/** Returns the official MultiSend / MultiSendCallOnly metadata if deployed at address on chainId. */
+export function batchContractAt(address: string, chainId: number): BatchContract | undefined {
+  const lower = address.toLowerCase();
+  const hit = BATCH_CONTRACTS.get(lower);
+  if (hit === undefined) return undefined;
+  const load = hit.name === 'MultiSend' ? getMultiSendDeployments : getMultiSendCallOnlyDeployments;
+  const d = load({ version: hit.version });
+  const raw = d?.networkAddresses[String(chainId)];
+  if (raw === undefined) return undefined;
+  const list = Array.isArray(raw) ? raw : [raw];
+  return list.some((a) => a.toLowerCase() === lower) ? hit : undefined;
+}
 
 /** An EraVM singleton: its Safe cannot delegatecall a contract of the evm flavour. */
 export const isZksyncSingleton = (address: string) =>
