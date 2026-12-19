@@ -192,3 +192,33 @@ test('publicRpc and configChains enforce NO_AUTHENTICATION, paginate, and send S
     setMcpContext(false);
   }
 });
+
+test('rpc() throws CliError network_error when aborted in lane queue or retry sleep', async () => {
+  // 1. Abort while queued behind an in-flight call on the same host
+  handler = () => ({ delayMs: 120, body: { jsonrpc: '2.0', id: 1, result: '0x1' } });
+  const c1 = new AbortController();
+  const c2 = new AbortController();
+  const first = rpc(EP, 'eth_blockNumber', [], c1.signal);
+  const queued = rpc(EP, 'eth_chainId', [], c2.signal);
+  setTimeout(() => { c2.abort(new Error('queue timeout')); }, 15);
+  await assert.rejects(
+    () => queued,
+    (err: unknown) => err instanceof CliError && err.code === 'network_error'
+      && /aborted/.test(err.message),
+  );
+  await first;
+
+  // 2. Abort during 429 retry sleep
+  handler = () => ({
+    status: 429,
+    headers: { 'Retry-After': '5' },
+    body: { jsonrpc: '2.0', id: 1, error: { code: -32005, message: 'rate limit' } },
+  });
+  const c3 = new AbortController();
+  setTimeout(() => { c3.abort(new Error('sleep timeout')); }, 40);
+  await assert.rejects(
+    () => rpc(EP, 'eth_blockNumber', [], c3.signal),
+    (err: unknown) => err instanceof CliError && err.code === 'network_error'
+      && /aborted/.test(err.message),
+  );
+});

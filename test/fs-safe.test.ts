@@ -2,10 +2,11 @@ import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   chmodSync, existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync,
-  symlinkSync, writeFileSync,
+  symlinkSync, utimesSync, writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { config, configPath, saveConfig } from '../src/config.ts';
 import { CliError } from '../src/errors.ts';
 import {
   readRegularFileSync, resolveNewOutPath, writeFileAtomicSync, writeFileExclusiveSync,
@@ -149,4 +150,53 @@ test('shared lib/net helpers validate objects, parse JSON, bound text, and read 
   assert.equal(await readText(new Response('hello').body, 10), 'hello');
   assert.equal(await readText(new Response('hello world').body, 5), null);
   assert.equal(await readText(null, 5), '');
+});
+
+test('config() cache rejects chmod 644, symlink swaps, and same-ms atomic overwrites', () => {
+  const xdg = mkdtempSync(join(tmpdir(), 'safe-config-cache-'));
+  const prevXdg = process.env.XDG_CONFIG_HOME;
+  process.env.XDG_CONFIG_HOME = xdg;
+  try {
+    saveConfig({ apiKey: 'key_one_123' });
+    const cfg = configPath();
+    assert.deepEqual(config(), { apiKey: 'key_one_123', safe: undefined });
+    const st1 = statSync(cfg);
+
+    // 1. chmod 644 preserving mtimeMs must invalidate cache and refuse open-to-others config
+    chmodSync(cfg, 0o644);
+    utimesSync(cfg, st1.atime, st1.mtime);
+    assert.throws(
+      () => config(),
+      (err: unknown) => err instanceof CliError && err.code === 'usage'
+        && /open to other users/.test(err.message),
+    );
+
+    // Restore 0600 and re-warm cache
+    chmodSync(cfg, 0o600);
+    utimesSync(cfg, st1.atime, st1.mtime);
+    assert.equal(config().apiKey, 'key_one_123');
+
+    // 2. Same-millisecond atomic replacement (new inode, same mtimeMs) must serve fresh apiKey
+    const tmp = join(xdg, 'safe-cli', 'replacement.json');
+    writeFileSync(tmp, '{"apiKey":"key_two_456"}\n', { mode: 0o600 });
+    utimesSync(tmp, st1.atime, st1.mtime);
+    writeFileAtomicSync(cfg, '{"apiKey":"key_two_456"}\n', { dirMode: 0o700, fileMode: 0o600 });
+    utimesSync(cfg, st1.atime, st1.mtime);
+    assert.equal(config().apiKey, 'key_two_456');
+
+    // 3. Symlink swap preserving mtimeMs must be rejected
+    const target = join(xdg, 'external.json');
+    writeFileSync(target, '{"apiKey":"key_two_456"}\n', { mode: 0o600 });
+    utimesSync(target, st1.atime, st1.mtime);
+    rmSync(cfg);
+    symlinkSync(target, cfg);
+    assert.throws(
+      () => config(),
+      (err: unknown) => err instanceof CliError && err.code === 'usage',
+    );
+  } finally {
+    if (prevXdg === undefined) delete process.env.XDG_CONFIG_HOME;
+    else process.env.XDG_CONFIG_HOME = prevXdg;
+    rmSync(xdg, { recursive: true, force: true });
+  }
 });
