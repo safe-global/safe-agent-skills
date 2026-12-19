@@ -5,10 +5,9 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import {
-  clearApiKeySource, readStoredApiKey, saveAuthPointer, verifyAndStoreApiKey,
-} from '../src/auth-store.ts';
+import { readStoredApiKey, verifyAndStoreApiKey } from '../src/auth-store.ts';
 import { currentAuthStatus } from '../src/auth.ts';
+import { EXIT } from '../src/errors.ts';
 import { COMMANDS, main } from '../src/cli.ts';
 import type { Io } from '../src/cli.ts';
 import { configPath, saveConfig } from '../src/config.ts';
@@ -52,19 +51,25 @@ test('auth status reports none, config, env, keychain, 1Password safely', async 
       configured: true, source: 'config', target: 'config.json', quotaRemaining: null,
     });
 
-    saveAuthPointer({ backend: 'onepassword', ref: 'op://Private/Safe API/api_key' });
-    saveConfig({});
+    const opRes = await runCli([
+      'init', '--api-key-ref', 'op://Private/Safe API/api_key', '--yes', '--json',
+    ]);
+    assert.equal(opRes.code, 0);
     const cfg = JSON.parse(readFileSync(configPath(), 'utf8')) as { apiKey?: string };
     assert.equal(cfg.apiKey, undefined);
     assert.deepEqual(currentAuthStatus(), {
       configured: true, source: 'onepassword', target: 'op://Private/Safe API/api_key',
     });
 
-    saveAuthPointer({ backend: 'keychain', account: 'work' });
-    assert.deepEqual(currentAuthStatus(), {
-      configured: true, source: 'keychain', target: 'safe-cli-api-key/work',
-    });
-    clearApiKeySource();
+    const kcRes = await runCli(['init', '--api-key-keychain', 'work', '--yes', '--json']);
+    if (process.platform === 'darwin') {
+      assert.equal(kcRes.code, 0);
+      assert.deepEqual(currentAuthStatus(), {
+        configured: true, source: 'keychain', target: 'safe-cli-api-key/work',
+      });
+    } else {
+      assert.equal(kcRes.code, EXIT.refused);
+    }
 
     process.env.SAFE_API_KEY = secret;
     assert.deepEqual(currentAuthStatus(), {
