@@ -138,6 +138,8 @@ function refuseNonOwner(chain: string, safe: Address, delegator: Address) {
     'Nothing was sent. Sign with one of these owners.');
 }
 
+let written = false;
+
 async function submit(o: Options) {
   const { chain, safe, delegate, label } = submitOptions(o);
   const scope = { chainId: chainIdOf(chain), safe };
@@ -147,6 +149,7 @@ async function submit(o: Options) {
     delegator, now);
   refuseNonOwner(chain, safe, delegator);
   const body = { delegate, delegator, signature, label, chainId: scope.chainId, safe };
+  written = true;
   const posted = api(chain, 'POST', DELEGATES, body);
   const query = `${DELEGATES}?delegate=${delegate}&safe=${safe}`;
   if (posted.status === 409) {
@@ -171,6 +174,7 @@ async function remove(o: Options) {
     'delete');
   const signature = await delegate.signTypedData(data);
   const body = { delegate: delegate.address, delegator, signature, chainId, safe };
+  written = true;
   const r = api(o.chain, 'DELETE', DELEGATES, body);
   if (r.exit === 5) {
     die('the outcome is unknown: the service may have removed the registration.', 5);
@@ -186,6 +190,7 @@ async function remove(o: Options) {
 }
 
 async function main(argv: string[]) {
+  written = false;
   const [command, ...rest] = argv;
   const options = {
     out: { type: 'string' }, chain: { type: 'string' }, safe: { type: 'string' },
@@ -203,5 +208,5 @@ async function main(argv: string[]) {
 }
 
 if (isEntry(import.meta.url)) {
-  await main(process.argv.slice(2)).catch((error: Error) => die(error.message));
+  await main(process.argv.slice(2)).catch((error: Error) => die(error.message, written ? 5 : 2));
 }

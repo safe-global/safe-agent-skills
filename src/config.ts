@@ -1,4 +1,4 @@
-import { statSync } from 'node:fs';
+import { lstatSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { getAddress, isAddress } from 'viem';
@@ -16,7 +16,9 @@ const DIR_MODE = 0o700;
 const FILE_MODE = 0o600;
 const OPEN_TO_OTHERS = 0o077;
 
-let loaded: { path: string; mtimeMs: number; config: Config } | undefined;
+type FileMeta = { mtimeMs: number; ino: number; size: number };
+
+let loaded: (FileMeta & { path: string; config: Config }) | undefined;
 
 /** $XDG_CONFIG_HOME/safe-cli/config.json; ~/.config when XDG_CONFIG_HOME is unset or relative. */
 export function configPath(): string {
@@ -81,7 +83,7 @@ function failRead(path: string, err: ReadRegularFailure): never {
 /** The file and its mode; {} when it does not exist. strict: refuses a file open to others. */
 function readFile(
   path: string, strict: boolean,
-): { config: Config; mode?: number; mtimeMs?: number } {
+): { config: Config; mode?: number; meta?: FileMeta } {
   const read = readRegularFileSync(path, {
     maxBytes: CONFIG_MAX_BYTES,
     noFollow: true,
@@ -94,33 +96,38 @@ function readFile(
   return {
     config: parse(path, read.value.text),
     mode: read.value.mode,
-    mtimeMs: read.value.mtimeMs,
+    meta: { mtimeMs: read.value.mtimeMs, ino: read.value.ino, size: read.value.size },
   };
 }
 
-function currentMtime(path: string): number | null {
+function currentStat(path: string): FileMeta | null | 'unsafe' {
   try {
-    return statSync(path).mtimeMs;
+    const st = lstatSync(path);
+    if (st.isSymbolicLink() || !st.isFile() || (st.mode & OPEN_TO_OTHERS) !== 0) return 'unsafe';
+    return { mtimeMs: st.mtimeMs, ino: st.ino, size: st.size };
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
-    return -1;
+    return 'unsafe';
   }
 }
 
-/** The config of this process, refreshed automatically when path or mtime changes. */
+const sameFile = (a: FileMeta, b: FileMeta): boolean =>
+  a.mtimeMs === b.mtimeMs && a.ino === b.ino && a.size === b.size;
+
+/** The config of this process, refreshed when path, permissions, mtime, inode, or size changes. */
 export function config(): Config {
   const path = configPath();
-  const mtimeMs = currentMtime(path);
-  if (mtimeMs === null) {
+  const st = currentStat(path);
+  if (st === null) {
     loaded = undefined;
     return {};
   }
-  if (loaded?.path === path && mtimeMs >= 0 && loaded.mtimeMs === mtimeMs) {
+  if (st !== 'unsafe' && loaded?.path === path && sameFile(loaded, st)) {
     return loaded.config;
   }
+  loaded = undefined;
   const read = readFile(path, true);
-  loaded = read.mtimeMs !== undefined
-    ? { path, mtimeMs: read.mtimeMs, config: read.config } : undefined;
+  loaded = read.meta !== undefined ? { path, ...read.meta, config: read.config } : undefined;
   return read.config;
 }
 

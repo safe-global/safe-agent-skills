@@ -145,7 +145,10 @@ function report(mode: 'sent' | 'exists', t: Record<string, unknown>, r: Report) 
   return h;
 }
 
+let written = false;
+
 function send(o: Options, t: Target, hash: Hex, request: Request, r: Report) {
+  written = true;
   const posted = api(o.chain, request.method, request.path, request.body);
   if (posted.status === 409) {
     // The service answers 409 only after every other check passed: the proposal is pending.
@@ -195,6 +198,7 @@ function dryRun(o: Options, hash: Hex, request: Request, summary: string[], s: D
 }
 
 async function main(argv: string[]) {
+  written = false;
   const o = parse(argv);
   const note = buildNote(o.note);
   const delegate = privateKeyToAccount(loadKey(o['key-file']));
@@ -226,5 +230,5 @@ async function main(argv: string[]) {
 }
 
 if (isEntry(import.meta.url)) {
-  await main(process.argv.slice(2)).catch((error: Error) => die(error.message));
+  await main(process.argv.slice(2)).catch((error: Error) => die(error.message, written ? 5 : 2));
 }

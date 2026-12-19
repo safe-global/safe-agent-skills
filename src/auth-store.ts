@@ -212,7 +212,8 @@ export function readStoredApiKey(
   const key = loadKeyFromSource(entry.source, exec, platform, opBin);
   try {
     const st = lstatSync(entry.path);
-    if (!st.isSymbolicLink() && st.isFile() && st.mtimeMs === entry.mtimeMs) {
+    if (!st.isSymbolicLink() && st.isFile() && (st.mode & OPEN_TO_OTHERS) === 0
+      && st.mtimeMs === entry.mtimeMs) {
       cachedKey = {
         path: entry.path, mtimeMs: entry.mtimeMs, ino: st.ino, size: st.size,
         platform, exec, opBin, expiresAt: Date.now() + KEY_CACHE_TTL_MS, key,

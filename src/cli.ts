@@ -279,6 +279,16 @@ function upgradePostWriteError(raw: CliError): CliError {
   });
 }
 
+function normalizePostWriteError(raw: CliError): CliError {
+  if (EXIT[raw.code] === 2) return upgradePostWriteError(raw);
+  if (raw.retryable !== true) return raw;
+  return new CliError(raw.code, raw.lines, {
+    data: raw.data,
+    retryable: false,
+    fixCommand: raw.fixCommand,
+  });
+}
+
 /**
  * Runs one command line and returns the exit code. With --json, stdout gets exactly one
  * JSON object, success or failure; without it, errors go to stderr.
@@ -293,7 +303,7 @@ export async function main(argv: string[], commands: Command[], io: Io): Promise
     return 0;
   } catch (error) {
     const raw = asCliError(error);
-    const e = written && EXIT[raw.code] === 2 ? upgradePostWriteError(raw) : raw;
+    const e = written ? normalizePostWriteError(raw) : raw;
     const errObj = {
       code: e.code,
       message: e.message,
