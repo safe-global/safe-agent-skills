@@ -6,6 +6,7 @@ import {
   encodeAbiParameters, getAddress, keccak256, maxUint256, pad, parseAbiParameters, toHex,
 } from 'viem';
 import type { Address, Hex } from 'viem';
+import { COMMANDS, main } from '../src/cli.ts';
 import { endpoint } from '../src/rpc.ts';
 import {
   MAX_SIM_LOGS, buildSimulateRequest, decodeSimLogs, formatSimulationDiff, simulateDiff,
@@ -350,4 +351,37 @@ test('decodeSimLogs records 4-topic ERC-721 single-NFT Approval events for Safe'
   assert.deepEqual(decoded.approvals, [
     { asset: NFT, spender: SPENDER, amount: '#42', unlimited: false },
   ]);
+});
+
+test('safe tx simulate --diff works with supported and unsupported RPCs', async () => {
+  const runCli = async (argv: string[]) => {
+    let stdout = '';
+    let stderr = '';
+    const io = {
+      out: (t: string) => { stdout += t; },
+      err: (t: string) => { stderr += t; },
+      isTTY: false,
+      confirm: () => Promise.resolve(false),
+    };
+    const code = await main(argv, COMMANDS, io);
+    return { code, stdout, stderr };
+  };
+
+  simMode = 'ok';
+  const rOk = await runCli([
+    'tx', 'simulate', '--chain', 'sep', '--safe', SAFE, '--to', USDC,
+    '--rpc-url', rpcUrl, '--diff', '--json',
+  ]);
+  assert.equal(rOk.code, 0, rOk.stderr);
+  const parsedOk = JSON.parse(rOk.stdout);
+  assert.equal(parsedOk.data.diff.supported, true);
+  assert.equal(parsedOk.data.diff.assetDeltas[0].delta, '-1000000');
+
+  simMode = 'unsupported';
+  const rFb = await runCli([
+    'tx', 'simulate', '--chain', 'sep', '--safe', SAFE, '--to', USDC,
+    '--rpc-url', rpcUrl, '--diff', '--json',
+  ]);
+  assert.equal(rFb.code, 0, rFb.stderr);
+  assert.equal(JSON.parse(rFb.stdout).data.diff.supported, false);
 });
