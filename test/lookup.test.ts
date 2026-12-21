@@ -1,7 +1,9 @@
 import { mock, test } from 'node:test';
+import type { TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { encodeAbiParameters, encodeFunctionResult, getAddress, zeroAddress } from 'viem';
 import type { Address, Hex } from 'viem';
+import { CHAINS } from '../src/chains.ts';
 import { SENTINEL } from '../src/deployments.ts';
 import { CliError } from '../src/errors.ts';
 import { ABI, MAX_PARALLEL_CHAINS, lookup, pool, viaApi } from '../src/lookup.ts';
@@ -297,4 +299,56 @@ test('viaApi and lookup fallback handle valid payload, 404 indexed/unserved, and
       if (prevKey === undefined) delete process.env.SAFE_API_KEY;
       else process.env.SAFE_API_KEY = prevKey;
     }
+  });
+
+type Timed = { signal: AbortSignal; body: string };
+type Replies = { rpc: (chainId: number, req: Timed) => Response | Promise<Response>;
+  api?: (path: string, req: Timed) => Response | Promise<Response> };
+
+const rpcHost = (chainId: number) => `rpc-${chainId}.test`;
+const at = (chain: string, source = 'rpc', host: string | null = null) =>
+  ({ chain, chainId: CHAINS[chain], shortName: `short-${chain}`, source, rpcHost: host });
+
+/** Every chain on an RPC host of its own: rpc() sends one request at a time per host. Returns
+ * the paths that the hosted API got. */
+function stubChains(t: TestContext, { rpc, api }: Replies): string[] {
+  const list = Object.entries(CHAINS).map(([slug, id]) => ({ chainId: String(id),
+    shortName: `short-${slug}`, publicRpcUri: { authentication: 'NO_AUTHENTICATION',
+      value: `https://${rpcHost(id)}/` } }));
+  const paths: string[] = [];
+  t.mock.method(process.stderr, 'write', () => true);
+  t.mock.method(globalThis, 'fetch', async (input: string, init: RequestInit) => {
+    const { host, pathname } = new URL(input);
+    const req = { signal: init.signal as AbortSignal, body: String(init.body) };
+    if (host === new URL(CONFIG_URL).host) return configResp(list);
+    const chainId = Number(/^rpc-(\d+)\.test$/.exec(host)?.[1]);
+    if (Number.isInteger(chainId)) return await rpc(chainId, req);
+    paths.push(pathname);
+    if (host === 'api.safe.global' && api !== undefined) return await api(pathname, req);
+    throw new Error(`a real request in a test: ${input}`);
+  });
+  return paths;
+}
+
+const answers = (chainId: number, opts: RpcOpts) =>
+  makeRpcHandler({ chainId: `0x${chainId.toString(16)}`, ...opts });
+
+function setKey(t: TestContext): void {
+  const before = process.env.SAFE_API_KEY;
+  process.env.SAFE_API_KEY = 'lookup_test_key';
+  t.after(() => {
+    if (before === undefined) delete process.env.SAFE_API_KEY;
+    else process.env.SAFE_API_KEY = before;
+  });
+}
+
+test('an account with an EIP-7702 delegation to a Safe is delegated, and the API is not asked',
+  async (t) => {
+    setKey(t);
+    // Its code answers like a Safe with 1 owner, but the key of the account can act alone.
+    const code = `0xEF0100${SINGLETON.slice(2)}`;
+    const asked = stubChains(t, { rpc: (id, { body }) => answers(id, { code })(body) });
+    assert.deepEqual(await lookup(SAFE, ['sep']),
+      [{ ...at('sep', 'rpc', rpcHost(11155111)), status: 'delegated' }]);
+    assert.equal(asked.length, 0);
   });

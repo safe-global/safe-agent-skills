@@ -10,18 +10,19 @@ import { brokenOwnerRule } from './owner.ts';
 import { QUANTITY_RE, isHex, isObject, quote } from './lib.ts';
 import { configChains, rpc, rpcBatch } from './rpc.ts';
 import type { RpcAnswer, RpcEndpoint } from './rpc.ts';
-import { VERSION_CALL, checkChainId, codeAt, resultOf, versionOf,
+import { VERSION_CALL, checkChainId, codeAt, isDelegatedAccount, resultOf, versionOf,
   versionParts } from './safe-read.ts';
 
 type Where = { chain: string; chainId: number; shortName: string | null };
 export type State = { status: 'deployed'; block: bigint | null; version: string; flavour: Flavour;
   owners: readonly Address[]; threshold: bigint; nonce: bigint; guard: Address | null;
   modules: readonly Address[]; moreModules: boolean } | { status: 'absent' } |
-  { status: 'error'; error: string };
-/** The state of a Safe on one chain. block: the block of every read
+  { status: 'delegated' } | { status: 'error'; error: string };
+/** The state of a Safe on one chain. delegated: an ordinary account with an EIP-7702 delegation,
+ * whose key can act alone, so no Safe, whatever its code answers. block: the block of every read
  * of the RPC, null from the API; owners keep the order of the contract (its linked list);
  * moreModules: the Safe has more modules than the first page of MODULE_PAGE_SIZE; source: an RPC,
- * or the hosted Transaction Service after the RPC failed (never for absent);
+ * or the hosted Transaction Service after the RPC failed (never for absent or delegated);
  * rpcHost: the RPC that gave the state, null for the API and for an error; shortName: from the
  * Safe Config Service. */
 export type ChainState = Where & { source: 'rpc' | 'api'; rpcHost: string | null } & State;
@@ -129,6 +130,7 @@ async function readChain(ep: RpcEndpoint, safe: Address, where: Where,
   const tag = `0x${block.toString(16)}`;
   const code = await codeAt(ep, safe, { tag, signal });
   if (code === '0x') return { status: 'absent' };
+  if (isDelegatedAccount(code)) return { status: 'delegated' };
   const version = versionOf(
     await rpc(ep, 'eth_call', [{ to: safe, data: VERSION_CALL }, tag], signal));
   if (version === null) throw new CliError('server_error', 'not a Safe: no readable VERSION()');
