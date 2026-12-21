@@ -302,11 +302,13 @@ export function encodeCall(tx: BatchTx): Call {
   return { to, value, data: lowerHex(data), method: name, args };
 }
 
-/** multiSend(bytes) of the calls, each packed as operation 0 | to | value | data size | data. */
+/** multiSend(bytes) of the calls, each packed as operation 0 | to | value | data size | data.
+ * MultiSend 1.5.0 sends a call to the zero address to the Safe itself: parseBatch refuses one,
+ * so here it is a bug of the caller. */
 export function multiSendData(calls: Call[]): Hex {
   for (const [i, c] of calls.entries()) {
     if (c.to === zeroAddress) {
-      throw usage(`calls[${i}].to: the zero address; use the Safe address to call the Safe itself`);
+      throw new Error(`calls[${i}].to is the zero address, which parseBatch refuses`);
     }
   }
   const packed = calls.map((c) => concat([OPERATION_CALL, c.to, toHex(c.value, { size: 32 }),
@@ -318,11 +320,11 @@ export function multiSendData(calls: Call[]): Hex {
 /** One call as it is; several as a delegatecall to multiSend (MultiSendCallOnly). */
 export function toSafeTx(calls: Call[], multiSend: Address | null): SafeTx {
   const [first, ...rest] = calls;
-  if (first === undefined) throw usage('toSafeTx needs at least one call');
+  if (first === undefined) throw new Error('toSafeTx needs at least one call');
   if (rest.length === 0) {
     return { to: first.to, value: first.value, data: first.data, operation: 0 };
   }
-  if (multiSend === null) throw usage('several calls need a MultiSendCallOnly address');
+  if (multiSend === null) throw new Error('several calls need a MultiSendCallOnly address');
   return { to: multiSend, value: 0n, data: multiSendData(calls), operation: 1 };
 }
 

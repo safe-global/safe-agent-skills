@@ -447,21 +447,16 @@ test('node src/cli.ts tx build --json prints one JSON line, from a file or stdin
   }
 });
 
-test('toSafeTx throws CliError usage; readSource, findMultiSend, buildOn, and summary work',
+test('toSafeTx and multiSendData throw plain errors; readSource, findMultiSend, buildOn, and summary work',
   async () => {
     const sampleCall: Call = { to: DEAD, value: 0n, data: '0x', method: null, args: null };
-    assert.throws(
-      () => toSafeTx([], null),
-      (err: unknown) => err instanceof CliError && err.code === 'usage',
-    );
-    assert.throws(
-      () => toSafeTx([sampleCall, sampleCall], null),
-      (err: unknown) => err instanceof CliError && err.code === 'usage',
-    );
-    assert.throws(
-      () => multiSendData([sampleCall, { ...sampleCall, to: zeroAddress }]),
-      (err: unknown) => err instanceof CliError && err.code === 'usage' && /zero address/.test(err.message),
-    );
+    // Command input cannot reach these, so they are bugs: main() reports a plain Error as internal.
+    const isBug = (message: RegExp) => (err: unknown) =>
+      err instanceof Error && !(err instanceof CliError) && message.test(err.message);
+    assert.throws(() => toSafeTx([], null), isBug(/at least one call/));
+    assert.throws(() => toSafeTx([sampleCall, sampleCall], null), isBug(/MultiSendCallOnly/));
+    assert.throws(() => multiSendData([sampleCall, { ...sampleCall, to: zeroAddress }]),
+      isBug(/^calls\[1\]\.to is the zero address/));
 
     writeFileSync(FILE, batch([APPROVE_TX]));
     assert.equal(await readSource(FILE), batch([APPROVE_TX]));
