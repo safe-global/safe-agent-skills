@@ -262,10 +262,18 @@ function callMovements(
   return tok === null ? out : [...out, tok];
 }
 
-/** Static asset movement summary across top-level call or decoded official MultiSend batch. */
-export function extractMovements(tx: Tx): Movement[] {
+/**
+ * Static asset movement summary across top-level call or decoded official MultiSend batch.
+ * MultiSend 1.5.0 sends an inner call to the zero address to the Safe itself; older versions
+ * send it to the zero address.
+ */
+export function extractMovements(tx: Tx, safe: Address): Movement[] {
   if (tx.operation === 0) return callMovements(tx);
-  const decoded = BATCH_CONTRACTS.has(tx.to.toLowerCase()) ? decodeBatch(tx.data) : null;
-  if (decoded === null || 'error' in decoded) return [];
-  return decoded.calls.flatMap(callMovements);
+  const contract = BATCH_CONTRACTS.get(tx.to.toLowerCase());
+  if (contract === undefined) return [];
+  const decoded = decodeBatch(tx.data);
+  if ('error' in decoded) return [];
+  const zeroTarget = contract.version === '1.5.0' ? getAddress(safe) : zeroAddress;
+  return decoded.calls.flatMap((call) =>
+    callMovements(call.to === zeroAddress ? { ...call, to: zeroTarget } : call));
 }

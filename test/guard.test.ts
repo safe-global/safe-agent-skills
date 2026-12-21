@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import {
   concatHex, encodeFunctionData, erc20Abi, getAddress, padHex, parseAbi, toHex, zeroAddress,
 } from 'viem';
-import type { Hex } from 'viem';
+import type { Address, Hex } from 'viem';
+import { BATCH_CONTRACTS } from '../src/deployments.ts';
 import {
   adminRisks, batchNote, decodeBatch, extractMovements, risks, safeChanges,
 } from '../src/guard.ts';
@@ -276,13 +277,13 @@ test('extractMovements captures native/ERC-20 flows and ignores value on delegat
   });
 
   // Top-level native + ERC-20 transfer.
-  assert.deepEqual(extractMovements({ to: TOKEN, value: 5n, data: xfer, operation: 0 }), [
+  assert.deepEqual(extractMovements({ to: TOKEN, value: 5n, data: xfer, operation: 0 }, SAFE), [
     { kind: 'native', asset: 'native', to: TOKEN, amount: '5' },
     { kind: 'erc20-transfer', asset: TOKEN, to: SPENDER, amount: '100' },
   ]);
 
   // Top-level delegatecall with non-zero value to non-MultiSend must return [].
-  assert.deepEqual(extractMovements({ to: TARGET, value: 999n, data: '0x', operation: 1 }), []);
+  assert.deepEqual(extractMovements({ to: TARGET, value: 999n, data: '0x', operation: 1 }, SAFE), []);
 
   // Batch containing transferFrom, approve, and an inner delegatecall with value > 0n:
   // inner delegatecall must NOT emit a bogus native ETH transfer movement.
@@ -291,7 +292,8 @@ test('extractMovements captures native/ERC-20 flows and ignores value on delegat
     { operation: 0, to: TOKEN, value: 0n, data: approve },
     { operation: 1, to: TARGET, value: 12345n, data: xfer },
   ]);
-  assert.deepEqual(extractMovements({ to: MULTISEND_141, value: 0n, data: batch, operation: 1 }), [
+  const batchTx = { to: MULTISEND_141, value: 0n, data: batch, operation: 1 } as const;
+  assert.deepEqual(extractMovements(batchTx, SAFE), [
     { kind: 'token-transferFrom', asset: TOKEN, from: SAFE, to: SPENDER, amountOrTokenId: '200' },
     { kind: 'token-approve', asset: TOKEN, to: SPENDER, amountOrTokenId: '300' },
   ]);
@@ -303,10 +305,43 @@ test('extractMovements captures native/ERC-20 flows and ignores value on delegat
   const nftApprove = encodeFunctionData({
     abi: erc20Abi, functionName: 'approve', args: [SPENDER, 7n],
   });
-  assert.deepEqual(extractMovements({ to: TOKEN, value: 0n, data: nftXfer, operation: 0 }), [
+  assert.deepEqual(extractMovements({ to: TOKEN, value: 0n, data: nftXfer, operation: 0 }, SAFE), [
     { kind: 'token-transferFrom', asset: TOKEN, from: SAFE, to: SPENDER, amountOrTokenId: '7' },
   ]);
-  assert.deepEqual(extractMovements({ to: TOKEN, value: 0n, data: nftApprove, operation: 0 }), [
+  assert.deepEqual(extractMovements({ to: TOKEN, value: 0n, data: nftApprove, operation: 0 }, SAFE), [
     { kind: 'token-approve', asset: TOKEN, to: SPENDER, amountOrTokenId: '7' },
   ]);
+});
+
+test('extractMovements resolves an inner zero target to the Safe only for MultiSend 1.5.0', () => {
+  const xfer = encodeFunctionData({
+    abi: erc20Abi, functionName: 'transfer', args: [SPENDER, 100n],
+  });
+  const data = encodeMultiSend([
+    { operation: 0, to: zeroAddress, value: 10n, data: '0x' },
+    { operation: 0, to: zeroAddress, value: 0n, data: xfer },
+    { operation: 0, to: TARGET, value: 20n, data: '0x' },
+    { operation: 1, to: zeroAddress, value: 30n, data: '0x' },
+  ]);
+  const movedTo = (target: Address) => [
+    { kind: 'native', asset: 'native', to: target, amount: '10' },
+    { kind: 'erc20-transfer', asset: target, to: SPENDER, amount: '100' },
+    { kind: 'native', asset: 'native', to: TARGET, amount: '20' },
+  ];
+  // A Safe whose checksum has upper-case letters, given in lower case: the output has the checksum.
+  const safe = getAddress(`0x${'ab'.repeat(20)}`);
+  const lowerSafe = `0x${'ab'.repeat(20)}` as const;
+  assert.notEqual(safe, lowerSafe);
+  const versions = new Set<string>();
+  for (const [address, { name, version }] of BATCH_CONTRACTS) {
+    versions.add(version);
+    const tx = { to: getAddress(address), value: 0n, data, operation: 1 } as const;
+    assert.deepEqual(extractMovements(tx, lowerSafe),
+      movedTo(version === '1.5.0' ? safe : zeroAddress), `${name} ${version} ${address}`);
+  }
+  assert.ok(versions.has('1.4.1') && versions.has('1.5.0'), [...versions].join());
+
+  // Outside a batch, the zero address is the real target of the call.
+  assert.deepEqual(extractMovements({ to: zeroAddress, value: 1n, data: '0x', operation: 0 }, safe),
+    [{ kind: 'native', asset: 'native', to: zeroAddress, amount: '1' }]);
 });
