@@ -300,7 +300,7 @@ test('a failed RPC falls back to the hosted API, also after a wrong chain ID', a
   assert.deepEqual(asked('about').toSorted(), ['gno', 'mantle', 'oeth', 'xdc']);
   apis = { oeth: { body } };
   assert.deepEqual((await run(['--safe', SAFE, '--chains', 'oeth,base'])).lines.slice(0, 3), [
-    `Safe ${SAFE}: deployed on 1 of 2 chains.`,
+    `Safe ${SAFE}: deployed on 1 of 2 chains (1 failed).`,
     `oeth: "1.3.0" zksync, threshold 2/3, nonce 5, guard ${GUARD}, modules: 1 (from the API)`,
     `Error on base: ${unindexed(8453)}`]);
   for (const env of [{ SAFE_API_KEY: '' }, { SAFE_API_KEY: SECRET, SAFE_TX_SERVICE_URL: origin }]) {
@@ -394,7 +394,7 @@ test('the quota from one hosted API call; the API key goes nowhere else', async 
   assert.equal((await json(['--safe', SAFE, '--chains', 'sep'])).data.quota, null);
   assert.ok(!hits.some((h) => h.path === ABOUT));
   assert.equal((await run(['--safe', SAFE, '--chains', 'gno'])).lines.at(-2),
-    'Quota: unknown: the Safe is on no chain');
+    'Quota: unknown: the Safe is on none of the checked chains');
 });
 
 test('bad input is a usage error, and nothing is sent', async () => {
@@ -431,6 +431,32 @@ test('node src/cli.ts status --json prints one JSON line and exits 0', async () 
     '{"chain":"gno","chainId":100,"shortName":"short-gno","source":"rpc","rpcHost":' +
     `"${hostOf(100)}","status":"absent"}],"deployedOn":["sep"],` +
     `"quota":null,"quotaError":"${NO_KEY}"}}\n`);
+});
+
+test('a chain that fails is counted, and the Safe is never said to be on no chain', async () => {
+  chains[8453] = { ...DEPLOYED, rpc: FAILED };
+  const args = ['--safe', SAFE, '--chains', 'sep,base'];
+  assert.deepEqual(await run(args), { code: 0, lines: [
+    `Safe ${SAFE}: deployed on 0 of 2 chains (1 failed).`, 'Absent: sep',
+    `Error on base: ${broken(8453)}`,
+    'Quota: unknown: no chain is known to have the Safe, and 1 failed to answer', ''] });
+  const { data } = await json(args);
+  assert.deepEqual([data.deployedOn, data.quota, data.quotaError],
+    [[], null, 'no chain is known to have the Safe, and 1 failed to answer']);
+});
+
+test('an account with an EIP-7702 delegation has its own line, and is not an error', async () => {
+  chains[11155111] = { ...DEPLOYED, code: `0xef0100${SAFE_L2_1_4_1.slice(2).toLowerCase()}` };
+  chains[8453] = { ...DEPLOYED, rpc: FAILED };
+  const args = ['--safe', SAFE, '--chains', 'sep,base'];
+  const text = await run(args);
+  assert.equal(text.code, 0, 'one chain answered');
+  assert.deepEqual(text.lines.slice(0, 3), [`Safe ${SAFE}: deployed on 0 of 2 chains (1 failed).`,
+    'Not a Safe on sep: an account with an EIP-7702 delegation, its key can act alone',
+    `Error on base: ${broken(8453)}`]);
+  const { data } = await json(args);
+  assert.deepEqual([data.deployedOn, data.chains[0]],
+    [[], { ...via('sep', 11155111), status: 'delegated' }]);
 });
 
 test('readQuota and quotaLine reject unrecognised keys and auth/5xx errors even with rate headers',

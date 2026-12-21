@@ -57,6 +57,7 @@ export async function readQuota(chain: string, signal?: AbortSignal): Promise<Qu
 }
 
 const FROM_API = ' (from the API)';
+const DELEGATED = ': an account with an EIP-7702 delegation, its key can act alone';
 
 function chainLine(c: Extract<ChainState, { status: 'deployed' }>): string {
   const parts = [`${c.chain}: ${quote(c.version)} ${c.flavour}`,
@@ -73,6 +74,9 @@ export function quotaLine(read: QuotaRead): string {
   return `Quota: ${remaining} of ${limit} requests left${reset}.`;
 }
 
+const listed = (label: string, slugs: string[], note = '') =>
+  (slugs.length > 0 ? [`${label} ${slugs.join(', ')}${note}`] : []);
+
 /** Runs the command. Exit 5 only when every chain fails. */
 async function status(values: Values): Promise<Result> {
   const safe = addressOption(values, 'safe');
@@ -83,14 +87,20 @@ async function status(values: Values): Promise<Result> {
     throw new CliError('network_error', ['no chain answered:', ...errors]);
   }
   const deployed = chains.filter((c) => c.status === 'deployed');
-  const absent = chains.filter((c) => c.status === 'absent').map((c) => c.chain);
-  const deployedOn = deployed.map((c) => c.chain);
+  const slugsOf = (state: ChainState['status']) =>
+    chains.filter((c) => c.status === state).map((c) => c.chain);
+  const deployedOn = slugsOf('deployed');
   const first = deployedOn.at(0);
-  const read = first === undefined ? noQuota('the Safe is on no chain') : await readQuota(first);
+  // Without a chain of the Safe there is no quota, and a chain that failed can still have it.
+  const none = errors.length === 0 ? 'the Safe is on none of the checked chains' :
+    `no chain is known to have the Safe, and ${errors.length} failed to answer`;
+  const read = first === undefined ? noQuota(none) : await readQuota(first);
+  const failed = errors.length > 0 ? ` (${errors.length} failed)` : '';
   return {
     data: { safe, chains, deployedOn, quota: read.quota, quotaError: read.quotaError },
-    text: [`Safe ${safe}: deployed on ${deployed.length} of ${chains.length} chains.`,
-      ...deployed.map(chainLine), ...(absent.length > 0 ? [`Absent: ${absent.join(', ')}`] : []),
+    text: [`Safe ${safe}: deployed on ${deployed.length} of ${chains.length} chains${failed}.`,
+      ...deployed.map(chainLine), ...listed('Absent:', slugsOf('absent')),
+      ...listed('Not a Safe on', slugsOf('delegated'), DELEGATED),
       ...errors.map((line) => `Error on ${line}`), quotaLine(read)],
   };
 }
