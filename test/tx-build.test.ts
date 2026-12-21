@@ -79,16 +79,22 @@ function f(inputs: unknown[], values: Tx): Call {
   return encodeCall(tx);
 }
 
-let world: { chainId: string; code: string[]; config: unknown; singleton: string; version: string };
+/** code: the contracts with code besides the Safe, whose own code is safeCode. */
+let world: { chainId: string; safeCode: string; code: string[]; config: unknown;
+  singleton: string; version: string };
 let hits: { path: string; method?: string; params?: unknown[] }[] = [];
 
 function rpcResult(rpc: { method?: string; params?: unknown[] }): string {
   const answers: Record<string, string> = { eth_chainId: world.chainId,
     eth_getStorageAt: `0x${world.singleton.slice(2).padStart(64, '0')}`,
     eth_call: encodeAbiParameters([{ type: 'string' }], [world.version]) };
-  const code = world.code.includes(String(rpc.params?.[0])) ? '0x60' : '0x';
+  const address = String(rpc.params?.[0]);
+  const code = address === SAFE ? world.safeCode : world.code.includes(address) ? '0x60' : '0x';
   return answers[rpc.method ?? ''] ?? code;
 }
+
+/** The addresses whose code was read, in order. */
+const codeReads = () => hits.filter((h) => h.method === 'eth_getCode').map((h) => h.params?.[0]);
 
 async function handle(req: IncomingMessage, res: ServerResponse) {
   let text = '';
@@ -113,7 +119,7 @@ const QUIET = { isTTY: false, out: () => {}, err: () => {},
 after(() => { server.closeAllConnections(); server.close(); });
 after(() => { rmSync(DIR, { recursive: true, force: true }); });
 beforeEach(() => {
-  world = { chainId: '0xaa36a7', code: [...MULTISENDS], config: {}, singleton: S141,
+  world = { chainId: '0xaa36a7', safeCode: '0x60', code: [...MULTISENDS], config: {}, singleton: S141,
     version: '1.4.1' };
   hits = [];
   process.env.SAFE_AGENT_SKILL_TEST = '1';
@@ -312,8 +318,9 @@ test('two calls: the text, and a delegatecall to the MultiSendCallOnly found', a
     `Safe transaction: to ${MULTISENDS[0]} (MultiSendCallOnly 1.4.1, evm flavour), value 0 wei, ` +
     'operation 1 (delegatecall)', `Data: ${multiSendData(calls)}`, '']]);
   assert.deepEqual(hits.map((h) => [h.path, h.method, h.params]), [['/rpc', 'eth_chainId', []],
-    ['/rpc', 'eth_getStorageAt', [SAFE, '0x0', 'latest']],
+    ['/rpc', 'eth_getCode', [SAFE, 'latest']],
     ['/rpc', 'eth_call', [{ to: SAFE, data: '0xffa1ad74' }, 'latest']],
+    ['/rpc', 'eth_getStorageAt', [SAFE, '0x0', 'latest']],
     ['/rpc', 'eth_getCode', [MULTISENDS[0], 'latest']]]);
 });
 
@@ -333,7 +340,7 @@ test('MultiSendCallOnly: by the flavour of the singleton and the Safe version', 
     [world, hits] = [{ ...world, chainId: hexId, singleton, version, code }, []];
     const got = await findMultiSend(ep, chain, chainId, SAFE);
     assert.deepEqual([got.address, `${got.version}, ${got.flavour}`], [msco, label]);
-    assert.deepEqual(hits.filter((h) => h.method === 'eth_getCode').map((h) => h.params?.[0]), asked);
+    assert.deepEqual(codeReads(), [SAFE, ...asked]);
   }
   world = { ...world, chainId: '0xaa36a7', singleton: S130, version: '1.3.0', code: [] };
   await refused(batch([DEAD_TX, DEAD_TX]), 'no MultiSendCallOnly for a Safe "1.3.0" of the evm ' +
@@ -342,7 +349,7 @@ test('MultiSendCallOnly: by the flavour of the singleton and the Safe version', 
   [world, hits] = [{ ...world, singleton: Z141L2, version: '1.4.1', code: [M141, M141Z] }, []];
   await refused(batch([DEAD_TX, DEAD_TX]), 'no MultiSendCallOnly for a Safe "1.4.1" of the ' +
     'zksync flavour on sep: none deployed on chain 11155111');
-  assert.equal(hits.filter((h) => h.method === 'eth_getCode').length, 0);
+  assert.deepEqual(codeReads(), [SAFE]);
   world = { ...world, singleton: Z130, version: '1.5.0', code: all };
   await refused(batch([DEAD_TX, DEAD_TX]), 'no MultiSendCallOnly for a Safe "1.5.0" of the ' +
     'zksync flavour on sep: none deployed on chain 11155111');
@@ -351,13 +358,24 @@ test('MultiSendCallOnly: by the flavour of the singleton and the Safe version', 
   assert.equal(hits.length, 1);
 });
 
+test('several calls: refused for an address that is no Safe contract', async () => {
+  const file = batch([DEAD_TX, DEAD_TX]);
+  world.safeCode = '0x';
+  await refused(file, `no contract at ${SAFE} on sep`);
+  // EIP-7702: the account runs the code of a Safe singleton, but its own key can still sign.
+  world.safeCode = `0xef0100${S141.slice(2).toLowerCase()}`;
+  await refused(file, `${SAFE} on sep is an account with an EIP-7702 delegation, not a Safe ` +
+    'proxy: its key can act alone');
+  assert.deepEqual(codeReads(), [SAFE, SAFE]);
+});
+
 test('without --rpc-url, several calls use the public RPC of the Safe Config Service', async () => {
   world.config = { publicRpcUri: { authentication: 'NO_AUTHENTICATION', value: `${origin}/pub` } };
   writeFileSync(FILE, batch([DEAD_TX, DEAD_TX]));
   const r = await build({ chain: 'sep', safe: SAFE, 'from-file': FILE }, QUIET, origin);
   assert.equal((r.data as Out['data'])?.multiSend, MULTISENDS[0]);
   assert.deepEqual(hits.map((h) => h.path),
-    ['/api/v1/chains/11155111/', '/pub', '/pub', '/pub', '/pub']);
+    ['/api/v1/chains/11155111/', ...Array<string>(5).fill('/pub')]);
 });
 
 test('the chain ID of the file must be the chain of --chain', async () => {
