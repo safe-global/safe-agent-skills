@@ -393,6 +393,58 @@ test('runInit refuses overwriting auth.json without --yes in initLocal and initC
 const OP_REF = 'op://Private/Safe/api_key';
 const savedJson = () => JSON.parse(readFileSync(configPath(), 'utf8')) as Record<string, unknown>;
 
+test('an empty answer keeps a key in a vault, with or without a config', async () => {
+  await withTempHome(async () => {
+    // With SAFE_API_KEY the quota read never starts the real 1Password CLI.
+    process.env.SAFE_API_KEY = 'env_key';
+    mock.method(globalThis, 'fetch', () => Promise.resolve(new Response('{}', {
+      headers: AUTH_HEADERS })));
+    const authFile = saveAuthPointer({ backend: 'onepassword', ref: OP_REF });
+    const before = readFileSync(authFile, 'utf8');
+    for (const round of ['no config', 'a config']) {
+      const run = makeCtx({ isTTY: true, confirm: true, answers: ['', SAFE] });
+      const res = await runInit({}, run.ctx);
+      assert.match(run.asked[0] ?? '', /empty: keep the saved key/, round);
+      assert.match(run.out(), /^API key: in 1Password \(kept\)$/m, round);
+      assert.deepEqual(res.data, { path: configPath(), apiKey: 'set', safe: SAFE }, round);
+      assert.equal(readFileSync(authFile, 'utf8'), before, round);
+      assert.deepEqual(savedJson(), { safe: SAFE }, round);
+    }
+
+    // A plaintext key in the config is used before the pointer, so both stay.
+    saveConfig({ apiKey: 'plain_key', safe: SAFE });
+    const both = makeCtx({ isTTY: true, confirm: true, answers: ['', ''] });
+    await runInit({}, both.ctx);
+    assert.match(both.out(), /^API key: set \(kept\)$/m);
+    assert.equal(readFileSync(authFile, 'utf8'), before);
+    assert.deepEqual(savedJson(), { apiKey: 'plain_key' });
+
+    // A new key replaces the pointer, and the question says so.
+    const typed = makeCtx({ isTTY: true, confirm: true, answers: ['new_key', ''] });
+    await runInit({}, typed.ctx);
+    assert.match(typed.asked.at(-1) ?? '', /the key pointer .*auth\.json is removed/);
+    assert.equal(existsSync(authFile), false);
+  });
+});
+
+test('no answer keeps a key that cannot be used, and a new key replaces it', async () => {
+  await withTempHome(async () => {
+    mock.method(globalThis, 'fetch', () => Promise.resolve(new Response('{}', {
+      headers: AUTH_HEADERS })));
+    writeFileSync(saveAuthPointer({ backend: 'onepassword', ref: OP_REF }), '{bad');
+    const empty = makeCtx({ isTTY: true, answers: ['', ''] });
+    await assert.rejects(() => runInit({}, empty.ctx), { code: 'usage' });
+    assert.doesNotMatch(empty.asked[0] ?? '', /keep the saved key/);
+
+    const declined = makeCtx({ isTTY: true, answers: ['new_key', ''] });
+    await assert.rejects(() => runInit({}, declined.ctx), { code: 'refused' });
+    assert.equal(existsSync(authPointerPath()), true);
+    await runInit({}, makeCtx({ isTTY: true, yes: true, answers: ['new_key', ''] }).ctx);
+    assert.equal(existsSync(authPointerPath()), false);
+    assert.deepEqual(savedJson(), { apiKey: 'new_key' });
+  });
+});
+
 test('a new pointer rewrites a config that later commands refuse', async () => {
   await withTempHome(async () => {
     const argv = ['--api-key-ref', OP_REF, '--yes', '--json'];

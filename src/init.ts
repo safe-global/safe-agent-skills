@@ -57,6 +57,9 @@ function savedPointer(): Pointer {
   }
 }
 
+const inVault = (pointer: Pointer): pointer is { vault: string } =>
+  pointer !== null && 'vault' in pointer;
+
 /** The API key, never printed: one line with no other character. */
 function checkKey(key: string): string {
   if (key === '') throw usage(`no API key was given. ${NOTHING}`);
@@ -111,7 +114,8 @@ async function fromFlags(values: Values, stdin: StdinSource): Promise<Given> {
   return { apiKey, safe };
 }
 
-/** The answers at the terminal. An empty key keeps the saved key; an empty Safe is none. */
+/** The answers at the terminal. An empty key keeps the saved key, in the config or in a vault;
+ * an empty Safe is none. */
 async function fromPrompts(io: Io, answer: Answer, hasKey: boolean): Promise<Given> {
   io.err(`${DASHBOARD}\n`);
   const keep = hasKey ? '; empty: keep the saved key' : '';
@@ -158,8 +162,12 @@ function configNotes(saved: Saved): string[] {
   return notes;
 }
 
-/** The key after this run. */
+/** The key after this run. A key in the config is used before the pointer. */
 function keyLines({ saved, pointer, next, newKey }: Change): string[] {
+  if (next.apiKey === undefined && pointer !== null) {
+    return [inVault(pointer) ? `API key: in ${pointer.vault} (kept)`
+      : `API key: not usable: ${pointer.why}`];
+  }
   const line = `API key: ${change(saved.config.apiKey, next.apiKey, 'set', 'not set')}`;
   return newKey && pointer !== null
     ? [line, `the key pointer ${authPointerPath()} is removed`] : [line];
@@ -205,6 +213,12 @@ function writeSummaryLines(ctx: Context, path: string, lines: string[]): void {
   }
 }
 
+/** The key that later commands find, for --json. */
+function keyState({ next, pointer }: Change): string {
+  if (next.apiKey !== undefined || inVault(pointer)) return 'set';
+  return pointer === null ? 'not set' : 'not usable';
+}
+
 const nextConfig = (saved: Config, set: Given): Config => ({
   apiKey: set.apiKey ?? saved.apiKey,
   safe: set.safe === undefined ? saved.safe : set.safe ?? undefined,
@@ -213,7 +227,7 @@ const nextConfig = (saved: Config, set: Given): Config => ({
 async function initLocal(values: Values, ctx: Context, stdin: StdinSource): Promise<Result> {
   const path = configPath();
   const [saved, pointer] = [configForInit(), savedPointer()];
-  const hasKey = saved.config.apiKey !== undefined;
+  const hasKey = saved.config.apiKey !== undefined || inVault(pointer);
   const set = await given(values, ctx, hasKey, stdin);
   const newKey = set.apiKey !== undefined;
   const next = nextConfig(saved.config, set);
@@ -228,7 +242,7 @@ async function initLocal(values: Values, ctx: Context, stdin: StdinSource): Prom
   }
   writeSummaryLines(ctx, path, lines);
   await showQuota(ctx.io);
-  return { data: { path, apiKey: next.apiKey === undefined ? 'not set' : 'set', safe: next.safe ?? null }, text: [] };
+  return { data: { path, apiKey: keyState(planned), safe: next.safe ?? null }, text: [] };
 }
 
 function clearOsClipboard(isDarwin: boolean, exec: typeof execFileSync): boolean {
