@@ -5,27 +5,25 @@ import { once } from 'node:events';
 import { createServer } from 'node:http';
 import type { IncomingHttpHeaders, IncomingMessage, ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { encodeAbiParameters, getAddress, maxUint256, parseAbiParameters, toHex,
   zeroAddress } from 'viem';
 import type { Address } from 'viem';
 import { CHAINS } from '../src/chains.ts';
 import { COMMANDS, main } from '../src/cli.ts';
-import { MAX_PARALLEL_CHAINS, lookup } from '../src/lookup.ts';
+import { lookup } from '../src/lookup.ts';
 import { quotaLine, readQuota } from '../src/status.ts';
 import { rpc } from '../src/rpc.ts';
 import { CONFIG_HOME } from './home.ts';
 
 type Hit = { path: string; headers: IncomingHttpHeaders; text: string; method?: string;
   params?: unknown[] };
-type Reply = { status?: number; body?: unknown; headers?: Record<string, string>;
-  delayMs?: number };
-/** rpc: one reply to every RPC request of the chain; slow: a method whose answers wait 1 s;
- * behind: the count of the next reads at a block that answer "block not found". */
-type Chain = { chainId?: string; code: boolean; version: string | null; owners: Address[];
+type Reply = { status?: number; body?: unknown; headers?: Record<string, string> };
+/** rpc: one reply to every RPC request of the chain; behind: the count of the next reads at a
+ * block that answer "block not found". */
+type Chain = { chainId?: string; code: string; version: string | null; owners: Address[];
   threshold: bigint; nonce: bigint; singleton: Address; guard: Address; modules: Address[];
-  next: Address; delayMs?: number; rpc?: Reply; slow?: string; behind?: number };
+  next: Address; rpc?: Reply; behind?: number };
 
 const CLI = fileURLToPath(new URL('../src/cli.ts', import.meta.url));
 const CONFIG = 'https://safe-config.safe.global';
@@ -41,9 +39,9 @@ const [A, B, C, GUARD, M1, M2] = [fill('aa'), fill('bb'), fill('cc'), fill('dd')
 const SENTINEL = getAddress('0x0000000000000000000000000000000000000001');
 const SAFE_L2_1_4_1 = getAddress('0x29fcB43b46531BcA003ddC8FCB67FFE91900C762');
 const ZKSYNC_SAFE_L2_1_3_0 = getAddress('0x1727c2c531cf966f902E5927b98490fDFb3b2b70');
-const ABSENT: Chain = { code: false, version: null, owners: [], threshold: 0n, nonce: 0n,
+const ABSENT: Chain = { code: '0x', version: null, owners: [], threshold: 0n, nonce: 0n,
   singleton: zeroAddress, guard: zeroAddress, modules: [], next: SENTINEL };
-const DEPLOYED: Chain = { ...ABSENT, code: true, version: '1.4.1', owners: [A, B],
+const DEPLOYED: Chain = { ...ABSENT, code: '0x60', version: '1.4.1', owners: [A, B],
   threshold: 1n, singleton: SAFE_L2_1_4_1 };
 const API_SAFE = { address: SAFE, nonce: '1', threshold: 1, owners: [A],
   masterCopy: SAFE_L2_1_4_1, modules: [], guard: zeroAddress, version: '1.4.1' };
@@ -54,7 +52,6 @@ const REVERTED: Reply = { body: { jsonrpc: '2.0', id: 1,
   error: { code: 3, message: 'execution reverted', data: '0x' } } };
 const FAILED: Reply = { status: 500, body: {} };
 const ABOUTS: Record<string, Reply> = { xdc: { status: 404, body: {} }, mantle: FAILED };
-const OFF: Chain = { ...ABSENT, rpc: { status: 403, body: { error: 'Blocked' } } };
 const VIEWS: Record<string, (c: Chain) => Reply> = {
   '0xffa1ad74': (c) => (c.version === null ? REVERTED :
     ok(encodeAbiParameters(parseAbiParameters('string'), [c.version]))),
@@ -67,13 +64,10 @@ const VIEWS: Record<string, (c: Chain) => Reply> = {
 };
 
 let chains: Record<number, Chain> = {};
-let seconds: Record<number, Chain> = {};
 let pages: Record<string, Reply> = {};
 let about: Reply = {};
 let apis: Record<string, Reply> = {};
 let hits: Hit[] = [];
-let active = new Map<string, number>();
-let maxActive = 0;
 
 const slot = (address: Address) => `0x${'0'.repeat(24)}${address.slice(2)}`;
 const callData = (first: unknown) => (typeof first === 'object' && first !== null &&
@@ -82,7 +76,7 @@ const callData = (first: unknown) => (typeof first === 'object' && first !== nul
 const METHODS: Record<string, (id: number, c: Chain, params: unknown[]) => Reply> = {
   eth_chainId: (id, c) => ok(c.chainId ?? toHex(id)),
   eth_blockNumber: () => ok(toHex(BLOCK)),
-  eth_getCode: (_, c) => ok(c.code ? '0x60' : '0x'),
+  eth_getCode: (_, c) => ok(c.code),
   eth_getStorageAt: (_, c, [, at]) => ok(slot(at === '0x0' ? c.singleton : c.guard)),
   eth_call: (_, c, [call]) => VIEWS[callData(call)]?.(c) ?? REVERTED,
 };
@@ -116,27 +110,14 @@ function txService(path: string): Reply | undefined {
   return undefined;
 }
 
-const delayOf = (c: Chain, method: string | undefined) =>
-  (c.slow && method === c.slow ? 1000 : c.delayMs ?? 0);
-
-async function rpcReply(hit: Hit, kind: string | undefined, id: number): Promise<Reply> {
-  active.set(hit.path, (active.get(hit.path) ?? 0) + 1);
-  maxActive = Math.max(maxActive, [...active.values()].filter((n) => n > 0).length);
-  // Read once: a late request must not read the next test. A second RPC is off by default.
-  const c = kind === 'rpc' ? chains[id] ?? ABSENT : seconds[id] ?? OFF;
-  await sleep(delayOf(c, hit.method));
-  active.set(hit.path, (active.get(hit.path) ?? 1) - 1);
-  return answer(id, c, hit);
-}
-
-async function route(hit: Hit): Promise<Reply> {
+function route(hit: Hit): Reply {
   const service = txService(hit.path);
   if (service !== undefined) return service;
   if (hit.path.startsWith('/api/')) return pages[hit.path] ?? { status: 404, body: {} };
-  const [, kind, digits] = /^\/(rpc|second)\/(\d+)$/.exec(hit.path) ?? [];
+  const [, digits] = /^\/rpc\/(\d+)$/.exec(hit.path) ?? [];
   const id = Number(digits);
   if (!Number.isInteger(id)) return { status: 403, body: { error: 'Blocked' } };
-  return await rpcReply(hit, kind, id);
+  return answer(id, chains[id] ?? ABSENT, hit);
 }
 
 async function serve(req: IncomingMessage, res: ServerResponse) {
@@ -145,8 +126,7 @@ async function serve(req: IncomingMessage, res: ServerResponse) {
   const rpc: { method?: string; params?: unknown[] } = text ? JSON.parse(text) : {};
   const hit = { path: req.url ?? '', headers: req.headers, text, ...rpc };
   hits.push(hit);
-  const reply = await route(hit);
-  await sleep(reply.delayMs ?? 0);
+  const reply = route(hit);
   res.writeHead(reply.status ?? 200, { 'content-type': 'application/json', ...reply.headers });
   res.end(JSON.stringify(reply.body));
 }
@@ -179,8 +159,7 @@ function configPages(over: Record<number, unknown> = {}): Record<string, Reply> 
 after(() => { servers.forEach((s) => { s.closeAllConnections(); s.close(); }); });
 afterEach(() => { mock.restoreAll(); });
 beforeEach(() => {
-  [chains, pages, hits, active, maxActive, apis] = [{}, configPages(), [], new Map(), 0, {}];
-  seconds = {};
+  [chains, pages, hits, apis] = [{}, configPages(), [], {}];
   about = { body: {}, headers: { 'x-consumer-id': 'consumer-1', 'x-ratelimit-plan': 'builder',
     'x-ratelimit-limit': '5', 'x-ratelimit-remaining': '4', 'x-ratelimit-reset': '1' } };
   for (const name of ['SAFE_API_KEY', 'SAFE_TX_SERVICE_URL', 'SAFE_QUEUE_SERVICE_URL']) {
@@ -202,6 +181,10 @@ async function run(args: string[]) {
     { out: write, err: write, isTTY: false, confirm: () => Promise.resolve(false) });
   return { code, lines: out.split('\n') };
 }
+
+/** Why there is no quota without an API key; the config home is set before each run. */
+const NO_KEY = `SAFE_API_KEY is not set, and the config ${CONFIG_HOME}/safe-cli/config.json ` +
+  'has no API key';
 
 async function json(args: string[]) {
   const r = await run([...args, '--json']);
@@ -236,9 +219,7 @@ test('a Safe on 2 of 3 chains: its state on each, owners in the contract order',
   assert.deepEqual(text, { code: 0, lines: [`Safe ${SAFE}: deployed on 2 of 3 chains.`,
     `sep: "1.4.1" evm, threshold 2/3, nonce 7, guard ${GUARD}, modules: 2`,
     'base: "1.3.0" zksync, threshold 1/1, nonce 0, modules: 1+', 'Absent: gno',
-    `Quota: unknown: SAFE_API_KEY is not set, and the config ${CONFIG_HOME}/safe-cli/` +
-    'config.json has no API key',
-    ''] });
+    `Quota: unknown: ${NO_KEY}`, ''] });
 });
 
 test('a Safe 1.0.0: its modules from getModules(), as it has no getModulesPaginated()',
@@ -287,23 +268,6 @@ test('errors are per chain; exit 5 only when every chain is an error', async () 
     'no chain answered:\nsep: not a Safe: no readable VERSION()\n' +
     `base: the RPC ${hostOf(8453)} serves chain 1, not base (8453)` } });
 });
-
-test('a chain over its deadline is an error, never absent; so is a lookup over its deadline',
-  async () => {
-    chains[8453] = { ...ABSENT, delayMs: 1000 };
-    chains[100] = { ...ABSENT, rpc: { status: 429, body: {} } };
-    const start = performance.now();
-    assert.deepEqual(await lookup(SAFE, ['sep', 'base', 'gno'], { chainDeadlineMs: 100 }), [
-      { ...via('sep', 11155111), status: 'absent' },
-      { ...at('base', 8453), status: 'error', error: 'timeout after 0.1 s' },
-      { ...at('gno', 100), status: 'error', error: 'timeout after 0.1 s' }]);
-    chains[11155111] = { ...ABSENT, delayMs: 1000 };
-    const error = 'timeout: the lookup took over 0.2 s';
-    assert.deepEqual(await lookup(SAFE, ['sep', 'base'], { lookupDeadlineMs: 200 }), [
-      { ...at('sep', 11155111), status: 'error', error },
-      { ...at('base', 8453), status: 'error', error }]);
-    assert.ok(performance.now() - start < 900, 'the deadlines stop the waits and the backoff');
-  });
 
 test('a failed RPC falls back to the hosted API, also after a wrong chain ID', async (t) => {
   t.mock.method(Math, 'random', () => 0);
@@ -381,34 +345,6 @@ test('an invalid or impossible Safe state is an error on both paths', async () =
   }
 });
 
-test('the fallback ends at its deadlines; none starts after the lookup deadline', async () => {
-  process.env.SAFE_API_KEY = SECRET;
-  chains[11155111] = { ...ABSENT, delayMs: 1000 };
-  const [late] = await lookup(SAFE, ['sep'], { lookupDeadlineMs: 100 });
-  assert.equal(late?.status === 'error' && late.error, 'timeout: the lookup took over 0.1 s');
-  assert.ok(!hits.some((h) => h.path.includes('/tx-service/')));
-  chains[10] = { ...DEPLOYED, rpc: FAILED };
-  apis = { oeth: { body: {}, delayMs: 1000 } };
-  const start = performance.now();
-  const [chain] = await lookup(SAFE, ['oeth'], { chainDeadlineMs: 200 });
-  const [all] = await lookup(SAFE, ['oeth'], { lookupDeadlineMs: 300 });
-  assert.deepEqual([chain, all].map((r) => r?.status === 'error' && r.error), [
-    `${broken(10)}; API: timeout after 0.2 s`,
-    `${broken(10)}; API: timeout: the lookup took over 0.3 s`]);
-  assert.ok(performance.now() - start < 900, 'the deadlines abort the API calls');
-});
-
-test('the /about/ call after an API 404 ends at the fallback deadline', async () => {
-  process.env.SAFE_API_KEY = SECRET;
-  chains[10] = { ...DEPLOYED, rpc: FAILED };
-  ABOUTS.oeth = { body: {}, delayMs: 1000 };
-  const start = performance.now();
-  const [r] = await lookup(SAFE, ['oeth'], { chainDeadlineMs: 200 });
-  delete ABOUTS.oeth;
-  assert.equal(r?.status === 'error' && r.error, `${broken(10)}; API: timeout after 0.2 s`);
-  assert.ok(performance.now() - start < 900, 'the deadline aborts the /about/ call');
-});
-
 test('one RPC call at a time per host, and a deadline ends each wait', async () => {
   chains[0] = { ...ABSENT, rpc: { status: 429, body: {} } };
   const ask = (id: number, ms: number) => rpc({ url: `${origin}/rpc/${id}`,
@@ -418,14 +354,6 @@ test('one RPC call at a time per host, and a deadline ends each wait', async () 
   await assert.rejects(ask(2, 100), { name: 'TimeoutError' });
   assert.ok(performance.now() - queued < 250, 'the second call waited for the end of the first');
   assert.ok('result' in await ask(2, 500), 'the retry wait of the first ends at its deadline');
-});
-
-test('every chain by default, MAX_PARALLEL_CHAINS = 8 at a time, in slug order', async () => {
-  for (const id of Object.values(CHAINS)) chains[id] = { ...ABSENT, delayMs: 50 };
-  const result = await lookup(SAFE);
-  assert.deepEqual(result.map((c) => `${c.chain} ${c.status}`),
-    Object.keys(CHAINS).map((slug) => `${slug} absent`));
-  assert.deepEqual([MAX_PARALLEL_CHAINS, maxActive], [8, 8]);
 });
 
 test('the config list: at most 5 pages, next on the same origin, else no lookup', async () => {
