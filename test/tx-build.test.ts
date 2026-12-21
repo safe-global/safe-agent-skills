@@ -320,31 +320,32 @@ test('two calls: the text, and a delegatecall to the MultiSendCallOnly found', a
 test('MultiSendCallOnly: by the flavour of the singleton and the Safe version', async () => {
   const [M141, M130, M130E, M141Z, M130Z, M150] = MULTISENDS;
   const all = [...MULTISENDS];
-  const cases: [string, string, string[], string, string, string[]][] = [
-    [S141, '1.4.1', all, M141, '1.4.1, evm', [M141]],
-    [S130, '1.3.0', all, M130, '1.3.0, evm', [M130]],
-    [S130, '1.3.0', [M130E], M130E, '1.3.0, evm', [M130, M130E]],
-    [Z130, '1.3.0', all, M130Z, '1.3.0, zksync', [M130Z]],
-    [Z141L2, '1.4.1', all, M141Z, '1.4.1, zksync', [M141Z]],
-    [S150, '1.5.0', all, M150, '1.5.0, evm', [M150]]];
-  for (const [singleton, version, code, msco, label, asked] of cases) {
-    [world, hits] = [{ ...world, singleton, version, code }, []];
-    const { stdout } = await run(batch([DEAD_TX, DEAD_TX]));
-    assert.ok(stdout.includes(`: to ${msco} (MultiSendCallOnly ${label} flavour), `), stdout);
-    const getCode = hits.filter((h) => h.method === 'eth_getCode');
-    assert.deepEqual(getCode.map((h) => h.params?.[0]), asked);
+  const ep = endpoint(`${origin}/rpc`);
+  assert.ok(ep !== null);
+  const cases: [string, number, string, string, string, string[], string, string, string[]][] = [
+    ['sep', 11155111, '0xaa36a7', S141, '1.4.1', all, M141, '1.4.1, evm', [M141]],
+    ['sep', 11155111, '0xaa36a7', S130, '1.3.0', all, M130, '1.3.0, evm', [M130]],
+    ['sep', 11155111, '0xaa36a7', S130, '1.3.0', [M130E], M130E, '1.3.0, evm', [M130, M130E]],
+    ['zksync', 324, '0x144', Z130, '1.3.0', all, M130Z, '1.3.0, zksync', [M130Z]],
+    ['zksync', 324, '0x144', Z141L2, '1.4.1', all, M141Z, '1.4.1, zksync', [M141Z]],
+    ['sep', 11155111, '0xaa36a7', S150, '1.5.0', all, M150, '1.5.0, evm', [M150]]];
+  for (const [chain, chainId, hexId, singleton, version, code, msco, label, asked] of cases) {
+    [world, hits] = [{ ...world, chainId: hexId, singleton, version, code }, []];
+    const got = await findMultiSend(ep, chain, chainId, SAFE);
+    assert.deepEqual([got.address, `${got.version}, ${got.flavour}`], [msco, label]);
+    assert.deepEqual(hits.filter((h) => h.method === 'eth_getCode').map((h) => h.params?.[0]), asked);
   }
-  world = { ...world, singleton: S130, version: '1.3.0', code: [] };
+  world = { ...world, chainId: '0xaa36a7', singleton: S130, version: '1.3.0', code: [] };
   await refused(batch([DEAD_TX, DEAD_TX]), 'no MultiSendCallOnly for a Safe "1.3.0" of the evm ' +
     `flavour on sep: no code at ${M130}, ${M130E}`);
-  [world, hits] = [{ ...world, singleton: Z141L2, version: '1.4.1', code: [M141] }, []];
+  // zkSync singleton on Sepolia refused even if bytecode exists at M141Z
+  [world, hits] = [{ ...world, singleton: Z141L2, version: '1.4.1', code: [M141, M141Z] }, []];
   await refused(batch([DEAD_TX, DEAD_TX]), 'no MultiSendCallOnly for a Safe "1.4.1" of the ' +
-    `zksync flavour on sep: no code at ${M141Z}`);
-  const asked = hits.filter((h) => h.method === 'eth_getCode').map((h) => h.params?.[0]);
-  assert.deepEqual(asked, [M141Z]);
+    'zksync flavour on sep: none deployed on chain 11155111');
+  assert.equal(hits.filter((h) => h.method === 'eth_getCode').length, 0);
   world = { ...world, singleton: Z130, version: '1.5.0', code: all };
   await refused(batch([DEAD_TX, DEAD_TX]), 'no MultiSendCallOnly for a Safe "1.5.0" of the ' +
-    'zksync flavour on sep: known versions 1.3.0, 1.4.1');
+    'zksync flavour on sep: none deployed on chain 11155111');
   [world.chainId, hits] = ['0x1', []];
   await refused(batch([DEAD_TX, DEAD_TX]), `the RPC ${host} serves chain 1, not sep (11155111)`);
   assert.equal(hits.length, 1);
@@ -438,6 +439,10 @@ test('toSafeTx throws CliError usage; readSource, findMultiSend, buildOn, and su
     assert.throws(
       () => toSafeTx([sampleCall, sampleCall], null),
       (err: unknown) => err instanceof CliError && err.code === 'usage',
+    );
+    assert.throws(
+      () => multiSendData([sampleCall, { ...sampleCall, to: zeroAddress }]),
+      (err: unknown) => err instanceof CliError && err.code === 'usage' && /zero address/.test(err.message),
     );
 
     writeFileSync(FILE, batch([APPROVE_TX]));

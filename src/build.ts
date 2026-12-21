@@ -4,7 +4,7 @@ import { concat, encodeFunctionData, getAddress, isAddress, maxUint256, parseAbi
 import type { Abi, Address, Hex } from 'viem';
 import { chainIdOf } from './chains.ts';
 import type { Command, Io, Result, Values } from './cli.ts';
-import { isZksyncSingleton, MULTISEND_CALL_ONLY, readSingleton } from './deployments.ts';
+import { isZksyncSingleton, multiSendCallOnlyFor, readSingleton } from './deployments.ts';
 import type { Flavour } from './deployments.ts';
 import { CliError } from './errors.ts';
 import { isObject, parseJson, quote } from './lib.ts';
@@ -304,6 +304,11 @@ export function encodeCall(tx: BatchTx): Call {
 
 /** multiSend(bytes) of the calls, each packed as operation 0 | to | value | data size | data. */
 export function multiSendData(calls: Call[]): Hex {
+  for (const [i, c] of calls.entries()) {
+    if (c.to === zeroAddress) {
+      throw usage(`calls[${i}].to: the zero address; use the Safe address to call the Safe itself`);
+    }
+  }
   const packed = calls.map((c) => concat([OPERATION_CALL, c.to, toHex(c.value, { size: 32 }),
     toHex(size(c.data), { size: 32 }), c.data]));
   return lowerHex(encodeFunctionData({ abi: MULTISEND_ABI, functionName: 'multiSend',
@@ -366,15 +371,14 @@ export async function findMultiSend(ep: RpcEndpoint, chain: string, chainId: num
   const flavour = isZksyncSingleton(await readSingleton(ep, safe, { signal })) ? 'zksync' : 'evm';
   const answer = await rpc(ep, 'eth_call', [{ to: safe, data: VERSION_CALL }, 'latest'], signal);
   const version = versionOf(answer) ?? '';
-  const candidates = MULTISEND_CALL_ONLY[flavour].get(version) ?? [];
+  const candidates = multiSendCallOnlyFor(flavour, version, chainId);
   for (const candidate of candidates) {
     const code = resultOf(ep, 'eth_getCode',
       await rpc(ep, 'eth_getCode', [candidate, 'latest'], signal));
     if (code !== '0x') return { address: candidate, version, flavour };
   }
   const why = candidates.length === 0
-    ? `known versions ${[...MULTISEND_CALL_ONLY[flavour].keys()].join(', ')}`
-    : `no code at ${candidates.join(', ')}`;
+    ? `none deployed on chain ${chainId}` : `no code at ${candidates.join(', ')}`;
   throw refused(`no MultiSendCallOnly for a Safe ${quote(version)} of the ${flavour} flavour ` +
     `on ${chain}: ${why}`);
 }
