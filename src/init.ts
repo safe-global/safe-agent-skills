@@ -191,7 +191,8 @@ async function confirm(saved: Saved, replaced: Pointer, lines: string[],
   throw new CliError('refused', `not confirmed; ${path} is unchanged`);
 }
 
-/** One read of the hosted API with the key in use; a failure is a warning. */
+/** One read of the hosted API with the key in use. The settings are saved and complete at this
+ * point, so a failure, also of the read of the key, is a warning. */
 async function showQuota(io: Io): Promise<void> {
   if (envApiKey() !== undefined) {
     io.err('safe: SAFE_API_KEY is set, and it overrides the key of the config.\n');

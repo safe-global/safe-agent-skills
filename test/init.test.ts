@@ -393,6 +393,20 @@ test('runInit refuses overwriting auth.json without --yes in initLocal and initC
 const OP_REF = 'op://Private/Safe/api_key';
 const savedJson = () => JSON.parse(readFileSync(configPath(), 'utf8')) as Record<string, unknown>;
 
+test('a saved init exits 0 with a warning when the vault key cannot be read afterwards',
+  async () => {
+    await withTempHome(async () => {
+      chmodSync(saveAuthPointer({ backend: 'onepassword', ref: OP_REF }), 0o644);
+      const res = await runCliInit(['--safe', SAFE, '--json']);
+      assert.equal(res.code, 0, res.stdout);
+      assert.deepEqual(JSON.parse(res.stdout),
+        { ok: true, data: { path: configPath(), apiKey: 'not usable', safe: SAFE } });
+      assert.match(res.stderr, /warning: Quota: unknown: .*auth\.json is open to other users/);
+      assert.match(res.stderr, /API key: not usable: .*auth\.json is open to other users/);
+      assert.deepEqual(savedJson(), { safe: SAFE });
+    });
+  });
+
 test('an empty answer keeps a key in a vault, with or without a config', async () => {
   await withTempHome(async () => {
     // With SAFE_API_KEY the quota read never starts the real 1Password CLI.
