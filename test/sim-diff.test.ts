@@ -418,7 +418,20 @@ function handleSimulateV1(params: unknown[]): Record<string, unknown> {
   ] };
 }
 
+const simAccessorOk = () =>
+  `0x${[1n, 0x80n, 0xd25n, 1n, 0x60n, 0n].map((n) => n.toString(16).padStart(64, '0')).join('')}`;
+
 function handleRpc(method: string, params: unknown[]): Record<string, unknown> {
+  if (method === 'eth_chainId') return { result: toHex(11155111) };
+  if (method === 'eth_getCode') return { result: '0x60' };
+  if (method === 'eth_getStorageAt') {
+    return { result: `0x${'0'.repeat(24)}${SINGLETON.slice(2).toLowerCase()}` };
+  }
+  if (method === 'eth_call') {
+    return (params[0] as { data: string }).data.startsWith('0xffa1ad74')
+      ? { result: encodeAbiParameters(parseAbiParameters('string'), ['1.4.1']) }
+      : { error: { code: 3, message: 'execution reverted', data: simAccessorOk() } };
+  }
   if (method === 'eth_createAccessList') return handleAccessList(params);
   return method === 'eth_simulateV1' ? handleSimulateV1(params) : { result: '0x' };
 }
