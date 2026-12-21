@@ -340,15 +340,17 @@ function handleSimulateV1(params: unknown[]): Record<string, unknown> {
     blockStateCalls: { calls: { from?: string; to: string; data: string }[] }[];
   };
   const blocks = req.blockStateCalls;
+  const [b0, b1] = blocks;
   const [before, afterSt] = [baseState(), baseState()];
   if (simMode === 'modules-truncated') Object.assign(before, { modules: [MODULE], nextModule: OTHER });
   const isPass1 = req.traceTransfers === true;
-  const isPass2 = blocks.length === 2 && blocks[0]!.calls.length === 1;
-  const isExtraPre = blocks.length === 1;
-  if (isExtraPre) {
+  if (!b0) return { result: [] };
+  const isPass2 = blocks.length === 2 && b0.calls.length === 1;
+  if (blocks.length === 1) {
     return { result: [{ number: '0x10', timestamp: '0x100',
-      calls: blocks[0]!.calls.map((c) => respondMockCall(c, before, false)) }] };
+      calls: b0.calls.map((c) => respondMockCall(c, before, false)) }] };
   }
+  if (!b1) return { result: [] };
   if (isPass2) {
     const tRes = simMode === 'pass2-reverted' ? failCall()
       : simMode === 'pass2-divergent'
@@ -357,23 +359,23 @@ function handleSimulateV1(params: unknown[]): Record<string, unknown> {
     return { result: [
       { number: '0x10', timestamp: '0x100', calls: [tRes] },
       { number: '0x11', timestamp: '0x10c',
-        calls: blocks[1]!.calls.map((c) => respondMockCall(c, afterSt, true)) },
+        calls: b1.calls.map((c) => respondMockCall(c, afterSt, true)) },
     ] };
   }
   if (isPass1) {
     const tRes = applySimMode(afterSt);
     return { result: [
       { number: simBlockNumber, timestamp: '0x100',
-        calls: [tRes, ...blocks[0]!.calls.slice(1).map((c) => respondMockCall(c, afterSt, true))] },
+        calls: [tRes, ...b0.calls.slice(1).map((c) => respondMockCall(c, afterSt, true))] },
       { number: '0x11', timestamp: '0x10c',
-        calls: blocks[1]!.calls.map((c) => respondMockCall(c, afterSt, true)) },
+        calls: b1.calls.map((c) => respondMockCall(c, afterSt, true)) },
     ] };
   }
   return { result: [
     { number: '0x10', timestamp: '0x100',
-      calls: blocks[0]!.calls.map((c) => respondMockCall(c, before, false)) },
+      calls: b0.calls.map((c) => respondMockCall(c, before, false)) },
     { number: '0x11', timestamp: '0x10c',
-      calls: blocks[1]!.calls.map((c) => respondMockCall(c, before, false)) },
+      calls: b1.calls.map((c) => respondMockCall(c, before, false)) },
   ] };
 }
 

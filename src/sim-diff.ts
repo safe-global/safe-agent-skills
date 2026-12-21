@@ -96,6 +96,7 @@ const UNSUPPORTED_SIM_RE =
   /method\b.*\b(not found|not supported|not available|does not exist|unsupported|disabled)|eth_simulatev1.*(not supported|unsupported|disabled|unknown)/i;
 const TX_EXEC_ERROR_RE =
   /insufficient funds|execution reverted|revert|out of gas|intrinsic gas|gas required exceeds|max fee per gas|nonce too (low|high)|oversized data|tx fee cap/i;
+const REVERT_PREFIX_RE = /^execution reverted:\s*/i;
 
 const SAFE_STATE_ABI = parseAbi([
   'function getOwners() view returns (address[])',
@@ -149,6 +150,29 @@ type EventSlotInfo =
   | { kind: 'SignedMessage'; msgHash: Hex };
 type AccessListResult = { ok: boolean; safeSlots: Hex[]; contracts: Address[] };
 type SimBlock = { calls: Record<string, unknown>[]; number?: string; timestamp?: string };
+type PreSnapshot = {
+  snapshot: SafeSnapshot; native: bigint | null; balCalls: Record<string, unknown>[];
+};
+type ProbeExtraResult = {
+  ok: boolean; beforeSlots: Record<string, unknown>[]; afterSlots: Record<string, unknown>[];
+  beforeBals: Record<string, unknown>[]; afterBals: Record<string, unknown>[];
+};
+type ProbeExtraOpts = {
+  ep: RpcEndpoint; safe: Address; tx: Tx; slots: readonly Hex[]; balTargets: readonly Address[];
+  blockTag: string; blockTime: string | undefined; b1Time: string | undefined;
+  pass1Logs: readonly unknown[]; signal?: AbortSignal;
+};
+type PreSnapshotOpts = {
+  ep: RpcEndpoint; safe: Address; initialTargets: readonly Address[];
+  blockTag: string; blockTime: string | undefined; signal?: AbortSignal;
+};
+type AuditExtrasOpts = {
+  ep: RpcEndpoint; safe: Address; tx: Tx; beforeSnap: SafeSnapshot; afterSnap: SafeSnapshot;
+  rawLogs: readonly unknown[]; truncatedLogs: boolean; nftAssets: ReadonlySet<string>;
+  initialTargets: readonly Address[]; parentTag: string; blockTime: string | undefined;
+  b1Time: string | undefined; governanceChanges: GovernanceChange[];
+  balanceDeltas: Map<Address, bigint>; signal?: AbortSignal;
+};
 
 const mappingSlot = (addr: Address, baseSlot: bigint): Hex =>
   keccak256(encodeAbiParameters([{ type: 'address' }, { type: 'uint256' }], [addr, baseSlot]))
@@ -166,15 +190,26 @@ const dataWord = (data: Hex, index: number): bigint | null => {
   return data.length < start + 64 ? null : BigInt(`0x${data.slice(start, start + 64)}`);
 };
 
-function parseLog(raw: unknown): ParsedLog | null {
-  if (!isObject(raw) || typeof raw.address !== 'string' || typeof raw.data !== 'string') return null;
-  if (!isAddress(raw.address, { strict: false }) || !HEX_RE.test(raw.data)) return null;
-  if (!Array.isArray(raw.topics)) return null;
+function parseTopics(raw: unknown): Hex[] | null {
+  if (!Array.isArray(raw)) return null;
   const topics: Hex[] = [];
-  for (const t of raw.topics) {
+  for (const t of raw) {
     if (typeof t !== 'string' || !TOPIC_RE.test(t)) return null;
     topics.push(t.toLowerCase() as Hex);
   }
+  return topics;
+}
+
+function isValidLogFields(raw: unknown): raw is { address: string; data: string; topics: unknown } {
+  if (!isObject(raw)) return false;
+  return typeof raw.address === 'string' && typeof raw.data === 'string'
+    && isAddress(raw.address, { strict: false }) && HEX_RE.test(raw.data);
+}
+
+function parseLog(raw: unknown): ParsedLog | null {
+  if (!isValidLogFields(raw)) return null;
+  const topics = parseTopics(raw.topics);
+  if (topics === null) return null;
   return { address: getAddress(raw.address), topics, data: raw.data.toLowerCase() as Hex };
 }
 
@@ -185,6 +220,17 @@ function addDelta(acc: Acc, asset: Address | 'native', diff: bigint): void {
   acc.deltas.set(asset, cur);
 }
 
+function recordFungibleTransfer(
+  acc: Acc, log: ParsedLog, fromSafe: boolean, toSafe: boolean,
+): void {
+  if (log.topics.length !== 3 || fromSafe === toSafe) return;
+  const amount = dataWord(log.data, 0);
+  if (amount === null || amount === 0n) return;
+  const asset: Address | 'native' =
+    NATIVE_LOG_ADDRESSES.has(log.address.toLowerCase()) ? 'native' : log.address;
+  addDelta(acc, asset, toSafe ? amount : -amount);
+}
+
 function recordTransfer(acc: Acc, safeLower: string, log: ParsedLog): void {
   const [, t1, t2, t3] = log.topics;
   if (t1 === undefined || t2 === undefined) return;
@@ -192,16 +238,10 @@ function recordTransfer(acc: Acc, safeLower: string, log: ParsedLog): void {
   const [fromSafe, toSafe] = [from.toLowerCase() === safeLower, to.toLowerCase() === safeLower];
   if (!fromSafe && !toSafe) return;
   if (t3 !== undefined && log.topics.length === 4) {
-    return void acc.nftTransfers.push({
-      asset: log.address, from, to, tokenId: BigInt(t3).toString(),
-    });
+    acc.nftTransfers.push({ asset: log.address, from, to, tokenId: BigInt(t3).toString() });
+    return;
   }
-  if (log.topics.length !== 3 || fromSafe === toSafe) return;
-  const amount = dataWord(log.data, 0);
-  if (amount === null || amount === 0n) return;
-  const asset: Address | 'native' =
-    NATIVE_LOG_ADDRESSES.has(log.address.toLowerCase()) ? 'native' : log.address;
-  addDelta(acc, asset, toSafe ? amount : -amount);
+  recordFungibleTransfer(acc, log, fromSafe, toSafe);
 }
 
 function erc1155Endpoints(log: ParsedLog, safeLower: string): [Address, Address] | null {
@@ -223,35 +263,67 @@ function recordErc1155Single(acc: Acc, safeLower: string, log: ParsedLog): void 
   });
 }
 
-function recordErc1155Batch(acc: Acc, safeLower: string, log: ParsedLog): void {
-  const pair = erc1155Endpoints(log, safeLower);
-  if (pair === null) return;
-  let ids: readonly bigint[];
-  let values: readonly bigint[];
+function decodeBatchParams(data: Hex): [readonly bigint[], readonly bigint[]] | null {
   try {
-    [ids, values] = decodeAbiParameters([{ type: 'uint256[]' }, { type: 'uint256[]' }], log.data);
-  } catch { return; }
-  if (ids.length !== values.length) return;
-  if (acc.erc1155Transfers.length + ids.length > MAX_SIM_LOGS) { acc.overflow = true; return; }
-  for (let i = 0; i < ids.length; i++) {
-    const [id, val] = [ids[i], values[i]];
-    if (id !== undefined && val !== undefined && val > 0n) {
-      acc.erc1155Transfers.push({ asset: log.address, from: pair[0], to: pair[1],
-        tokenId: id.toString(), amount: val.toString() });
-    }
+    const [ids, values] = decodeAbiParameters([{ type: 'uint256[]' }, { type: 'uint256[]' }], data);
+    return ids.length === values.length ? [ids, values] : null;
+  } catch { return null; }
+}
+
+function pushErc1155BatchItem(
+  acc: Acc, asset: Address, pair: [Address, Address], id: bigint | undefined, val: bigint | undefined,
+): void {
+  if (id !== undefined && val !== undefined && val > 0n) {
+    acc.erc1155Transfers.push({
+      asset, from: pair[0], to: pair[1], tokenId: id.toString(), amount: val.toString(),
+    });
   }
 }
 
+function recordErc1155Batch(acc: Acc, safeLower: string, log: ParsedLog): void {
+  const pair = erc1155Endpoints(log, safeLower);
+  const decoded = pair === null ? null : decodeBatchParams(log.data);
+  if (pair === null || decoded === null) return;
+  const [ids, values] = decoded;
+  if (acc.erc1155Transfers.length + ids.length > MAX_SIM_LOGS) { acc.overflow = true; return; }
+  for (let i = 0; i < ids.length; i++) {
+    pushErc1155BatchItem(acc, log.address, pair, ids[i], values[i]);
+  }
+}
+
+function validPermit2Payload(log: ParsedLog): [bigint, bigint] | null {
+  const [amount, expiration] = [dataWord(log.data, 0), dataWord(log.data, 1)];
+  if (amount === null || expiration === null) return null;
+  if (log.topics[0] === TOPIC_PERMIT2_PERMIT && dataWord(log.data, 2) === null) return null;
+  return [amount, expiration];
+}
+
 function recordPermit2Approval(acc: Acc, safeLower: string, log: ParsedLog): void {
-  const [t0, t1, t2, t3] = log.topics;
+  const [, t1, t2, t3] = log.topics;
   if (log.topics.length !== 4 || !t1 || !t2 || !t3) return;
   if (topicAddress(t1).toLowerCase() !== safeLower) return;
-  const [amount, expiration] = [dataWord(log.data, 0), dataWord(log.data, 1)];
-  if (amount === null || expiration === null) return;
-  if (t0 === TOPIC_PERMIT2_PERMIT && dataWord(log.data, 2) === null) return;
+  const payload = validPermit2Payload(log);
+  if (payload === null) return;
+  const [amount, expiration] = payload;
   acc.approvals.push({
     asset: topicAddress(t2), spender: topicAddress(t3), amount: amount.toString(),
     unlimited: amount >= UNLIMITED_160, via: log.address, expiration: expiration.toString(),
+  });
+}
+
+function recordStandardApproval(acc: Acc, log: ParsedLog, spender: Address): void {
+  const word = log.topics.length === 3 ? dataWord(log.data, 0) : null;
+  if (word === null) return;
+  if (log.topics[0] === TOPIC_APPROVAL) {
+    acc.approvals.push({
+      asset: log.address, spender, amount: word.toString(),
+      unlimited: word >= UNLIMITED_MIN || word === UNLIMITED_96,
+    });
+    return;
+  }
+  const approved = word !== 0n;
+  acc.approvals.push({
+    asset: log.address, spender, amount: approved ? 'all' : 'revoked', unlimited: approved,
   });
 }
 
@@ -261,24 +333,24 @@ function recordApproval(acc: Acc, safeLower: string, log: ParsedLog): void {
   const spender = topicAddress(t2);
   if (t0 === TOPIC_APPROVAL && log.topics.length === 4 && t3 !== undefined) {
     const id = `#${BigInt(t3).toString()}`;
-    return void acc.approvals.push({
+    acc.approvals.push({
       asset: log.address, spender, amount: spender === zeroAddress ? `${id} (revoked)` : id,
       unlimited: false,
     });
+    return;
   }
-  const word = log.topics.length === 3 ? dataWord(log.data, 0) : null;
-  if (word === null) return;
-  if (t0 === TOPIC_APPROVAL) {
-    return void acc.approvals.push({
-      asset: log.address, spender, amount: word.toString(),
-      unlimited: word >= UNLIMITED_MIN || word === UNLIMITED_96,
-    });
-  }
-  const approved = word !== 0n;
-  acc.approvals.push({
-    asset: log.address, spender, amount: approved ? 'all' : 'revoked', unlimited: approved,
-  });
+  recordStandardApproval(acc, log, spender);
 }
+
+const LOG_HANDLERS = new Map<string, (acc: Acc, safeLower: string, log: ParsedLog) => void>([
+  [TOPIC_TRANSFER, recordTransfer],
+  [TOPIC_TRANSFER_SINGLE, recordErc1155Single],
+  [TOPIC_TRANSFER_BATCH, recordErc1155Batch],
+  [TOPIC_APPROVAL, recordApproval],
+  [TOPIC_APPROVAL_ALL, recordApproval],
+  [TOPIC_PERMIT2_APPROVAL, recordPermit2Approval],
+  [TOPIC_PERMIT2_PERMIT, recordPermit2Approval],
+]);
 
 const sortAssetDeltas = (deltas: Acc['deltas']): AssetDelta[] =>
   [...deltas.entries()]
@@ -289,13 +361,7 @@ function processLog(acc: Acc, safeLower: string, raw: unknown): void {
   const log = parseLog(raw);
   const t0 = log?.topics[0];
   if (log === null || t0 === undefined) return;
-  if (t0 === TOPIC_TRANSFER) recordTransfer(acc, safeLower, log);
-  else if (t0 === TOPIC_TRANSFER_SINGLE) recordErc1155Single(acc, safeLower, log);
-  else if (t0 === TOPIC_TRANSFER_BATCH) recordErc1155Batch(acc, safeLower, log);
-  else if (t0 === TOPIC_APPROVAL || t0 === TOPIC_APPROVAL_ALL) recordApproval(acc, safeLower, log);
-  else if (t0 === TOPIC_PERMIT2_APPROVAL || t0 === TOPIC_PERMIT2_PERMIT) {
-    recordPermit2Approval(acc, safeLower, log);
-  }
+  LOG_HANDLERS.get(t0)?.(acc, safeLower, log);
 }
 
 /** Decodes bounded eth_simulateV1 logs; fails closed when logs exceed MAX_SIM_LOGS. */
@@ -476,12 +542,9 @@ function parseSafeSnapshot(
       });
       return { list: list.map((a) => getAddress(a)), complete: getAddress(next) === SENTINEL };
     }),
-    singleton: decodeAddressWord(cSingleton),
-    threshold: decodeUintWord(cThreshold),
-    nonce: decodeUintWord(cNonce),
-    guard: decodeAddressWord(cGuard),
-    moduleGuard: decodeAddressWord(cModGuard),
-    fallbackHandler: decodeAddressWord(cFallback),
+    singleton: decodeAddressWord(cSingleton), threshold: decodeUintWord(cThreshold),
+    nonce: decodeUintWord(cNonce), guard: decodeAddressWord(cGuard),
+    moduleGuard: decodeAddressWord(cModGuard), fallbackHandler: decodeAddressWord(cFallback),
   };
 }
 
@@ -521,25 +584,43 @@ function diffUintField(
   return false;
 }
 
+function diffOwners(
+  changes: GovernanceChange[], before: Address[] | null, after: Address[] | null,
+): boolean {
+  if (before !== null && after !== null) {
+    changes.push(...diffAddressSet(before, after,
+      (owner) => ({ kind: 'AddedOwner', owner }), (owner) => ({ kind: 'RemovedOwner', owner })));
+    return true;
+  }
+  if (before !== null) changes.push({ kind: 'StateUnreadable', field: 'owners' });
+  return false;
+}
+
+function diffModules(
+  changes: GovernanceChange[], before: ModulePage | null, after: ModulePage | null,
+): boolean {
+  if (before !== null && after !== null && before.complete && after.complete) {
+    changes.push(...diffAddressSet(before.list, after.list,
+      (module) => ({ kind: 'EnabledModule', module }),
+      (module) => ({ kind: 'DisabledModule', module })));
+    return true;
+  }
+  if (before !== null) changes.push({ kind: 'StateUnreadable', field: 'modules' });
+  return false;
+}
+
 function diffSafeSnapshots(before: SafeSnapshot, after: SafeSnapshot): {
   governanceChanges: GovernanceChange[]; stateVerified: boolean;
 } {
   const changes: GovernanceChange[] = [];
   let ok = diffSlotField(changes, 'singleton', before.singleton, after.singleton,
     (singleton) => ({ kind: 'ChangedSingleton', singleton }));
-  if (before.owners && after.owners) {
-    changes.push(...diffAddressSet(before.owners, after.owners,
-      (owner) => ({ kind: 'AddedOwner', owner }), (owner) => ({ kind: 'RemovedOwner', owner })));
-  } else { if (before.owners) changes.push({ kind: 'StateUnreadable', field: 'owners' }); ok = false; }
+  ok = diffOwners(changes, before.owners, after.owners) && ok;
   ok = diffUintField(changes, 'threshold', before.threshold, after.threshold,
     (threshold) => ({ kind: 'ChangedThreshold', threshold })) && ok;
   ok = diffUintField(changes, 'nonce', before.nonce, after.nonce,
     (nonce) => ({ kind: 'ChangedNonce', nonce })) && ok;
-  if (before.modules && after.modules && before.modules.complete && after.modules.complete) {
-    changes.push(...diffAddressSet(before.modules.list, after.modules.list,
-      (module) => ({ kind: 'EnabledModule', module }),
-      (module) => ({ kind: 'DisabledModule', module })));
-  } else { if (before.modules) changes.push({ kind: 'StateUnreadable', field: 'modules' }); ok = false; }
+  ok = diffModules(changes, before.modules, after.modules) && ok;
   ok = diffSlotField(changes, 'guard', before.guard, after.guard,
     (guard) => ({ kind: 'ChangedGuard', guard })) && ok;
   ok = diffSlotField(changes, 'moduleGuard', before.moduleGuard, after.moduleGuard,
@@ -549,26 +630,50 @@ function diffSafeSnapshots(before: SafeSnapshot, after: SafeSnapshot): {
   return { governanceChanges: changes, stateVerified: ok };
 }
 
+function addMappingSlots(out: Set<string>, addrs: readonly Address[], baseSlot: bigint): void {
+  for (const addr of [SENTINEL, ...addrs]) out.add(mappingSlot(addr, baseSlot));
+}
+
+const hasKind = (changes: readonly GovernanceChange[], kind: GovernanceChange['kind']) =>
+  changes.some((c) => c.kind === kind);
+
+function addOwnerAccountedSlots(
+  accounted: Set<string>, before: SafeSnapshot, after: SafeSnapshot,
+  changes: readonly GovernanceChange[],
+): void {
+  const changed = hasKind(changes, 'AddedOwner') || hasKind(changes, 'RemovedOwner');
+  if (!changed || before.owners === null || after.owners === null) return;
+  accounted.add(SLOT_OWNER_COUNT);
+  addMappingSlots(accounted, [...before.owners, ...after.owners], OWNERS_MAP_SLOT);
+}
+
+function addModuleAccountedSlots(
+  accounted: Set<string>, before: SafeSnapshot, after: SafeSnapshot,
+  changes: readonly GovernanceChange[],
+): void {
+  const changed = hasKind(changes, 'EnabledModule') || hasKind(changes, 'DisabledModule');
+  if (!changed || !before.modules?.complete || !after.modules?.complete) return;
+  addMappingSlots(accounted, [...before.modules.list, ...after.modules.list], MODULES_MAP_SLOT);
+}
+
 function knownAccountedSlots(
   before: SafeSnapshot, after: SafeSnapshot, changes: readonly GovernanceChange[],
 ): Set<string> {
   const accounted = new Set<string>(CORE_SLOT_SET);
-  const singletonChanged = changes.some((c) => c.kind === 'ChangedSingleton');
-  if (singletonChanged) return accounted;
-  if (changes.some((c) => c.kind === 'AddedOwner' || c.kind === 'RemovedOwner') &&
-    before.owners !== null && after.owners !== null) {
-    accounted.add(SLOT_OWNER_COUNT);
-    for (const addr of [SENTINEL, ...before.owners, ...after.owners]) {
-      accounted.add(mappingSlot(addr, OWNERS_MAP_SLOT));
-    }
-  }
-  if (changes.some((c) => c.kind === 'EnabledModule' || c.kind === 'DisabledModule') &&
-    before.modules?.complete && after.modules?.complete) {
-    for (const addr of [SENTINEL, ...before.modules.list, ...after.modules.list]) {
-      accounted.add(mappingSlot(addr, MODULES_MAP_SLOT));
-    }
-  }
+  if (hasKind(changes, 'ChangedSingleton')) return accounted;
+  addOwnerAccountedSlots(accounted, before, after, changes);
+  addModuleAccountedSlots(accounted, before, after, changes);
   return accounted;
+}
+
+function recordEventSlot(out: Map<Hex, EventSlotInfo>, log: ParsedLog): void {
+  const [t0, t1, t2] = log.topics;
+  if (t0 === TOPIC_APPROVE_HASH && log.topics.length === 3 && t1 && t2) {
+    const owner = topicAddress(t2);
+    out.set(approvedHashSlot(owner, t1), { kind: 'ApprovedHash', owner, hash: t1 });
+  } else if (t0 === TOPIC_SIGN_MSG && log.topics.length === 2 && t1) {
+    out.set(signedMsgSlot(t1), { kind: 'SignedMessage', msgHash: t1 });
+  }
 }
 
 function extractEventSlots(safe: Address, rawLogs: readonly unknown[]): Map<Hex, EventSlotInfo> {
@@ -576,14 +681,7 @@ function extractEventSlots(safe: Address, rawLogs: readonly unknown[]): Map<Hex,
   const out = new Map<Hex, EventSlotInfo>();
   for (let i = 0; i < rawLogs.length; i++) {
     const log = parseLog(rawLogs[i]);
-    if (log === null || log.address.toLowerCase() !== safeLower) continue;
-    const [t0, t1, t2] = log.topics;
-    if (t0 === TOPIC_APPROVE_HASH && log.topics.length === 3 && t1 && t2) {
-      const owner = topicAddress(t2);
-      out.set(approvedHashSlot(owner, t1), { kind: 'ApprovedHash', owner, hash: t1 });
-    } else if (t0 === TOPIC_SIGN_MSG && log.topics.length === 2 && t1) {
-      out.set(signedMsgSlot(t1), { kind: 'SignedMessage', msgHash: t1 });
-    }
+    if (log !== null && log.address.toLowerCase() === safeLower) recordEventSlot(out, log);
   }
   return out;
 }
@@ -643,49 +741,58 @@ function collectBalanceDeltas(
   }
 }
 
+function applySingleDelta(
+  merged: Map<Address | 'native', { net: bigint; transfers: number }>,
+  asset: Address | 'native', net: bigint, pinned: boolean,
+): void {
+  if (net === 0n && pinned) { merged.delete(asset); return; }
+  if (net !== 0n) merged.set(asset, { net, transfers: merged.get(asset)?.transfers ?? 0 });
+}
+
 function reconcileAssetDeltas(
   logDeltas: readonly AssetDelta[], balanceDeltas: ReadonlyMap<Address, bigint>,
   nftAssets: ReadonlySet<string>, nativeDelta: bigint | null, pinned: boolean,
 ): AssetDelta[] {
   const merged = new Map<Address | 'native', { net: bigint; transfers: number }>();
   for (const d of logDeltas) merged.set(d.asset, { net: BigInt(d.delta), transfers: d.transfers });
-  if (nativeDelta !== null) {
-    if (nativeDelta === 0n && pinned) merged.delete('native');
-    else if (nativeDelta !== 0n) {
-      merged.set('native', { net: nativeDelta, transfers: merged.get('native')?.transfers ?? 0 });
-    }
-  }
+  if (nativeDelta !== null) applySingleDelta(merged, 'native', nativeDelta, pinned);
   for (const [asset, net] of balanceDeltas) {
-    if (nftAssets.has(asset.toLowerCase())) continue;
-    if (net === 0n && pinned) merged.delete(asset);
-    else if (net !== 0n) merged.set(asset, { net, transfers: merged.get(asset)?.transfers ?? 0 });
+    if (!nftAssets.has(asset.toLowerCase())) applySingleDelta(merged, asset, net, pinned);
   }
   return sortAssetDeltas(merged);
+}
+
+function parseSimBlock(raw: unknown, expectedCalls: number): SimBlock | null {
+  if (!isObject(raw) || !Array.isArray(raw.calls) || raw.calls.length !== expectedCalls) return null;
+  if (!raw.calls.every(isObject)) return null;
+  return {
+    calls: raw.calls as Record<string, unknown>[],
+    number: typeof raw.number === 'string' ? raw.number : undefined,
+    timestamp: typeof raw.timestamp === 'string' ? raw.timestamp : undefined,
+  };
 }
 
 function extractSimBlocks(result: unknown, expectedCounts: readonly number[]): SimBlock[] | null {
   if (!Array.isArray(result) || result.length !== expectedCounts.length) return null;
   const blocks: SimBlock[] = [];
   for (let i = 0; i < expectedCounts.length; i++) {
-    const raw = result[i];
-    if (!isObject(raw) || !Array.isArray(raw.calls) || raw.calls.length !== expectedCounts[i] ||
-      !raw.calls.every(isObject)) return null;
-    blocks.push({
-      calls: raw.calls as Record<string, unknown>[],
-      number: typeof raw.number === 'string' ? raw.number : undefined,
-      timestamp: typeof raw.timestamp === 'string' ? raw.timestamp : undefined,
-    });
+    const count = expectedCounts[i];
+    const parsed = count === undefined ? null : parseSimBlock(result[i], count);
+    if (parsed === null) return null;
+    blocks.push(parsed);
   }
   return blocks;
 }
 
+const isUnsupportedSimError = (code: number, message: string): boolean =>
+  code === -32601 || code === -32004 || UNSUPPORTED_SIM_RE.test(message);
+
+const isTxExecError = (code: number, message: string): boolean =>
+  code === 3 || (code <= -38000 && code >= -38099) || TX_EXEC_ERROR_RE.test(message);
+
 function classifyRpcError(code: number, message: string, fallback = message): SimulationDiff {
-  if (code === -32601 || code === -32004 || UNSUPPORTED_SIM_RE.test(message)) {
-    return { supported: false, reason: fallback };
-  }
-  if (code === 3 || (code <= -38000 && code >= -38099) || TX_EXEC_ERROR_RE.test(message)) {
-    return { supported: true, status: 'error', reason: message };
-  }
+  if (isUnsupportedSimError(code, message)) return { supported: false, reason: fallback };
+  if (isTxExecError(code, message)) return { supported: true, status: 'error', reason: message };
   return { supported: false, reason: fallback };
 }
 
@@ -725,49 +832,79 @@ function logsMatch(pass1Raw: readonly unknown[], pass2Raw: unknown): boolean {
   return true;
 }
 
+function isOneWordAscii(suffix: string): boolean {
+  if (suffix.length < 32) return false;
+  for (let i = 0; i < 31; i++) if (suffix.charCodeAt(i) !== 0) return false;
+  return suffix.charCodeAt(31) === 1;
+}
+
 function simAndRevertSucceeded(err: unknown): boolean {
   if (typeof err !== 'string' || err.length === 0) return false;
-  const match = /^execution reverted:\s*/i.exec(err);
+  const match = REVERT_PREFIX_RE.exec(err);
   if (match === null) return false;
   const suffix = err.slice(match[0].length);
   if (suffix.startsWith('0x') && suffix.length >= 66 && TOPIC_RE.test(suffix.slice(0, 66))) {
     return BigInt(suffix.slice(0, 66)) === 1n;
   }
-  if (suffix.length >= 32) {
-    for (let i = 0; i < 31; i++) if (suffix.charCodeAt(i) !== 0) return false;
-    return suffix.charCodeAt(31) === 1;
+  return isOneWordAscii(suffix);
+}
+
+const emptyAccessList = (): AccessListResult => ({ ok: false, safeSlots: [], contracts: [] });
+
+function accessListCallObject(safe: Address, tx: Tx): SimCall {
+  if (tx.operation === 0) {
+    const call: SimCall = { from: safe, to: tx.to, data: tx.data };
+    if (tx.value > 0n) call.value = toHex(tx.value);
+    return call;
   }
-  return false;
+  return {
+    from: SIM_MODULE, to: safe,
+    data: encodeFunctionData({
+      abi: SAFE_STATE_ABI, functionName: 'simulateAndRevert', args: [tx.to, tx.data],
+    }),
+  };
+}
+
+function isValidAccessListResult(operation: 0 | 1, result: Record<string, unknown>): boolean {
+  const hasErr = typeof result.error === 'string' && result.error.length > 0;
+  return operation === 0 ? !hasErr : simAndRevertSucceeded(result.error);
+}
+
+function parseAccessListResponse(
+  safe: Address, operation: 0 | 1, ans: Awaited<ReturnType<typeof rpc>>,
+): AccessListResult {
+  if ('error' in ans || !isObject(ans.result) || !Array.isArray(ans.result.accessList)) {
+    return emptyAccessList();
+  }
+  if (!isValidAccessListResult(operation, ans.result)) return emptyAccessList();
+  return parseAccessList(safe, operation, ans.result.accessList);
 }
 
 async function fetchAccessList(
   ep: RpcEndpoint, safe: Address, tx: Tx, blockTag: string, signal?: AbortSignal,
 ): Promise<AccessListResult> {
-  const callObj: SimCall = tx.operation === 0
-    ? { from: safe, to: tx.to, data: tx.data, ...(tx.value > 0n ? { value: toHex(tx.value) } : {}) }
-    : {
-      from: SIM_MODULE, to: safe,
-      data: encodeFunctionData({
-        abi: SAFE_STATE_ABI, functionName: 'simulateAndRevert', args: [tx.to, tx.data],
-      }),
-    };
   try {
+    const callObj = accessListCallObject(safe, tx);
     const ans = await rpc(ep, 'eth_createAccessList', [callObj, blockTag], signal);
-    if ('error' in ans || !isObject(ans.result) || !Array.isArray(ans.result.accessList)) {
-      return { ok: false, safeSlots: [], contracts: [] };
-    }
-    const hasErr = typeof ans.result.error === 'string' && ans.result.error.length > 0;
-    if (tx.operation === 0 ? hasErr : !simAndRevertSucceeded(ans.result.error)) {
-      return { ok: false, safeSlots: [], contracts: [] };
-    }
-    return parseAccessList(safe, tx.operation, ans.result.accessList);
+    return parseAccessListResponse(safe, tx.operation, ans);
   } catch (error) {
     if (signal?.aborted || !(error instanceof CliError)) throw error;
-    return { ok: false, safeSlots: [], contracts: [] };
+    return emptyAccessList();
   }
 }
 
-function parseAccessList(safe: Address, operation: 0 | 1, entries: readonly unknown[]): AccessListResult {
+function collectSafeKeys(rawKeys: unknown, excluded: ReadonlySet<string>, out: Set<Hex>): void {
+  if (!Array.isArray(rawKeys)) return;
+  for (const key of rawKeys) {
+    if (typeof key !== 'string' || !TOPIC_RE.test(key)) continue;
+    const low = key.toLowerCase() as Hex;
+    if (!excluded.has(low)) out.add(low);
+  }
+}
+
+function parseAccessList(
+  safe: Address, operation: 0 | 1, entries: readonly unknown[],
+): AccessListResult {
   const safeLower = safe.toLowerCase();
   const excluded = new Set<string>(CORE_SLOT_SET);
   if (operation === 1) excluded.add(simModuleSlot());
@@ -775,20 +912,12 @@ function parseAccessList(safe: Address, operation: 0 | 1, entries: readonly unkn
   const contractSet = new Set<string>();
   const contracts: Address[] = [];
   for (const item of entries) {
-    if (!isObject(item) || typeof item.address !== 'string' ||
-      !isAddress(item.address, { strict: false })) continue;
+    if (!isObject(item) || typeof item.address !== 'string') continue;
+    if (!isAddress(item.address, { strict: false })) continue;
     const addr = getAddress(item.address);
-    if (addr.toLowerCase() === safeLower) {
-      if (!Array.isArray(item.storageKeys)) continue;
-      for (const key of item.storageKeys) {
-        if (typeof key !== 'string' || !TOPIC_RE.test(key)) continue;
-        const low = key.toLowerCase() as Hex;
-        if (!excluded.has(low)) slotSet.add(low);
-      }
-    } else if (!contractSet.has(addr.toLowerCase())) {
-      contractSet.add(addr.toLowerCase());
-      contracts.push(addr);
-    }
+    const low = addr.toLowerCase();
+    if (low === safeLower) collectSafeKeys(item.storageKeys, excluded, slotSet);
+    else if (!contractSet.has(low)) { contractSet.add(low); contracts.push(addr); }
   }
   return { ok: true, safeSlots: [...slotSet], contracts };
 }
@@ -810,66 +939,90 @@ function planExtraSlots(
   return { slots: all.slice(0, MAX_STORAGE_PROBES), auditComplete };
 }
 
-async function fetchPreSnapshot(
-  ep: RpcEndpoint, safe: Address, initialTargets: readonly Address[],
-  blockTag: string, blockTime: string | undefined, signal?: AbortSignal,
-): Promise<{
-  snapshot: SafeSnapshot; native: bigint | null; balCalls: Record<string, unknown>[];
-} | null> {
+function parsePreSnapshotResponse(
+  ans: Awaited<ReturnType<typeof rpc>>, targetCount: number,
+): PreSnapshot | null {
+  if ('error' in ans) return null;
   const coreCount = CORE_SAFE_SLOTS.length;
+  const [b0, b1] = extractSimBlocks(ans.result, [2, 1 + coreCount + targetCount]) ?? [];
+  const nativeCall = b1?.calls[0];
+  if (b0 === undefined || b1 === undefined || nativeCall === undefined) return null;
+  return {
+    snapshot: parseSafeSnapshot(b0.calls, b1.calls.slice(1, 1 + coreCount)),
+    native: decodeUintWord(nativeCall),
+    balCalls: b1.calls.slice(1 + coreCount),
+  };
+}
+
+async function fetchPreSnapshot(opts: PreSnapshotOpts): Promise<PreSnapshot | null> {
   try {
-    const req = buildSnapshotRequest(safe, initialTargets, blockTime);
-    const ans = await rpc(ep, 'eth_simulateV1', [req, blockTag], signal);
-    if ('error' in ans) return null;
-    const blocks = extractSimBlocks(ans.result, [2, 1 + coreCount + initialTargets.length]);
-    if (blocks === null) return null;
-    const [b0, b1] = blocks as [SimBlock, SimBlock];
-    return {
-      snapshot: parseSafeSnapshot(b0.calls, b1.calls.slice(1, 1 + coreCount)),
-      native: decodeUintWord(b1.calls[0]!),
-      balCalls: b1.calls.slice(1 + coreCount),
-    };
+    const req = buildSnapshotRequest(opts.safe, opts.initialTargets, opts.blockTime);
+    const ans = await rpc(opts.ep, 'eth_simulateV1', [req, opts.blockTag], opts.signal);
+    return parsePreSnapshotResponse(ans, opts.initialTargets.length);
   } catch (error) {
-    if (signal?.aborted || !(error instanceof CliError)) throw error;
+    if (opts.signal?.aborted || !(error instanceof CliError)) throw error;
     return null;
   }
 }
 
-async function probeExtra(
-  ep: RpcEndpoint, safe: Address, tx: Tx, slots: readonly Hex[], balTargets: readonly Address[],
-  blockTag: string, blockTime: string | undefined, b1Time: string | undefined,
-  pass1Logs: readonly unknown[], signal?: AbortSignal,
-): Promise<{
-  ok: boolean; beforeSlots: Record<string, unknown>[]; afterSlots: Record<string, unknown>[];
-  beforeBals: Record<string, unknown>[]; afterBals: Record<string, unknown>[];
-}> {
-  const fail = { ok: false, beforeSlots: [], afterSlots: [], beforeBals: [], afterBals: [] };
-  const extraCount = slots.length + balTargets.length;
+const failedProbeExtra = (): ProbeExtraResult => ({
+  ok: false, beforeSlots: [], afterSlots: [], beforeBals: [], afterBals: [],
+});
+
+function isPass2Consistent(
+  pre0: SimBlock | undefined, p2b0: SimBlock | undefined, p2b1: SimBlock | undefined,
+  opts: ProbeExtraOpts,
+): pre0 is SimBlock {
+  const targetCall = p2b0?.calls[0];
+  if (pre0 === undefined || p2b1 === undefined || targetCall === undefined) return false;
+  return callSucceeded(targetCall, opts.tx.operation) && logsMatch(opts.pass1Logs, targetCall.logs);
+}
+
+function parseProbeExtraResponse(
+  preAns: Awaited<ReturnType<typeof rpc>>, p2Ans: Awaited<ReturnType<typeof rpc>>,
+  opts: ProbeExtraOpts,
+): ProbeExtraResult {
+  if ('error' in preAns || 'error' in p2Ans) return failedProbeExtra();
+  const extraCount = opts.slots.length + opts.balTargets.length;
+  const [pre0] = extractSimBlocks(preAns.result, [extraCount]) ?? [];
+  const [p2b0, p2b1] = extractSimBlocks(p2Ans.result, [1, extraCount]) ?? [];
+  if (!isPass2Consistent(pre0, p2b0, p2b1, opts) || p2b1 === undefined) return failedProbeExtra();
+  return {
+    ok: true,
+    beforeSlots: pre0.calls.slice(0, opts.slots.length),
+    afterSlots: p2b1.calls.slice(0, opts.slots.length),
+    beforeBals: pre0.calls.slice(opts.slots.length),
+    afterBals: p2b1.calls.slice(opts.slots.length),
+  };
+}
+
+async function probeExtra(opts: ProbeExtraOpts): Promise<ProbeExtraResult> {
   try {
-    const preReq = buildExtraSnapshotRequest(safe, slots, balTargets, b1Time ?? blockTime);
-    const p2Req = buildPass2Request(safe, tx, slots, balTargets, blockTime);
-    const [preAns, p2Ans] = [
-      await rpc(ep, 'eth_simulateV1', [preReq, blockTag], signal),
-      await rpc(ep, 'eth_simulateV1', [p2Req, blockTag], signal),
-    ];
-    if ('error' in preAns || 'error' in p2Ans) return fail;
-    const preBlocks = extractSimBlocks(preAns.result, [extraCount]);
-    const p2Blocks = extractSimBlocks(p2Ans.result, [1, extraCount]);
-    if (preBlocks === null || p2Blocks === null) return fail;
-    const targetCall = p2Blocks[0]!.calls[0]!;
-    if (!callSucceeded(targetCall, tx.operation) || !logsMatch(pass1Logs, targetCall.logs)) {
-      return fail;
-    }
-    return {
-      ok: true,
-      beforeSlots: preBlocks[0]!.calls.slice(0, slots.length),
-      afterSlots: p2Blocks[1]!.calls.slice(0, slots.length),
-      beforeBals: preBlocks[0]!.calls.slice(slots.length),
-      afterBals: p2Blocks[1]!.calls.slice(slots.length),
-    };
+    const preReq = buildExtraSnapshotRequest(
+      opts.safe, opts.slots, opts.balTargets, opts.b1Time ?? opts.blockTime,
+    );
+    const p2Req = buildPass2Request(
+      opts.safe, opts.tx, opts.slots, opts.balTargets, opts.blockTime,
+    );
+    const preAns = await rpc(opts.ep, 'eth_simulateV1', [preReq, opts.blockTag], opts.signal);
+    const p2Ans = await rpc(opts.ep, 'eth_simulateV1', [p2Req, opts.blockTag], opts.signal);
+    return parseProbeExtraResponse(preAns, p2Ans, opts);
   } catch (error) {
-    if (signal?.aborted || !(error instanceof CliError)) throw error;
-    return fail;
+    if (opts.signal?.aborted || !(error instanceof CliError)) throw error;
+    return failedProbeExtra();
+  }
+}
+
+function recordSlotChange(
+  slot: Hex, bWord: Hex, aWord: Hex,
+  info: EventSlotInfo | undefined, changes: GovernanceChange[],
+): void {
+  if (info?.kind === 'ApprovedHash' && aWord !== ZERO_WORD) {
+    changes.push({ kind: 'ApprovedHash', owner: info.owner, hash: info.hash });
+  } else if (info?.kind === 'SignedMessage' && aWord !== ZERO_WORD) {
+    changes.push({ kind: 'SignedMessage', msgHash: info.msgHash });
+  } else {
+    changes.push({ kind: 'ChangedStorage', slot, before: bWord, after: aWord });
   }
 }
 
@@ -881,18 +1034,12 @@ function diffExtraSlots(
   let ok = true;
   for (let i = 0; i < slots.length; i++) {
     const [slot, bCall, aCall] = [slots[i], beforeCalls[i], afterCalls[i]];
-    if (slot === undefined || bCall === undefined || aCall === undefined) { ok = false; continue; }
-    const [bWord, aWord] = [callReturnWord(bCall), callReturnWord(aCall)];
-    if (bWord === null || aWord === null) { ok = false; continue; }
-    if (bWord === aWord) continue;
-    const info = eventSlots.get(slot);
-    if (info?.kind === 'ApprovedHash' && aWord !== ZERO_WORD) {
-      changes.push({ kind: 'ApprovedHash', owner: info.owner, hash: info.hash });
-    } else if (info?.kind === 'SignedMessage' && aWord !== ZERO_WORD) {
-      changes.push({ kind: 'SignedMessage', msgHash: info.msgHash });
-    } else {
-      changes.push({ kind: 'ChangedStorage', slot, before: bWord, after: aWord });
-    }
+    const [bWord, aWord] = [
+      bCall === undefined ? null : callReturnWord(bCall),
+      aCall === undefined ? null : callReturnWord(aCall),
+    ];
+    if (slot === undefined || bWord === null || aWord === null) { ok = false; continue; }
+    if (bWord !== aWord) recordSlotChange(slot, bWord, aWord, eventSlots.get(slot), changes);
   }
   return ok;
 }
@@ -914,44 +1061,152 @@ function safeInfraAddresses(before: SafeSnapshot, after: SafeSnapshot): Set<stri
   return set;
 }
 
-async function auditSuccessExtras(
-  ep: RpcEndpoint, safe: Address, tx: Tx, beforeSnap: SafeSnapshot, afterSnap: SafeSnapshot,
-  rawLogs: readonly unknown[], truncatedLogs: boolean, nftAssets: ReadonlySet<string>,
-  initialTargets: readonly Address[], parentTag: string, blockTime: string | undefined,
-  b1Time: string | undefined, governanceChanges: GovernanceChange[],
-  balanceDeltas: Map<Address, bigint>, signal?: AbortSignal,
-): Promise<boolean> {
-  const accessList = await fetchAccessList(ep, safe, tx, parentTag, signal);
-  const eventSlots = truncatedLogs ? new Map<Hex, EventSlotInfo>() : extractEventSlots(safe, rawLogs);
-  const planned = planExtraSlots(beforeSnap, afterSnap, governanceChanges, accessList, eventSlots);
+function applyExtraProbe(
+  p2: ProbeExtraResult, slots: readonly Hex[], extraBals: readonly Address[],
+  eventSlots: ReadonlyMap<Hex, EventSlotInfo>, opts: AuditExtrasOpts,
+): boolean {
+  if (!p2.ok) return slots.length === 0;
+  if (extraBals.length > 0) {
+    collectBalanceDeltas(extraBals, p2.beforeBals, p2.afterBals, opts.balanceDeltas);
+  }
+  if (slots.length === 0) return true;
+  return diffExtraSlots(slots, p2.beforeSlots, p2.afterSlots, eventSlots, opts.governanceChanges);
+}
+
+async function auditSuccessExtras(opts: AuditExtrasOpts): Promise<boolean> {
+  const accessList = await fetchAccessList(opts.ep, opts.safe, opts.tx, opts.parentTag, opts.signal);
+  const eventSlots = opts.truncatedLogs
+    ? new Map<Hex, EventSlotInfo>() : extractEventSlots(opts.safe, opts.rawLogs);
+  const planned = planExtraSlots(
+    opts.beforeSnap, opts.afterSnap, opts.governanceChanges, accessList, eventSlots,
+  );
   let storageOk = planned.auditComplete;
-  const infra = safeInfraAddresses(beforeSnap, afterSnap);
+  const infra = safeInfraAddresses(opts.beforeSnap, opts.afterSnap);
   const candidateContracts = accessList.contracts.filter((a) => !infra.has(a.toLowerCase()));
-  const extraBals = truncatedLogs
-    ? [] : discoveredBalanceTargets(safe, rawLogs, candidateContracts, initialTargets, nftAssets);
+  const extraBals = opts.truncatedLogs ? [] : discoveredBalanceTargets(
+    opts.safe, opts.rawLogs, candidateContracts, opts.initialTargets, opts.nftAssets,
+  );
   if (planned.slots.length > 0 || extraBals.length > 0) {
-    const p2 = await probeExtra(
-      ep, safe, tx, planned.slots, extraBals, parentTag, blockTime, b1Time, rawLogs, signal,
-    );
-    if (p2.ok) {
-      if (extraBals.length > 0) {
-        collectBalanceDeltas(extraBals, p2.beforeBals, p2.afterBals, balanceDeltas);
-      }
-      if (planned.slots.length > 0) {
-        storageOk = diffExtraSlots(
-          planned.slots, p2.beforeSlots, p2.afterSlots, eventSlots, governanceChanges,
-        ) && storageOk;
-      }
-    } else if (planned.slots.length > 0) {
-      storageOk = false;
-    }
+    const p2 = await probeExtra({
+      ep: opts.ep, safe: opts.safe, tx: opts.tx, slots: planned.slots, balTargets: extraBals,
+      blockTag: opts.parentTag, blockTime: opts.blockTime, b1Time: opts.b1Time,
+      pass1Logs: opts.rawLogs, signal: opts.signal,
+    });
+    storageOk = applyExtraProbe(p2, planned.slots, extraBals, eventSlots, opts) && storageOk;
   }
   if (!storageOk) {
-    governanceChanges.push({ kind: 'StateUnreadable', field: 'storage' });
+    opts.governanceChanges.push({ kind: 'StateUnreadable', field: 'storage' });
     return false;
   }
   return true;
 }
+
+function parsePass1Blocks(
+  answer: Awaited<ReturnType<typeof rpc>>, targetCount: number,
+): { b0: SimBlock; b1: SimBlock } | SimulationDiff {
+  if ('error' in answer) return classifyRpcError(answer.error.code, answer.error.message);
+  const counts = [3, 1 + CORE_SAFE_SLOTS.length + targetCount];
+  const [b0, b1] = extractSimBlocks(answer.result, counts) ?? [];
+  if (b0 === undefined || b1 === undefined) {
+    return { supported: false, reason: 'unexpected eth_simulateV1 response' };
+  }
+  return { b0, b1 };
+}
+
+async function runPass1(
+  ep: RpcEndpoint, safe: Address, tx: Tx, initialTargets: readonly Address[], signal?: AbortSignal,
+): Promise<{ b0: SimBlock; b1: SimBlock } | SimulationDiff> {
+  try {
+    const req = buildSimulateRequest(safe, tx, initialTargets);
+    const answer = await rpc(ep, 'eth_simulateV1', [req, 'latest'], signal);
+    return parsePass1Blocks(answer, initialTargets.length);
+  } catch (error) {
+    if (signal?.aborted || !(error instanceof CliError)) throw error;
+    return classifyCliError(error);
+  }
+}
+
+function truncatedDiff(
+  gasUsed: string, logCount: number, governanceChanges: GovernanceChange[], stateVerified: boolean,
+): SimulationDiff {
+  return {
+    supported: true, status: 'truncated', complete: false, gasUsed, logCount, truncatedLogs: true,
+    reason: `${logCount} logs exceeded limit of ${MAX_SIM_LOGS}; log-based asset ` +
+      'deltas and approvals omitted to avoid hiding effects after the limit',
+    governanceChanges, stateVerified,
+  };
+}
+
+function nftAssetSet(decoded: DecodedSimLogs): Set<string> {
+  if (decoded.truncatedLogs) return new Set<string>();
+  return new Set(decoded.nftTransfers.map((n) => n.asset.toLowerCase()));
+}
+
+function computeNativeDelta(pre: PreSnapshot | null, nativeRes: Record<string, unknown>): bigint | null {
+  const afterNative = decodeUintWord(nativeRes);
+  if (pre === null || pre.native === null || afterNative === null) return null;
+  return afterNative - pre.native;
+}
+
+type FinalizeOpts = {
+  targetRes: Record<string, unknown>; decoded: DecodedSimLogs; status: 'success' | 'reverted';
+  assetDeltas: AssetDelta[]; governanceChanges: GovernanceChange[]; stateVerified: boolean;
+};
+
+function finalizeSimDiff(opts: FinalizeOpts): SimulationDiff {
+  const gasUsed = parseGasUsed(opts.targetRes.gasUsed);
+  if (opts.decoded.truncatedLogs) {
+    return truncatedDiff(gasUsed, opts.decoded.logCount, opts.governanceChanges, opts.stateVerified);
+  }
+  return {
+    supported: true, status: opts.status, complete: true, gasUsed, logCount: opts.decoded.logCount,
+    truncatedLogs: false, assetDeltas: opts.assetDeltas, nftTransfers: opts.decoded.nftTransfers,
+    erc1155Transfers: opts.decoded.erc1155Transfers, approvals: opts.decoded.approvals,
+    governanceChanges: opts.governanceChanges, stateVerified: opts.stateVerified,
+  };
+}
+
+function seedBalanceDeltas(
+  pre: PreSnapshot | null, targets: readonly Address[], afterCalls: readonly Record<string, unknown>[],
+): Map<Address, bigint> {
+  const out = new Map<Address, bigint>();
+  if (pre !== null) collectBalanceDeltas(targets, pre.balCalls, afterCalls, out);
+  return out;
+}
+
+function buildAssetDeltas(
+  decoded: DecodedSimLogs, balanceDeltas: ReadonlyMap<Address, bigint>,
+  nftAssets: ReadonlySet<string>, nativeDelta: bigint | null, pinnedPre: boolean,
+): AssetDelta[] {
+  if (decoded.truncatedLogs) return [];
+  return reconcileAssetDeltas(decoded.assetDeltas, balanceDeltas, nftAssets, nativeDelta, pinnedPre);
+}
+
+function unpackPass1(b0: SimBlock, b1: SimBlock) {
+  const [targetRes, nativeRes] = [b0.calls[0], b1.calls[0]];
+  if (targetRes === undefined || nativeRes === undefined) return null;
+  const coreCount = CORE_SAFE_SLOTS.length;
+  const { tag: parentTag, pinned } = blockTagInfo(b0.number);
+  return {
+    targetRes, nativeRes, parentTag, pinned,
+    blockTime: validTimestamp(b0.timestamp), b1Time: validTimestamp(b1.timestamp),
+    afterSnap: parseSafeSnapshot(b0.calls.slice(1, 3), b1.calls.slice(1, 1 + coreCount)),
+    afterBalCalls: b1.calls.slice(1 + coreCount),
+    rawLogs: Array.isArray(targetRes.logs) ? targetRes.logs : [],
+  };
+}
+
+async function maybeAuditExtras(
+  status: 'success' | 'reverted', opts: AuditExtrasOpts,
+): Promise<boolean> {
+  if (status !== 'success') return true;
+  return auditSuccessExtras(opts);
+}
+
+const callStatus = (targetRes: Record<string, unknown>, operation: 0 | 1): 'success' | 'reverted' =>
+  callSucceeded(targetRes, operation) ? 'success' : 'reverted';
+const allVerified = (pre: PreSnapshot | null, govOk: boolean, extraOk: boolean): boolean =>
+  pre !== null && govOk && extraOk;
 
 /** Runs 2-block eth_simulateV1 with zero pre-calls, raw SLOAD state diffs, STATICCALL balanceOf,
  * and eth_createAccessList storage auditing. */
@@ -959,83 +1214,53 @@ export async function simulateDiff(
   ep: RpcEndpoint, safe: Address, tx: Tx, signal?: AbortSignal,
 ): Promise<SimulationDiff> {
   const initialTargets = initialBalanceTargets(safe, tx);
-  const coreCount = CORE_SAFE_SLOTS.length;
-  let answer: Awaited<ReturnType<typeof rpc>>;
-  try {
-    answer = await rpc(
-      ep, 'eth_simulateV1', [buildSimulateRequest(safe, tx, initialTargets), 'latest'], signal,
-    );
-  } catch (error) {
-    if (signal?.aborted || !(error instanceof CliError)) throw error;
-    return classifyCliError(error);
-  }
-  if ('error' in answer) return classifyRpcError(answer.error.code, answer.error.message);
-  const blocks = extractSimBlocks(answer.result, [3, 1 + coreCount + initialTargets.length]);
-  if (blocks === null) return { supported: false, reason: 'unexpected eth_simulateV1 response' };
-  const [b0, b1] = blocks as [SimBlock, SimBlock];
-  const { tag: parentTag, pinned } = blockTagInfo(b0.number);
-  const blockTime = validTimestamp(b0.timestamp);
-  const b1Time = validTimestamp(b1.timestamp);
-  const targetRes = b0.calls[0]!;
-  const afterSnap = parseSafeSnapshot(b0.calls.slice(1, 3), b1.calls.slice(1, 1 + coreCount));
-  const afterNative = decodeUintWord(b1.calls[0]!);
-  const pre = await fetchPreSnapshot(ep, safe, initialTargets, parentTag, blockTime, signal);
+  const pass1 = await runPass1(ep, safe, tx, initialTargets, signal);
+  if ('supported' in pass1) return pass1;
+  const p1 = unpackPass1(pass1.b0, pass1.b1);
+  if (p1 === null) return { supported: false, reason: 'unexpected eth_simulateV1 response' };
+  const pre = await fetchPreSnapshot({
+    ep, safe, initialTargets, blockTag: p1.parentTag, blockTime: p1.blockTime, signal,
+  });
   const beforeSnap = pre?.snapshot ?? emptySnapshot();
-  const gov = diffSafeSnapshots(beforeSnap, afterSnap);
-  const governanceChanges = gov.governanceChanges;
-  let stateVerified = pre !== null && gov.stateVerified;
-  const gasUsed = parseGasUsed(targetRes.gasUsed);
-  const status = callSucceeded(targetRes, tx.operation) ? 'success' : 'reverted';
-  const rawLogs = Array.isArray(targetRes.logs) ? targetRes.logs : [];
-  const decoded = decodeSimLogs(safe, rawLogs);
-  const nftAssets = decoded.truncatedLogs
-    ? new Set<string>() : new Set(decoded.nftTransfers.map((n) => n.asset.toLowerCase()));
-  const balanceDeltas = new Map<Address, bigint>();
-  if (pre !== null) {
-    collectBalanceDeltas(initialTargets, pre.balCalls, b1.calls.slice(1 + coreCount), balanceDeltas);
-  }
-  const nativeDelta = pre?.native !== null && pre?.native !== undefined && afterNative !== null
-    ? afterNative - pre.native : null;
-  if (status === 'success') {
-    const extraOk = await auditSuccessExtras(ep, safe, tx, beforeSnap, afterSnap, rawLogs,
-      decoded.truncatedLogs, nftAssets, initialTargets, parentTag, blockTime, b1Time,
-      governanceChanges, balanceDeltas, signal);
-    stateVerified = stateVerified && extraOk;
-  }
-  if (decoded.truncatedLogs) {
-    return {
-      supported: true, status: 'truncated', complete: false, gasUsed,
-      logCount: decoded.logCount, truncatedLogs: true,
-      reason: `${decoded.logCount} logs exceeded limit of ${MAX_SIM_LOGS}; log-based asset ` +
-        'deltas and approvals omitted to avoid hiding effects after the limit',
-      governanceChanges, stateVerified,
-    };
-  }
-  return {
-    supported: true, status, complete: true, gasUsed, logCount: decoded.logCount,
-    truncatedLogs: false,
-    assetDeltas: reconcileAssetDeltas(
-      decoded.assetDeltas, balanceDeltas, nftAssets, nativeDelta, pinned && pre !== null,
-    ),
-    nftTransfers: decoded.nftTransfers, erc1155Transfers: decoded.erc1155Transfers,
-    approvals: decoded.approvals, governanceChanges, stateVerified,
-  };
+  const gov = diffSafeSnapshots(beforeSnap, p1.afterSnap);
+  const status = callStatus(p1.targetRes, tx.operation);
+  const decoded = decodeSimLogs(safe, p1.rawLogs);
+  const nftAssets = nftAssetSet(decoded);
+  const balanceDeltas = seedBalanceDeltas(pre, initialTargets, p1.afterBalCalls);
+  const extraOk = await maybeAuditExtras(status, {
+    ep, safe, tx, beforeSnap, afterSnap: p1.afterSnap, rawLogs: p1.rawLogs,
+    truncatedLogs: decoded.truncatedLogs, nftAssets, initialTargets,
+    parentTag: p1.parentTag, blockTime: p1.blockTime, b1Time: p1.b1Time,
+    governanceChanges: gov.governanceChanges, balanceDeltas, signal,
+  });
+  const assetDeltas = buildAssetDeltas(
+    decoded, balanceDeltas, nftAssets, computeNativeDelta(pre, p1.nativeRes), p1.pinned && pre !== null,
+  );
+  return finalizeSimDiff({
+    targetRes: p1.targetRes, decoded, status, assetDeltas,
+    governanceChanges: gov.governanceChanges, stateVerified: allVerified(pre, gov.stateVerified, extraOk),
+  });
 }
 
-function formatGovChange(c: GovernanceChange): string {
-  if ('singleton' in c) return `${c.kind} ${c.singleton}`;
-  if ('owner' in c && 'hash' in c) return `${c.kind} ${c.hash} by ${c.owner}`;
-  if ('owner' in c) return `${c.kind} ${c.owner}`;
-  if ('threshold' in c) return `${c.kind} ${c.threshold}`;
-  if ('nonce' in c) return `${c.kind} ${c.nonce}`;
-  if ('module' in c) return `${c.kind} ${c.module}`;
-  if ('guard' in c) return `${c.kind} ${c.guard}`;
-  if ('handler' in c) return `${c.kind} ${c.handler}`;
-  if ('msgHash' in c) return `${c.kind} ${c.msgHash}`;
-  if ('slot' in c) return `${c.kind} ${c.slot}: ${c.before} -> ${c.after}`;
-  return `${c.kind} ${c.field}`;
-}
+const GOV_FORMATTERS: Record<GovernanceChange['kind'], (c: never) => string> = {
+  ChangedSingleton: (c: { kind: string; singleton: Address }) => `${c.kind} ${c.singleton}`,
+  AddedOwner: (c: { kind: string; owner: Address }) => `${c.kind} ${c.owner}`,
+  RemovedOwner: (c: { kind: string; owner: Address }) => `${c.kind} ${c.owner}`,
+  ChangedThreshold: (c: { kind: string; threshold: string }) => `${c.kind} ${c.threshold}`,
+  ChangedNonce: (c: { kind: string; nonce: string }) => `${c.kind} ${c.nonce}`,
+  EnabledModule: (c: { kind: string; module: Address }) => `${c.kind} ${c.module}`,
+  DisabledModule: (c: { kind: string; module: Address }) => `${c.kind} ${c.module}`,
+  ChangedGuard: (c: { kind: string; guard: Address }) => `${c.kind} ${c.guard}`,
+  ChangedModuleGuard: (c: { kind: string; guard: Address }) => `${c.kind} ${c.guard}`,
+  ChangedFallbackHandler: (c: { kind: string; handler: Address }) => `${c.kind} ${c.handler}`,
+  ApprovedHash: (c: { kind: string; owner: Address; hash: Hex }) => `${c.kind} ${c.hash} by ${c.owner}`,
+  SignedMessage: (c: { kind: string; msgHash: Hex }) => `${c.kind} ${c.msgHash}`,
+  ChangedStorage: (c: { kind: string; slot: Hex; before: Hex; after: Hex }) =>
+    `${c.kind} ${c.slot}: ${c.before} -> ${c.after}`,
+  StateUnreadable: (c: { kind: string; field: SafeStateField }) => `${c.kind} ${c.field}`,
+};
 
+const formatGovChange = (c: GovernanceChange): string => GOV_FORMATTERS[c.kind](c as never);
 const formatSignedDelta = (delta: string): string =>
   delta.startsWith('-') || delta === '0' ? delta : `+${delta}`;
 
