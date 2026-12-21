@@ -7,6 +7,7 @@ import {
   checkDelegateSignature, deadlineOf, delegateTypedData, normaliseV, totpAt,
 } from '../src/delegate.ts';
 import type { DelegateAction, Scope, SignatureCheck } from '../src/delegate.ts';
+import { escapeLine, escapeUnsafe } from '../src/escape.ts';
 import { addressArg, api, chainIdOf, isEntry, isObject, loadKey } from './lib.ts';
 import type { ApiResult } from './lib.ts';
 
@@ -26,8 +27,9 @@ const USAGE = `usage:
 
 const iso = (seconds: number) => new Date(seconds * 1000).toISOString().replace('.000Z', 'Z');
 
+/** The message can quote the service, so its control characters are escaped. */
 function die(message: string, code = 2): never {
-  process.stderr.write(`sign-delegate: ${message}\n`);
+  process.stderr.write(`sign-delegate: ${escapeUnsafe(message, false)}\n`);
   process.exit(code);
 }
 
@@ -134,8 +136,8 @@ function refuseNonOwner(chain: string, safe: Address, delegator: Address) {
   if (r.exit !== 0) process.exit(r.exit);
   const owners = (r.body as { owners?: string[] } | null)?.owners ?? [];
   if (owners.some((owner) => same(owner, delegator))) return;
-  die(`${delegator} is not an owner of ${safe} on ${chain} (owners: ${owners.join(', ')}). ` +
-    'Nothing was sent. Sign with one of these owners.');
+  die(`${delegator} is not an owner of ${safe} on ${chain} (owners: ` +
+    `${escapeLine(owners.join(', '))}). Nothing was sent. Sign with one of these owners.`);
 }
 
 let postWriteError: ((message: string) => string) | null = null;
@@ -212,7 +214,7 @@ async function main(argv: string[]) {
 
 function handleUncaught(error: unknown): never {
   const message = error instanceof Error ? error.message : String(error);
-  if (postWriteError !== null) die(postWriteError(message), 5);
+  if (postWriteError !== null) die(postWriteError(escapeLine(message)), 5);
   die(message, 2);
 }
 
