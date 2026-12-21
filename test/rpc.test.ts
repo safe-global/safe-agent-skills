@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { CliError } from '../src/errors.ts';
 import { setMcpContext } from '../src/identity.ts';
 import { JsonRpcError, configChains, endpoint, publicRpc, rpc, rpcBatch } from '../src/rpc.ts';
 import type { RpcEndpoint } from '../src/rpc.ts';

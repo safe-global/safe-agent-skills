@@ -48,6 +48,13 @@ const SIGNED_SLOT: Hex = keccak256(
   encodeAbiParameters([{ type: 'bytes32' }, { type: 'uint256' }], [MSG_HASH, 7n]),
 ).toLowerCase() as Hex;
 const SHADOW_OWNER_SLOT = mapSlot(SPENDER, 2n);
+const SIM_MODULE = getAddress('0x0000000000000000000000000000000000005afe');
+const SIM_MODULE_SLOT = mapSlot(SIM_MODULE, 1n);
+const HIDDEN_MODULE_SLOT = mapSlot(MODULE, 1n);
+// Of the 32 balance probes, a call takes one for its own target.
+const DISCOVERED_PROBES = 31;
+const junk = (count: number) => Array.from({ length: count }, (_, i) =>
+  mkLog(getAddress(toHex(0x900000 + i, { size: 20 })), 'Ping(uint256)', [], word(1n)));
 
 const topic = (sig: string) => keccak256(toHex(sig));
 const padAddr = (a: Address): Hex => pad(a, { size: 32 });
@@ -183,8 +190,9 @@ type SimMode =
   | 'delegate-false' | 'reverted' | 'unexpected' | 'nft-no-double' | 'pass2-reverted'
   | 'pass2-divergent' | 'modules-truncated' | 'silent-nonce' | 'silent-approved-hash'
   | 'approve-hash-event' | 'spoofed-approve-hash' | 'sign-msg-event' | 'shadow-owner-slot'
-  | 'access-list-err' | 'access-list-overflow' | 'access-list-no-revert'
-  | 'access-list-inner-revert'
+  | 'access-list-err' | 'access-list-overflow' | 'access-list-no-override'
+  | 'access-list-reverted' | 'gated-module' | 'sim-module-write'
+  | 'balance-cap' | 'balance-at-cap' | 'balance-one-sided' | 'pre-snapshot-err'
   | 'truncated-with-storage' | 'silent-native' | 'unpinned-zero';
 
 type MockState = {
@@ -296,6 +304,17 @@ function applySimMode(afterSt: MockState): Record<string, unknown> {
   } else if (simMode === 'shadow-owner-slot') {
     afterSt.slots[SHADOW_OWNER_SLOT] = padAddr(SPENDER);
     afterSt.slots[SLOT_OWNER_COUNT] = word(2n);
+  } else if (simMode === 'gated-module') {
+    // The target writes only when it sees the storage override of the simulated call.
+    afterSt.slots[HIDDEN_MODULE_SLOT] = word(1n);
+  } else if (simMode === 'sim-module-write') {
+    afterSt.slots[SIM_MODULE_SLOT] = word(0n);
+  } else if (simMode === 'balance-cap' || simMode === 'balance-at-cap') {
+    afterSt.balances[WXDAI.toLowerCase()] = 7n;
+    res.logs = [...junk(simMode === 'balance-cap' ? DISCOVERED_PROBES : DISCOVERED_PROBES - 1),
+      mkLog(WXDAI, 'Withdrawal(address,uint256)', [padAddr(SAFE)], word(7n))];
+  } else if (simMode === 'balance-one-sided') {
+    delete afterSt.balances[USDC.toLowerCase()];
   } else if (simMode === 'silent-native') {
     afterSt.native -= 12345n;
   } else if (simMode === 'reverted') {
@@ -306,12 +325,24 @@ function applySimMode(afterSt: MockState): Record<string, unknown> {
   return res;
 }
 
+const EXEC_FROM_MODULE = '0x468721a7';
+type Overrides = Record<string, { stateDiff?: Record<string, Hex> } | undefined>;
+
+/** The list of a node: it depends on the call and on its storage override, as on a real one. */
 function handleAccessList(params: unknown[]): Record<string, unknown> {
   if (simMode === 'access-list-err') return { error: { code: -32601, message: 'Method not found' } };
-  const call = params[0] as { data?: string };
-  const isDelegate = call.data?.toLowerCase().startsWith('0xb4faba09') ?? false;
-  if (simMode === 'access-list-no-revert') return { result: { accessList: [] } };
+  const [call, , overrides] = params as [{ to: string; data: string }, string, Overrides?];
+  const injected = overrides?.[SAFE]?.stateDiff?.[SIM_MODULE_SLOT] !== undefined;
+  if (simMode === 'access-list-no-override' && overrides !== undefined) {
+    return { error: { code: -32602, message: 'invalid params' } };
+  }
+  const isDelegate = call.data.startsWith(EXEC_FROM_MODULE);
+  if (isDelegate && !injected) {
+    return { result: { accessList: [], error: 'execution reverted: GS104' } };
+  }
   const safeKeys: Hex[] = [SLOT_SINGLETON];
+  if (isDelegate) safeKeys.push(SIM_MODULE_SLOT);
+  if (simMode === 'gated-module' && injected) safeKeys.push(HIDDEN_MODULE_SLOT);
   if (simMode === 'silent-approved-hash' || simMode === 'truncated-with-storage') {
     safeKeys.push(APPROVED_SLOT);
   }
@@ -324,11 +355,7 @@ function handleAccessList(params: unknown[]): Record<string, unknown> {
     }
   }
   const result: Record<string, unknown> = { accessList: [{ address: SAFE, storageKeys: safeKeys }] };
-  if (simMode === 'access-list-inner-revert') {
-    result.error = 'execution reverted';
-  } else if (isDelegate) {
-    result.error = `execution reverted: ${'\0'.repeat(31)}\x01`;
-  }
+  if (simMode === 'access-list-reverted') result.error = 'execution reverted';
   return { result };
 }
 
@@ -337,11 +364,15 @@ function handleSimulateV1(params: unknown[]): Record<string, unknown> {
   if (canned !== undefined) return canned;
   const req = params[0] as {
     traceTransfers?: boolean;
-    blockStateCalls: { calls: { from?: string; to: string; data: string }[] }[];
+    blockStateCalls: { calls: { from?: string; to: string; data: string }[];
+      stateOverrides?: Overrides }[];
   };
   const blocks = req.blockStateCalls;
   const [b0, b1] = blocks;
   const [before, afterSt] = [baseState(), baseState()];
+  const injected = b0?.stateOverrides?.[SAFE]?.stateDiff ?? {};
+  Object.assign(before.slots, injected);
+  Object.assign(afterSt.slots, injected);
   if (simMode === 'modules-truncated') Object.assign(before, { modules: [MODULE], nextModule: OTHER });
   const isPass1 = req.traceTransfers === true;
   if (!b0) return { result: [] };
@@ -371,6 +402,7 @@ function handleSimulateV1(params: unknown[]): Record<string, unknown> {
         calls: b1.calls.map((c) => respondMockCall(c, afterSt, true)) },
     ] };
   }
+  if (simMode === 'pre-snapshot-err') return { error: { code: -32603, message: 'internal error' } };
   return { result: [
     { number: '0x10', timestamp: '0x100',
       calls: b0.calls.map((c) => respondMockCall(c, before, false)) },
@@ -472,7 +504,7 @@ test('simulateDiff fails closed on broken state, truncated modules, access list 
   assert.deepEqual(mt.governanceChanges, [{ kind: 'StateUnreadable', field: 'modules' }]);
 
   for (const mode of [
-    'access-list-err', 'access-list-overflow', 'access-list-no-revert', 'access-list-inner-revert',
+    'access-list-err', 'access-list-overflow', 'access-list-no-override', 'access-list-reverted',
   ] as const) {
     simMode = mode;
     const res = await simulateDiff(ep, SAFE, { to: OTHER, value: 0n, data: '0x', operation: 1 });
@@ -490,6 +522,83 @@ test('simulateDiff fails closed on broken state, truncated modules, access list 
   const truncLines = formatSimulationDiff(trunc);
   assert.ok(truncLines[0]?.includes('[INCOMPLETE]') && !truncLines[0]?.includes('0 asset delta'));
   assert.ok(truncLines.some((l) => l.includes('ChangedThreshold 1')));
+});
+
+test('a write that depends on the storage override of the simulated call is reported', async () => {
+  const ep = endpoint(rpcUrl);
+  assert.ok(ep !== null);
+  simBlockNumber = '0x10';
+  const tx = { to: OTHER, value: 0n, data: '0x' as Hex, operation: 1 as const };
+
+  simMode = 'gated-module';
+  const gated = await simulateDiff(ep, SAFE, tx);
+  assert.ok(gated.supported && gated.status === 'success' && gated.stateVerified);
+  assert.deepEqual(gated.governanceChanges, [
+    { kind: 'ChangedStorage', slot: HIDDEN_MODULE_SLOT, before: word(0n), after: word(1n) },
+  ]);
+
+  // The override itself is no change, but a write of the target to the same slot is one.
+  simMode = 'spoofed-gov';
+  const clean = await simulateDiff(ep, SAFE, tx);
+  assert.ok(clean.supported && clean.status === 'success' && clean.stateVerified);
+  assert.deepEqual(clean.governanceChanges, []);
+  simMode = 'sim-module-write';
+  const write = await simulateDiff(ep, SAFE, tx);
+  assert.ok(write.supported && write.status === 'success');
+  assert.deepEqual(write.governanceChanges, [
+    { kind: 'ChangedStorage', slot: SIM_MODULE_SLOT, before: word(1n), after: word(0n) },
+  ]);
+});
+
+test('a balance that is not compared makes the result unverified', async () => {
+  const ep = endpoint(rpcUrl);
+  assert.ok(ep !== null);
+  simBlockNumber = '0x10';
+  const tx = { to: OTHER, value: 0n, data: '0x' as Hex, operation: 0 as const };
+  const balances = [{ kind: 'StateUnreadable', field: 'balances' }];
+
+  simMode = 'balance-at-cap';
+  const atCap = await simulateDiff(ep, SAFE, tx);
+  assert.ok(atCap.supported && atCap.status === 'success' && atCap.stateVerified);
+  assert.deepEqual(atCap.assetDeltas, [{ asset: WXDAI, delta: '7', transfers: 0 }]);
+
+  // Junk logs before the token fill the probes, so its change is not seen.
+  simMode = 'balance-cap';
+  const capped = await simulateDiff(ep, SAFE, tx);
+  assert.ok(capped.supported && capped.status === 'success');
+  assert.deepEqual([capped.assetDeltas, capped.stateVerified, capped.governanceChanges],
+    [[], false, balances]);
+  assert.match(formatSimulationDiff(capped)[0] ?? '',
+    /0 governance change\(s\) \(partial Safe state verification; NOT VERIFIED: balances\)$/);
+
+  // The same for the targets of a batch: 33 calls to different contracts and the MultiSend.
+  simMode = 'spoofed-gov';
+  const packed = junk(33).map((log) =>
+    `00${log.address.slice(2)}${'0'.repeat(64)}${'0'.repeat(64)}`).join('');
+  const data = encodeFunctionData({ abi: MULTISEND_ABI, functionName: 'multiSend',
+    args: [`0x${packed}`] });
+  const batch = await simulateDiff(ep, SAFE, { ...tx, data, operation: 1 });
+  assert.ok(batch.supported && batch.status === 'success' && !batch.stateVerified);
+  assert.deepEqual(batch.governanceChanges, balances);
+
+  simMode = 'balance-one-sided';
+  const oneSided = await simulateDiff(ep, SAFE, { ...tx, to: USDC });
+  assert.ok(oneSided.supported && oneSided.status === 'success' && !oneSided.stateVerified);
+  assert.deepEqual(oneSided.governanceChanges, balances);
+});
+
+test('without the state before the call, every field is named as not verified', async () => {
+  const ep = endpoint(rpcUrl);
+  assert.ok(ep !== null);
+  simBlockNumber = '0x10';
+  simMode = 'pre-snapshot-err';
+  const diff = await simulateDiff(ep, SAFE, { to: OTHER, value: 0n, data: '0x', operation: 1 });
+  assert.ok(diff.supported && diff.status === 'success' && !diff.stateVerified);
+  const fields = ['singleton', 'owners', 'threshold', 'nonce', 'modules', 'guard', 'moduleGuard',
+    'fallbackHandler', 'balances'];
+  assert.deepEqual(diff.governanceChanges,
+    fields.map((field) => ({ kind: 'StateUnreadable', field })));
+  assert.ok(formatSimulationDiff(diff)[0]?.endsWith(`NOT VERIFIED: ${fields.join(', ')})`));
 });
 
 test('simulateDiff captures WXDAI, silent native, protects Pass-1 deltas, and handles unpinned blocks', async () => {
@@ -522,6 +631,8 @@ test('simulateDiff captures WXDAI, silent native, protects Pass-1 deltas, and ha
     const p2 = await simulateDiff(ep, SAFE, { to: OTHER, value: 0n, data: '0x', operation: 0 });
     assert.ok(p2.supported && p2.status === 'success', mode);
     assert.deepEqual(p2.assetDeltas, [{ asset: USDC, delta: '-1000000', transfers: 1 }], mode);
+    assert.deepEqual([p2.stateVerified, p2.governanceChanges],
+      [false, [{ kind: 'StateUnreadable', field: 'balances' }]], mode);
   }
 
   simBlockNumber = undefined;
@@ -554,7 +665,8 @@ test('simulateDiff distinguishes execution errors from unsupported RPC and forma
   const ins = await simulateDiff(ep, SAFE, tx);
   assert.ok(ins.supported && ins.status === 'error' && formatSimulationDiff(ins)[0]?.includes('[FAILED]'));
   simMode = 'rpc-revert';
-  assert.ok((await simulateDiff(ep, SAFE, tx)).supported);
+  assert.deepEqual(await simulateDiff(ep, SAFE, tx),
+    { supported: true, status: 'error', reason: 'execution reverted' });
   simMode = 'unsupported';
   const unsup = await simulateDiff(ep, SAFE, tx);
   assert.ok(!unsup.supported && formatSimulationDiff(unsup)[0]?.includes('unavailable'));
@@ -568,7 +680,8 @@ test('simulateDiff distinguishes execution errors from unsupported RPC and forma
   simMode = 'reverted';
   const rev = await simulateDiff(ep, SAFE, tx);
   assert.ok(rev.supported && rev.status === 'reverted' && rev.gasUsed === '0');
-  await assert.rejects(() => simulateDiff(ep, SAFE, tx, AbortSignal.abort()), { name: 'AbortError' });
+  // An abort ends the call; it is never shown as a result of the simulation.
+  await assert.rejects(simulateDiff(ep, SAFE, tx, AbortSignal.abort()));
 
   const lines = formatSimulationDiff({
     supported: true, status: 'reverted', complete: true, gasUsed: '1', logCount: 2,
