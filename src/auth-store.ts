@@ -3,6 +3,7 @@ import { dirname, join } from 'node:path';
 import { getAddress, isAddress } from 'viem';
 import type { Address } from 'viem';
 import { TOKEN_RE, configForInit, configPath, saveConfig } from './config.ts';
+import type { Config, Saved } from './config.ts';
 import { CliError } from './errors.ts';
 import type { ErrorCode } from './errors.ts';
 import { readRegularFileSync, writeFileAtomicSync } from './fs-safe.ts';
@@ -60,7 +61,8 @@ const refused = (msg: string) => new CliError('refused', msg);
 const strField = (raw: Record<string, unknown>, key: string) =>
   (typeof raw[key] === 'string' ? raw[key].trim() : '');
 
-function authPointerPath(): string {
+/** auth.json, next to the config. */
+export function authPointerPath(): string {
   return join(dirname(configPath()), 'auth.json');
 }
 
@@ -330,34 +332,65 @@ function storeInOnePassword(
   return { ref: `op://${vault}/${title}/api_key`, vault, createdId: null, opBin: bin };
 }
 
-function stripPlaintextApiKey(
-  needsRewrite: boolean, nextSafe: Address | undefined,
-): void {
-  if (!needsRewrite) return;
-  try {
-    saveConfig({ safe: nextSafe });
-  } catch (error) {
-    const msg = error instanceof Error ? error.message : String(error);
-    throw new CliError('server_error',
-      `stored API key and auth pointer, but failed to clean up ${configPath()}: ${msg} ` +
-      '(outcome unknown)');
-  }
+/** The error after a first write that worked and a second one that failed. */
+function halfSaved(done: string, error: unknown): CliError {
+  const why = error instanceof Error ? error.message : String(error);
+  return new CliError('server_error', `${done}: ${why} (outcome unknown)`);
 }
 
-function clearPointerAfterConfigSave(): void {
+/** Saves a config with a new API key, then removes the vault pointer, which the key replaces.
+ * onWritten: called when the config is saved, before the second write can fail. */
+export function saveKeyToConfig(next: Config, onWritten?: () => void): void {
+  const path = saveConfig(next);
+  onWritten?.();
   try {
     clearApiKeySource();
   } catch (error) {
-    const msg = error instanceof Error ? error.message : String(error);
-    throw new CliError('server_error',
-      `saved API key to ${configPath()}, but failed to remove ${authPointerPath()}: ${msg} ` +
-      '(outcome unknown)');
+    throw halfSaved(`saved API key to ${path}, but failed to remove ${authPointerPath()}`, error);
   }
 }
 
+/** safe: the new default Safe; undefined keeps the saved one. writePointer: the first write.
+ * onWritten: called when the pointer is saved, before the second write can fail. */
+type PointerSave = {
+  source: ApiKeySource;
+  saved: Saved;
+  safe: Address | undefined;
+  writePointer?: (source: ApiKeySource) => void;
+  onWritten?: () => void;
+};
+
+/** A plaintext key would be used before the pointer; later commands refuse a config that is not
+ * valid or that is open to other users. */
+function needsRewrite(saved: Saved, safe: Address | undefined): boolean {
+  return saved.config.apiKey !== undefined || safe !== undefined ||
+    saved.open !== undefined || saved.why !== undefined;
+}
+
+/** Saves a vault pointer, then rewrites the config when it needs it, with no key. */
+export function savePointerAndStripKey(
+  { source, saved, safe, writePointer = saveAuthPointer, onWritten }: PointerSave,
+): { path: string; safe: Address | null } {
+  writePointer(source);
+  onWritten?.();
+  const path = authPointerPath();
+  const nextSafe = safe ?? saved.config.safe;
+  if (!needsRewrite(saved, safe)) return { path, safe: nextSafe ?? null };
+  try {
+    saveConfig({ safe: nextSafe });
+  } catch (error) {
+    throw halfSaved(`saved the API key pointer to ${path}, but failed to rewrite ` +
+      `${configPath()}, which can still hold a plaintext key`, error);
+  }
+  return { path, safe: nextSafe ?? null };
+}
+
+type Rollback = {
+  exec: ExecRunner; opBin: string; vault: string; createdId: string | null; ref: string;
+};
+
 function writePointerAfterVaultWrite(
-  source: ApiKeySource,
-  rollback?: { exec: ExecRunner; opBin: string; vault: string; createdId: string | null; ref: string },
+  source: ApiKeySource, rollback?: Rollback,
 ): void {
   try {
     writeApiKeySource(source);
@@ -384,33 +417,34 @@ function writePointerAfterVaultWrite(
   }
 }
 
+/** Stores the key in the vault of the submission, which is not the config. */
+function storeInVault(
+  sub: ParsedSubmission, exec: ExecRunner, platform: string, opBin?: string,
+): { source: ApiKeySource; target: string; rollback?: Rollback } {
+  if (sub.storage === 'keychain') {
+    const account = sub.target === '' ? 'default' : sub.target;
+    storeInKeychain(sub.apiKey, account, exec, platform);
+    return { source: { backend: 'keychain', account },
+      target: `${API_KEY_KEYCHAIN_SERVICE}/${account}` };
+  }
+  const stored = storeInOnePassword(sub.apiKey, sub.target, exec, opBin);
+  return { source: { backend: 'onepassword', ref: stored.ref }, target: stored.ref,
+    rollback: { exec, ...stored } };
+}
+
 function persistApiKey(
   sub: ParsedSubmission, exec: ExecRunner, platform: string, opBin?: string,
 ): { target: string; safe: Address | null } {
   const saved = configForInit();
-  const existing = saved.config;
-  const nextSafe = sub.safe ?? existing.safe;
-  const needsConfigRewrite = existing.apiKey !== undefined || sub.safe !== undefined ||
-    saved.open !== undefined || saved.why !== undefined;
   if (sub.storage === 'config') {
-    saveConfig({ apiKey: sub.apiKey, safe: nextSafe });
-    clearPointerAfterConfigSave();
-    return { target: configPath(), safe: nextSafe ?? null };
+    const safe = sub.safe ?? saved.config.safe;
+    saveKeyToConfig({ apiKey: sub.apiKey, safe });
+    return { target: configPath(), safe: safe ?? null };
   }
-  if (sub.storage === 'keychain') {
-    const account = sub.target === '' ? 'default' : sub.target;
-    storeInKeychain(sub.apiKey, account, exec, platform);
-    writePointerAfterVaultWrite({ backend: 'keychain', account });
-    stripPlaintextApiKey(needsConfigRewrite, nextSafe);
-    return { target: `${API_KEY_KEYCHAIN_SERVICE}/${account}`, safe: nextSafe ?? null };
-  }
-  const stored = storeInOnePassword(sub.apiKey, sub.target, exec, opBin);
-  writePointerAfterVaultWrite(
-    { backend: 'onepassword', ref: stored.ref },
-    { exec, opBin: stored.opBin, vault: stored.vault, createdId: stored.createdId, ref: stored.ref },
-  );
-  stripPlaintextApiKey(needsConfigRewrite, nextSafe);
-  return { target: stored.ref, safe: nextSafe ?? null };
+  const { source, target, rollback } = storeInVault(sub, exec, platform, opBin);
+  const { safe } = savePointerAndStripKey({ source, saved, safe: sub.safe,
+    writePointer: (pointer) => { writePointerAfterVaultWrite(pointer, rollback); } });
+  return { target, safe };
 }
 
 function parseHeaderNum(headers: Headers, name: string): number | null {

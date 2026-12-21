@@ -6,10 +6,10 @@ import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  authSourceInfo, clearApiKeySource, parseQuota, readStoredApiKey, saveAuthPointer,
-  verifyAndStoreApiKey, verifyApiKey,
+  authPointerPath, authSourceInfo, clearApiKeySource, parseQuota, readStoredApiKey,
+  saveAuthPointer, saveKeyToConfig, savePointerAndStripKey, verifyAndStoreApiKey, verifyApiKey,
 } from '../src/auth-store.ts';
-import { configPath, saveConfig } from '../src/config.ts';
+import { configForInit, configPath, saveConfig } from '../src/config.ts';
 import { CliError } from '../src/errors.ts';
 import { resolveOpBinary } from '../src/key-vault.ts';
 
@@ -482,3 +482,44 @@ test('parseQuota needs the limit and the remaining count, as whole numbers', () 
   }
   assert.equal(parseQuota(new Headers()), null);
 });
+
+test('saveKeyToConfig and savePointerAndStripKey report the first write before the second fails',
+  async () => {
+    const source = { backend: 'onepassword', ref: 'op://Vault/Item/api_key' } as const;
+    const isUnknown = (err: unknown) => err instanceof CliError && err.code === 'server_error' &&
+      err.message.includes('(outcome unknown)');
+    await withTempHome(() => {
+      let written = 0;
+      const onWritten = () => { written += 1; };
+
+      saveAuthPointer(source);
+      saveKeyToConfig({ apiKey: 'plain_key' }, onWritten);
+      assert.deepEqual([written, authSourceInfo()], [1, null]);
+      const stored = savePointerAndStripKey(
+        { source, saved: configForInit(), safe: undefined, onWritten });
+      assert.deepEqual([written, stored], [2, { path: authPointerPath(), safe: null }]);
+      assert.equal(configForInit().config.apiKey, undefined);
+
+      // The first write fails: nothing was written, so the error is not an unknown outcome.
+      assert.throws(() => { saveKeyToConfig({ apiKey: 'a'.repeat(5000) }, onWritten); },
+        { code: 'usage' });
+      assert.throws(() => savePointerAndStripKey({ source: { backend: 'onepassword', ref: 'bad' },
+        saved: configForInit(), safe: undefined, onWritten }), { code: 'usage' });
+      assert.equal(written, 2);
+
+      rmSync(configPath());
+      mkdirSync(configPath());
+      assert.throws(() => savePointerAndStripKey(
+        { source, saved: configForInit(), safe: undefined, onWritten }), isUnknown);
+      assert.equal(written, 3);
+      rmSync(configPath(), { recursive: true });
+      rmSync(authPointerPath());
+      mkdirSync(authPointerPath());
+      try {
+        assert.throws(() => { saveKeyToConfig({ apiKey: 'plain_key' }, onWritten); }, isUnknown);
+        assert.equal(written, 4);
+      } finally {
+        rmSync(authPointerPath(), { recursive: true });
+      }
+    });
+  });

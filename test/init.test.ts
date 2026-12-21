@@ -1,14 +1,16 @@
-import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { Readable } from 'node:stream';
 import { mock, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { getAddress } from 'viem';
-import { authSourceInfo } from '../src/auth-store.ts';
+import { authPointerPath, authSourceInfo, saveAuthPointer } from '../src/auth-store.ts';
 import { COMMANDS, main } from '../src/cli.ts';
 import type { Context, Io } from '../src/cli.ts';
-import { configPath } from '../src/config.ts';
+import { config, configPath, saveConfig } from '../src/config.ts';
 import { CliError } from '../src/errors.ts';
 import { runInit } from '../src/init.ts';
 import type { InitDeps } from '../src/init.ts';
@@ -58,6 +60,7 @@ function makeCtx(opts: {
   let stdout = '';
   let stderr = '';
   let written = false;
+  const asked: string[] = [];
   const queue = [...(opts.answers ?? [])];
   const ctx: Context = {
     yes: opts.yes ?? false,
@@ -67,11 +70,17 @@ function makeCtx(opts: {
       out: (t) => { stdout += t; },
       err: (t) => { stderr += t; },
       isTTY: opts.isTTY ?? false,
-      confirm: () => Promise.resolve(opts.confirm ?? false),
-      answer: opts.answers === undefined ? undefined : () => Promise.resolve(queue.shift() ?? null),
+      confirm: (question) => {
+        asked.push(question);
+        return Promise.resolve(opts.confirm ?? false);
+      },
+      answer: opts.answers === undefined ? undefined : (question) => {
+        asked.push(question);
+        return Promise.resolve(queue.shift() ?? null);
+      },
     },
   };
-  return { ctx, out: () => stdout, err: () => stderr, written: () => written };
+  return { ctx, asked, out: () => stdout, err: () => stderr, written: () => written };
 }
 
 test('init saves 0600 config in 0700 dir, refuses overwrite without --yes, and updates with --yes',
@@ -380,3 +389,63 @@ test('runInit refuses overwriting auth.json without --yes in initLocal and initC
       assert.deepEqual(calls, ['/usr/bin/pbpaste', '/usr/bin/pbcopy']);
     });
   });
+
+const OP_REF = 'op://Private/Safe/api_key';
+const savedJson = () => JSON.parse(readFileSync(configPath(), 'utf8')) as Record<string, unknown>;
+
+test('a new pointer rewrites a config that later commands refuse', async () => {
+  await withTempHome(async () => {
+    const argv = ['--api-key-ref', OP_REF, '--yes', '--json'];
+    saveConfig({ safe: SAFE });
+    writeFileSync(configPath(), '{bad json');
+    const invalid = await runCliInit(argv);
+    assert.equal(invalid.code, 0, invalid.stdout);
+    assert.match(invalid.stderr, /the saved config was not valid: not valid JSON; it is replaced/);
+    assert.deepEqual(config(), { apiKey: undefined, safe: undefined });
+
+    saveConfig({ safe: SAFE });
+    chmodSync(configPath(), 0o644);
+    const open = await runCliInit(argv);
+    assert.equal(open.code, 0, open.stdout);
+    assert.equal(statSync(configPath()).mode & 0o777, 0o600);
+    assert.deepEqual(config(), { apiKey: undefined, safe: SAFE });
+  });
+});
+
+test('the question for a pointer says that the plaintext key is removed, only when there is one',
+  async () => {
+    await withTempHome(async () => {
+      saveConfig({ apiKey: 'plain_key', safe: SAFE });
+      const ask = async () => {
+        const run = makeCtx({ isTTY: true, confirm: true });
+        await runInit({ 'api-key-ref': OP_REF }, run.ctx);
+        return run.asked.join('\n');
+      };
+      assert.match(await ask(), /the plaintext API key in .*config\.json is removed/);
+      assert.deepEqual(savedJson(), { safe: SAFE });
+      assert.doesNotMatch(await ask(), /plaintext/);
+    });
+  });
+
+test('a second write that fails exits 5 with an unknown outcome', async () => {
+  await withTempHome(async () => {
+    // A directory at the place of the second file: it cannot be removed or replaced.
+    mkdirSync(authPointerPath(), { recursive: true, mode: 0o700 });
+    const answers = ['typed_key', SAFE];
+    const key = await runCliInit(['--yes'], () => Promise.resolve(answers.shift() ?? null));
+    assert.equal(key.code, 5);
+    assert.match(key.stderr, /saved API key to .*config\.json, but failed to remove .*auth\.json/);
+    assert.match(key.stderr, /outcome unknown/);
+    assert.deepEqual(savedJson(), { apiKey: 'typed_key', safe: SAFE });
+
+    rmSync(authPointerPath(), { recursive: true });
+    rmSync(configPath());
+    mkdirSync(configPath());
+    const pointer = await runCliInit(['--api-key-ref', OP_REF, '--yes', '--json']);
+    assert.equal(pointer.code, 5);
+    const { error } = JSON.parse(pointer.stdout) as { error: { code: string; message: string } };
+    assert.equal(error.code, 'server_error');
+    assert.match(error.message, /saved the API key pointer .* failed to rewrite .*outcome unknown/);
+    assert.deepEqual(authSourceInfo(), { source: 'onepassword', target: OP_REF });
+  });
+});

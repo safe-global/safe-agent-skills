@@ -1,15 +1,18 @@
 import { execFileSync } from 'node:child_process';
-import { dirname, join } from 'node:path';
 import { Readable, addAbortSignal } from 'node:stream';
 import { getAddress, isAddress } from 'viem';
 import type { Address } from 'viem';
-import { authSourceInfo, clearApiKeySource, saveAuthPointer, verifyApiKey } from './auth-store.ts';
+import {
+  authPointerPath, authSourceInfo, saveKeyToConfig, savePointerAndStripKey, verifyApiKey,
+} from './auth-store.ts';
 import type { Command, Context, Io, Result, Values } from './cli.ts';
+import { option } from './command-input.ts';
 import { TOKEN_RE, configForInit, configPath, saveConfig } from './config.ts';
 import type { Config, Saved } from './config.ts';
 import { CliError } from './errors.ts';
 import { envApiKey } from './http.ts';
 import { validateKeychainName, validateOpRef } from './key-vault.ts';
+import { ADDRESS_FORM_RE } from './lib.ts';
 import { quotaLine, readQuota } from './status.ts';
 
 const KEY_STDIN_MAX_BYTES = 4096;
@@ -23,10 +26,14 @@ const FLAGS = 'safe init asks its questions only in a terminal and without --jso
 const NOTHING = 'Nothing was saved.';
 const NO_LINE = `no line on stdin in KEY_STDIN_WAIT_MS = ${KEY_STDIN_WAIT_MS} ms. Pipe the ` +
   `key as one line: printf '%s\\n' "$KEY" | safe init --api-key-stdin. ${NOTHING}`;
-const ADDRESS_FORM_RE = /^0x[0-9a-fA-F]{40}$/;
+const VAULTS = { keychain: 'macOS Keychain', onepassword: '1Password' } as const;
 
 /** What this run sets: undefined keeps the saved value, and a null Safe removes it. */
 type Given = { apiKey?: string; safe?: Address | null };
+/** auth.json: the vault that it points to, or why it cannot be used; null when it is absent. */
+type Pointer = { vault: string } | { why: string } | null;
+/** A config to save; newKey: this run sets the key, which removes the pointer. */
+type Change = { saved: Saved; pointer: Pointer; next: Config; newKey: boolean };
 type Answer = NonNullable<Io['answer']>;
 type StdinSource = AsyncIterable<Buffer> & { isTTY?: boolean };
 export type InitDeps = {
@@ -39,12 +46,14 @@ export type InitDeps = {
 const usage = (message: string) => new CliError('usage', message);
 const interrupted = () => new CliError('refused', `interrupted. ${NOTHING}`);
 
-function runPostWrite(fn: () => void, action: string): void {
+/** A pointer that cannot be used is still there: only a new key or a new pointer replaces it. */
+function savedPointer(): Pointer {
   try {
-    fn();
+    const info = authSourceInfo();
+    return info === null ? null : { vault: VAULTS[info.source] };
   } catch (error) {
-    const msg = error instanceof Error ? error.message : String(error);
-    throw new CliError('server_error', `failed while ${action} (outcome unknown): ${msg}`);
+    if (!(error instanceof CliError)) throw error;
+    return { why: error.message };
   }
 }
 
@@ -103,26 +112,26 @@ async function fromFlags(values: Values, stdin: StdinSource): Promise<Given> {
 }
 
 /** The answers at the terminal. An empty key keeps the saved key; an empty Safe is none. */
-async function fromPrompts(io: Io, answer: Answer, saved: Config): Promise<Given> {
+async function fromPrompts(io: Io, answer: Answer, hasKey: boolean): Promise<Given> {
   io.err(`${DASHBOARD}\n`);
-  const keep = saved.apiKey === undefined ? '' : '; empty: keep the saved key';
+  const keep = hasKey ? '; empty: keep the saved key' : '';
   const key = await answer(`API key (hidden${keep}): `, true);
   if (key === null) throw interrupted();
-  const apiKey = key === '' && saved.apiKey !== undefined ? undefined : checkKey(key);
+  const apiKey = key === '' && hasKey ? undefined : checkKey(key);
   const safe = await answer('Default Safe address (empty: none): ', false);
   if (safe === null) throw interrupted();
   return { apiKey, safe: safe === '' ? null : safeOf(safe, 'the Safe answer') };
 }
 
 /** The settings from the flags, else from the questions at the terminal. */
-async function given(values: Values, ctx: Context, saved: Config,
+async function given(values: Values, ctx: Context, hasKey: boolean,
   stdin: StdinSource): Promise<Given> {
   if (values['api-key-stdin'] === true || values.safe !== undefined) {
     return fromFlags(values, stdin);
   }
   const { answer } = ctx.io;
   if (ctx.json || !ctx.io.isTTY || answer === undefined) throw usage(FLAGS);
-  return fromPrompts(ctx.io, answer, saved);
+  return fromPrompts(ctx.io, answer, hasKey);
 }
 
 /** A field after this run: new, kept, replaced or removed. */
@@ -133,23 +142,39 @@ function change(before: string | undefined, after: string | undefined, shown: st
   return `${shown} (${before === after ? 'kept' : 'replaced'})`;
 }
 
-/** The summary of what this run saves; never the key. */
-function summary(saved: Saved, next: Config): string[] {
-  const lines = [`API key: ${change(saved.config.apiKey, next.apiKey, 'set', 'not set')}`,
-    `Default Safe: ${change(saved.config.safe, next.safe, next.safe ?? '', 'none')}`];
+const safeLine = (saved: Saved, safe: Address | undefined) =>
+  `Default Safe: ${change(saved.config.safe, safe, safe ?? '', 'none')}`;
+
+/** What happens to a saved config that later commands would refuse. */
+function configNotes(saved: Saved): string[] {
+  const notes: string[] = [];
+  if (saved.why !== undefined) {
+    notes.push(`the saved config was not valid: ${saved.why}; it is replaced`);
+  }
   if (saved.open !== undefined) {
-    lines.unshift(`the saved config was open to other users (mode ${saved.open.toString(8)}), so ` +
+    notes.push(`the saved config was open to other users (mode ${saved.open.toString(8)}), so ` +
       'it gets mode 600');
   }
-  if (saved.why !== undefined) {
-    lines.unshift(`the saved config was not valid: ${saved.why}; it is replaced`);
-  }
-  return lines;
+  return notes;
 }
 
-/** A config that exists is changed only with --yes or after a yes at the terminal. */
-async function confirm(saved: Saved, lines: string[], ctx: Context, path: string): Promise<void> {
-  if (!saved.exists || ctx.yes) return;
+/** The key after this run. */
+function keyLines({ saved, pointer, next, newKey }: Change): string[] {
+  const line = `API key: ${change(saved.config.apiKey, next.apiKey, 'set', 'not set')}`;
+  return newKey && pointer !== null
+    ? [line, `the key pointer ${authPointerPath()} is removed`] : [line];
+}
+
+/** The summary of what this run saves; never the key. */
+const summary = (c: Change): string[] =>
+  [...configNotes(c.saved), ...keyLines(c), safeLine(c.saved, c.next.safe)];
+
+/** A saved config, or a pointer that this run replaces (null for none), changes only with --yes
+ * or after a yes at the terminal. */
+async function confirm(saved: Saved, replaced: Pointer, lines: string[],
+  ctx: Context): Promise<void> {
+  if ((!saved.exists && replaced === null) || ctx.yes) return;
+  const path = saved.exists ? configPath() : authPointerPath();
   const what = lines.join('; ');
   if (ctx.json || !ctx.io.isTTY) {
     throw new CliError('refused', `${path} exists. Add --yes to save: ${what}`);
@@ -180,30 +205,30 @@ function writeSummaryLines(ctx: Context, path: string, lines: string[]): void {
   }
 }
 
-function confirmOverwriteTarget(saved: Saved, path: string, checkAuthPtr: boolean) {
-  const exists = saved.exists || (checkAuthPtr && authSourceInfo() !== null);
-  const targetPath = saved.exists ? path : join(dirname(path), 'auth.json');
-  return { saved: { ...saved, exists }, targetPath };
-}
+const nextConfig = (saved: Config, set: Given): Config => ({
+  apiKey: set.apiKey ?? saved.apiKey,
+  safe: set.safe === undefined ? saved.safe : set.safe ?? undefined,
+});
 
 async function initLocal(values: Values, ctx: Context, stdin: StdinSource): Promise<Result> {
   const path = configPath();
-  const saved = configForInit();
-  const set = await given(values, ctx, saved.config, stdin);
-  const next: Config = { apiKey: set.apiKey ?? saved.config.apiKey,
-    safe: set.safe === undefined ? saved.config.safe : set.safe ?? undefined };
-  const lines = summary(saved, next);
-  const target = confirmOverwriteTarget(saved, path, set.apiKey !== undefined);
-  await confirm(target.saved, lines, ctx, target.targetPath);
-  saveConfig(next);
-  ctx.markWritten?.();
-  if (set.apiKey !== undefined) {
-    runPostWrite(() => { clearApiKeySource(); }, 'clearing previous auth pointer');
+  const [saved, pointer] = [configForInit(), savedPointer()];
+  const hasKey = saved.config.apiKey !== undefined;
+  const set = await given(values, ctx, hasKey, stdin);
+  const newKey = set.apiKey !== undefined;
+  const next = nextConfig(saved.config, set);
+  const planned: Change = { saved, pointer, next, newKey };
+  const lines = summary(planned);
+  await confirm(saved, newKey ? pointer : null, lines, ctx);
+  if (newKey) {
+    saveKeyToConfig(next, ctx.markWritten);
+  } else {
+    saveConfig(next);
+    ctx.markWritten?.();
   }
   writeSummaryLines(ctx, path, lines);
   await showQuota(ctx.io);
-  return { data: { path, apiKey: next.apiKey === undefined ? 'not set' : 'set',
-    safe: next.safe ?? null }, text: [] };
+  return { data: { path, apiKey: next.apiKey === undefined ? 'not set' : 'set', safe: next.safe ?? null }, text: [] };
 }
 
 function clearOsClipboard(isDarwin: boolean, exec: typeof execFileSync): boolean {
@@ -239,33 +264,37 @@ const clipResult = (safe: Address | undefined, quota: unknown, cleared: boolean)
   }).`],
 });
 
+/** Shows on stderr what happened to a config that later commands would refuse. */
+function writeConfigNotes(io: Io, saved: Saved): void {
+  for (const note of configNotes(saved)) io.err(`safe: ${note}\n`);
+}
+
+/** Verifies the key live, then saves it to the config. */
+async function saveVerifiedKey(raw: string, values: Values, ctx: Context, verifyUrl?: string) {
+  const apiKey = checkKey(raw);
+  const check = await verifyApiKey(apiKey, verifyUrl);
+  if (!check.ok) throw new CliError(check.code, `${check.error} ${NOTHING}`);
+  const [saved, pointer] = [configForInit(), savedPointer()];
+  const flag = option(values, 'safe');
+  const safe = flag === undefined ? saved.config.safe : safeOf(flag, '--safe');
+  const next: Config = { apiKey, safe };
+  await confirm(saved, pointer, summary({ saved, pointer, next, newKey: true }), ctx);
+  saveKeyToConfig(next, ctx.markWritten);
+  writeConfigNotes(ctx.io, saved);
+  return { safe, quota: check.quota };
+}
+
 async function initClipboard(values: Values, ctx: Context, deps: InitDeps): Promise<Result> {
   const exec = deps.exec ?? execFileSync;
   const isDarwin = (deps.platform ?? process.platform) === 'darwin';
   const raw = readOsClipboard(isDarwin, exec);
-  let clearAttempted = false;
-  try {
-    const key = checkKey(raw);
-    const check = await verifyApiKey(key, deps.verifyUrl);
-    if (!check.ok) throw new CliError(check.code, `${check.error} ${NOTHING}`);
-    const saved = configForInit();
-    const safe = typeof values.safe === 'string'
-      ? safeOf(values.safe, '--safe') : saved.config.safe;
-    const next: Config = { apiKey: key, safe };
-    const target = confirmOverwriteTarget(saved, configPath(), true);
-    await confirm(target.saved, summary(saved, next), ctx, target.targetPath);
-    saveConfig(next);
-    ctx.markWritten?.();
-    runPostWrite(() => { clearApiKeySource(); }, 'clearing previous auth pointer');
-    clearAttempted = true;
-    return clipResult(safe, check.quota, clearOsClipboard(isDarwin, exec));
-  } finally {
-    if (!clearAttempted) clearOsClipboard(isDarwin, exec);
-  }
+  const { safe, quota } = await saveVerifiedKey(raw, values, ctx, deps.verifyUrl)
+    .catch((error: unknown) => {
+      clearOsClipboard(isDarwin, exec);
+      throw error;
+    });
+  return clipResult(safe, quota, clearOsClipboard(isDarwin, exec));
 }
-
-const strOpt = (values: Values, key: string) =>
-  (typeof values[key] === 'string' ? values[key] : undefined);
 
 function checkExclusiveKeyFlags(values: Values): void {
   const count = [
@@ -281,9 +310,11 @@ function checkExclusiveKeyFlags(values: Values): void {
 }
 
 function resolveAuthPointer(values: Values, platform: NodeJS.Platform) {
-  const ref = strOpt(values, 'api-key-ref');
-  if (ref !== undefined) return { backend: 'onepassword' as const, ref: validateOpRef(ref) };
-  const account = validateKeychainName(strOpt(values, 'api-key-keychain') ?? '');
+  const ref = option(values, 'api-key-ref');
+  if (ref !== undefined) {
+    return { backend: 'onepassword' as const, ref: validateOpRef(ref) };
+  }
+  const account = validateKeychainName(option(values, 'api-key-keychain') ?? '');
   if (platform !== 'darwin') {
     throw new CliError('refused',
       'macOS Keychain (--api-key-keychain) is only available on macOS (darwin)');
@@ -293,20 +324,21 @@ function resolveAuthPointer(values: Values, platform: NodeJS.Platform) {
 
 async function initAuthPointer(values: Values, ctx: Context,
   platform: NodeJS.Platform): Promise<Result> {
-  const ptr = resolveAuthPointer(values, platform);
+  const source = resolveAuthPointer(values, platform);
   const saved = configForInit();
-  const safeFlag = strOpt(values, 'safe');
-  const safe = safeFlag === undefined ? saved.config.safe : safeOf(safeFlag, '--safe');
-  const target = confirmOverwriteTarget(saved, configPath(), true);
-  await confirm(target.saved, [`API key pointer: ${ptr.backend}`], ctx, target.targetPath);
-  const authFile = saveAuthPointer(ptr);
-  ctx.markWritten?.();
-  if (saved.config.apiKey !== undefined || safeFlag !== undefined) {
-    runPostWrite(() => { saveConfig({ safe }); }, 'updating config after saving auth pointer');
-  }
+  const flag = option(values, 'safe');
+  const newSafe = flag === undefined ? undefined : safeOf(flag, '--safe');
+  const lines = [...configNotes(saved), `API key pointer: ${source.backend}`,
+    ...(saved.config.apiKey === undefined ? []
+      : [`the plaintext API key in ${configPath()} is removed`]),
+    safeLine(saved, newSafe ?? saved.config.safe)];
+  await confirm(saved, savedPointer(), lines, ctx);
+  const { path, safe } = savePointerAndStripKey(
+    { source, saved, safe: newSafe, onWritten: ctx.markWritten });
+  writeConfigNotes(ctx.io, saved);
   return {
-    data: { path: authFile, backend: ptr.backend, safe: safe ?? null },
-    text: [`Saved API key pointer (${ptr.backend}) to ${authFile}.`],
+    data: { path, backend: source.backend, safe },
+    text: [`Saved API key pointer (${source.backend}) to ${path}.`],
   };
 }
 
