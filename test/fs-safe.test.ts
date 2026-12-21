@@ -64,6 +64,19 @@ test('readRegularFileSync enforces size bounds, regular file type, and 0600 mode
   assert.equal(openRes.error.kind, 'open_to_others');
 });
 
+test('readRegularFileSync refuses bytes that are not UTF-8 only with strictUtf8', () => {
+  const file = join(DIR, 'latin1.txt');
+  writeFileSync(file, Buffer.from([0x61, 0xff]));
+  const opts = { maxBytes: 64, noFollow: true };
+  const loose = readRegularFileSync(file, opts);
+  assert.equal(loose.ok && loose.value.text, 'a\uFFFD');
+  assert.deepEqual(readRegularFileSync(file, { ...opts, strictUtf8: true }),
+    { ok: false, error: { kind: 'not_utf8', message: 'not valid UTF-8' } });
+  writeFileSync(file, 'a€');
+  const strict = readRegularFileSync(file, { ...opts, strictUtf8: true });
+  assert.equal(strict.ok && strict.value.text, 'a€');
+});
+
 test('writeFileExclusiveSync creates 0600 file and refuses overwrite', () => {
   const file = join(DIR, 'exclusive.txt');
   writeFileExclusiveSync(file, 'once\n', 0o600);

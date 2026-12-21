@@ -11,11 +11,15 @@ const OPEN_TO_OTHERS = 0o077;
 const DEFAULT_DIR_MODE = 0o700;
 const DEFAULT_FILE_MODE = 0o600;
 const DEFAULT_OUT_EXISTS = 'never overwrites an existing file';
+const UTF8 = new TextDecoder('utf-8', { fatal: true });
+export const NOT_UTF8 = 'not valid UTF-8';
 
 type ReadRegularOptions = {
   maxBytes: number;
   noFollow: boolean;
   rejectOpenToOthers?: boolean;
+  /** Refuses bytes that are not UTF-8; by default each becomes U+FFFD. */
+  strictUtf8?: boolean;
 };
 
 type ReadRegularResult = {
@@ -30,6 +34,7 @@ export type ReadRegularFailure =
   | { kind: 'open_error'; code: string | undefined; message: string }
   | { kind: 'open_to_others'; mode: number; isDirectory: boolean }
   | { kind: 'not_regular' }
+  | { kind: 'not_utf8'; message: string }
   | { kind: 'too_large'; size: number; maxBytes: number };
 
 type ReadRegularOutcome =
@@ -58,6 +63,15 @@ function checkStat(stat: Stats, opts: ReadRegularOptions): ReadRegularFailure | 
   return null;
 }
 
+/** The text of UTF-8 bytes without a byte order mark, or null for other bytes. */
+export function decodeStrictUtf8(bytes: Uint8Array): string | null {
+  try {
+    return UTF8.decode(bytes);
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Reads a bounded regular file via a single non-blocking open + fstatSync on the same fd,
  * eliminating TOCTOU races and FIFO hangs (and symlink traversal when noFollow is true).
@@ -77,7 +91,9 @@ export function readRegularFileSync(path: string, opts: ReadRegularOptions): Rea
     const stat = fstatSync(fd);
     const bad = checkStat(stat, opts);
     if (bad !== null) return { ok: false, error: bad };
-    const text = readFileSync(fd, 'utf8');
+    const text = opts.strictUtf8 === true
+      ? decodeStrictUtf8(readFileSync(fd)) : readFileSync(fd, 'utf8');
+    if (text === null) return { ok: false, error: { kind: 'not_utf8', message: NOT_UTF8 } };
     return {
       ok: true,
       value: { text, mode: stat.mode & 0o777, mtimeMs: stat.mtimeMs, size: stat.size },

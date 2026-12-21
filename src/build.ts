@@ -1,4 +1,3 @@
-import { createReadStream } from 'node:fs';
 import { concat, encodeFunctionData, getAddress, isAddress, maxUint256, size, toHex,
   zeroAddress } from 'viem';
 import type { Abi, Address, Hex } from 'viem';
@@ -8,6 +7,7 @@ import { WEI_RE, addressOption, requiredOption, rpcOption } from './command-inpu
 import { isZksyncSingleton, multiSendCallOnlyFor, readSingleton } from './deployments.ts';
 import type { Flavour } from './deployments.ts';
 import { CliError } from './errors.ts';
+import { NOT_UTF8, decodeStrictUtf8, readRegularFileSync } from './fs-safe.ts';
 import { MULTISEND_ABI } from './guard.ts';
 import { ADDRESS_FORM_RE, isHex, isObject, parseJson, quote } from './lib.ts';
 import { CONFIG_URL } from './rpc.ts';
@@ -47,7 +47,6 @@ const ARRAY_RE = /^(.+)\[([0-9]*)\]$/;
 const DIMS_RE = /\[.*$/;
 const INT_RE = /^-?(?:0x[0-9a-fA-F]{1,64}|[0-9]{1,78})$/;
 const QUOTES_RE = /["']/g;
-const UTF8 = new TextDecoder('utf-8', { fatal: true });
 
 const usage = (message: string) => new CliError('usage', message);
 const refused = (message: string) => new CliError('refused', message);
@@ -328,21 +327,42 @@ export function toSafeTx(calls: Call[], multiSend: Address | null): SafeTx {
   return { to: multiSend, value: 0n, data: multiSendData(calls), operation: 1 };
 }
 
-export async function readSource(path: string): Promise<string> {
-  const source: AsyncIterable<Uint8Array> = path === '-' ? process.stdin : createReadStream(path);
+type StdinSource = AsyncIterable<Uint8Array> & { isTTY?: boolean };
+const TOO_LARGE = `over MAX_FILE_BYTES = ${MAX_FILE_BYTES}`;
+
+/** The text of a regular file. A FIFO is refused, as its open can wait forever for a writer. */
+function readPath(path: string): string {
+  const read = readRegularFileSync(path,
+    { maxBytes: MAX_FILE_BYTES, noFollow: false, strictUtf8: true });
+  if (read.ok) return read.value.text;
+  const { error } = read;
+  if ('message' in error) throw usage(error.message);
+  if (error.kind === 'too_large') throw usage(TOO_LARGE);
+  throw usage(`${path} is not a regular file; --from-file - reads a pipe on stdin`);
+}
+
+async function readStdin(stdin: StdinSource): Promise<string> {
+  if (stdin.isTTY === true) throw usage('- reads a pipe, not a terminal');
   const chunks: Uint8Array[] = [];
   let bytes = 0;
+  for await (const chunk of stdin) {
+    bytes += chunk.byteLength;
+    if (bytes > MAX_FILE_BYTES) throw usage(TOO_LARGE);
+    chunks.push(chunk);
+  }
+  const text = decodeStrictUtf8(Buffer.concat(chunks));
+  if (text === null) throw usage(NOT_UTF8);
+  return text;
+}
+
+/** The text of the file, or of stdin for '-'; stdin is a parameter for tests only. */
+export async function readSource(path: string,
+  stdin: StdinSource = process.stdin): Promise<string> {
   try {
-    for await (const chunk of source) {
-      bytes += chunk.byteLength;
-      if (bytes > MAX_FILE_BYTES) break;
-      chunks.push(chunk);
-    }
-    if (bytes <= MAX_FILE_BYTES) return UTF8.decode(Buffer.concat(chunks));
+    return path === '-' ? await readStdin(stdin) : readPath(path);
   } catch (error) {
     throw usage(`--from-file: ${error instanceof Error ? error.message : String(error)}`);
   }
-  throw usage(`--from-file: over MAX_FILE_BYTES = ${MAX_FILE_BYTES}`);
 }
 
 function warnSafe(created: unknown, safe: Address, io: Io): void {
@@ -443,7 +463,7 @@ export const BUILD: Command = {
     chain: { type: 'string', required: true, description: 'The chain slug, for example sep.' },
     safe: { type: 'string', required: true, description: 'The Safe address.' },
     'from-file': { type: 'string', required: true,
-      description: 'The Transaction Builder JSON file; - reads stdin.' },
+      description: 'The Transaction Builder JSON file; - reads a pipe on stdin.' },
     'rpc-url': { type: 'string', description: 'The JSON-RPC URL to find MultiSendCallOnly ' +
       '(default: the public RPC of the chain in the Safe Config Service).' },
   },

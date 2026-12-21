@@ -1,6 +1,6 @@
 import { after, beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -8,6 +8,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { concat, encodeAbiParameters, encodeFunctionData, encodePacked, erc20Abi, parseAbi, size,
   zeroAddress } from 'viem';
@@ -422,10 +423,33 @@ test('the file: at most 1 MiB, UTF-8, and a read error is a usage error', async 
   const bytes = Buffer.from(text);
   bytes[bytes.indexOf('Transactions')] = 0xff;
   writeFileSync(FILE, bytes);
-  await assert.rejects(build(values, QUIET), { code: 'usage', message: /^--from-file: .*utf-8/ });
+  await assert.rejects(build(values, QUIET), { code: 'usage', message: '--from-file: not valid UTF-8' });
   const missing = join(DIR, 'missing.json');
   await assert.rejects(build({ ...values, 'from-file': missing }, QUIET), {
     code: 'usage', message: `--from-file: ENOENT: no such file or directory, open '${missing}'` });
+});
+
+test('--from-file refuses a FIFO at once', () => {
+  const fifo = join(DIR, 'fifo');
+  execFileSync('mkfifo', [fifo]);
+  // In a child: an open that waits for a writer would also keep this process alive.
+  const child = spawnSync(process.execPath, [CLI, 'tx', 'build', ...ARGV, '--from-file', fifo],
+    { encoding: 'utf8', timeout: 10_000, killSignal: 'SIGKILL' });
+  assert.deepEqual([child.status, child.stderr], [2, `safe: --from-file: ${fifo} is not a ` +
+    'regular file; --from-file - reads a pipe on stdin\n']);
+});
+
+test('--from-file - reads UTF-8 from a pipe of at most 1 MiB, never from a terminal', async () => {
+  const pipe = (...chunks: Uint8Array[]) => Readable.from(chunks);
+  const sign = Buffer.from('€');
+  assert.equal(await readSource('-', pipe(sign.subarray(0, 1), sign.subarray(1))), '€');
+  const cases: [Readable & { isTTY?: boolean }, string][] = [
+    [Object.assign(pipe(sign), { isTTY: true }), '- reads a pipe, not a terminal'],
+    [pipe(sign.subarray(0, 1)), 'not valid UTF-8'],
+    [pipe(Buffer.alloc(1024 * 1024), sign), 'over MAX_FILE_BYTES = 1048576']];
+  for (const [stdin, why] of cases) {
+    await assert.rejects(readSource('-', stdin), { code: 'usage', message: `--from-file: ${why}` });
+  }
 });
 
 test('node src/cli.ts tx build --json prints one JSON line, from a file or stdin', async () => {
