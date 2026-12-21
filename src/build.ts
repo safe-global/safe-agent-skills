@@ -4,14 +4,14 @@ import { concat, encodeFunctionData, getAddress, isAddress, maxUint256, parseAbi
 import type { Abi, Address, Hex } from 'viem';
 import { chainIdOf } from './chains.ts';
 import type { Command, Io, Result, Values } from './cli.ts';
+import { WEI_RE, addressOption, requiredOption, rpcOption } from './command-input.ts';
 import { isZksyncSingleton, multiSendCallOnlyFor, readSingleton } from './deployments.ts';
 import type { Flavour } from './deployments.ts';
 import { CliError } from './errors.ts';
-import { isObject, parseJson, quote } from './lib.ts';
-import { CONFIG_URL, publicRpc, rpc } from './rpc.ts';
+import { isHex, isObject, parseJson, quote } from './lib.ts';
+import { CONFIG_URL } from './rpc.ts';
 import type { RpcEndpoint } from './rpc.ts';
-import { address, isHex, option, QUANTITY_RE, resultOf, rpcOption, VERSION_CALL, versionOf,
-  WEI_RE } from './simulate.ts';
+import { codeAt, connect, supportedVersion } from './safe-read.ts';
 
 type Param = { name: string; type: string; components?: Param[] };
 type Method = { name: string; inputs: Param[]; payable: boolean };
@@ -29,6 +29,7 @@ const MAX_CALLS = 100;
 const MAX_FILE_BYTES = 1024 * 1024;
 const MAX_NESTING = 16;
 export const MULTISEND_ABI = parseAbi(['function multiSend(bytes transactions) payable']);
+const FROM_1_3_0 = 'MultiSendCallOnly exists from Safe 1.3.0';
 const OPERATION_CALL = '0x00';
 const OPERATIONS = ['call', 'delegatecall'] as const;
 // The Transaction Builder sends no calldata for these two.
@@ -359,23 +360,16 @@ export type Built = { chain: string; chainId: number; safe: Address; calls: Call
 /** find: the MultiSendCallOnly of the Safe on the chain, asked only for several calls. */
 type On = { chain: string; chainId: number; safe: Address; find: () => Promise<Msco> };
 
-/** The MultiSendCallOnly of the Safe's VERSION() and singleton flavour: the first with code.
+/** The MultiSendCallOnly of the Safe's VERSION() and singleton flavour: the first with code, on
+ * the chain of ep, which connect() checked.
  * signal: as for rpc(). */
 export async function findMultiSend(ep: RpcEndpoint, chain: string, chainId: number,
   safe: Address, signal?: AbortSignal): Promise<Msco> {
-  const id = BigInt(resultOf(ep, 'eth_chainId', await rpc(ep, 'eth_chainId', [], signal),
-    QUANTITY_RE));
-  if (id !== BigInt(chainId)) {
-    throw refused(`the RPC ${ep.host} serves chain ${id}, not ${chain} (${chainId})`);
-  }
+  const version = await supportedVersion(ep, { safe, chain }, FROM_1_3_0, { signal });
   const flavour = isZksyncSingleton(await readSingleton(ep, safe, { signal })) ? 'zksync' : 'evm';
-  const answer = await rpc(ep, 'eth_call', [{ to: safe, data: VERSION_CALL }, 'latest'], signal);
-  const version = versionOf(answer) ?? '';
   const candidates = multiSendCallOnlyFor(flavour, version, chainId);
   for (const candidate of candidates) {
-    const code = resultOf(ep, 'eth_getCode',
-      await rpc(ep, 'eth_getCode', [candidate, 'latest'], signal));
-    if (code !== '0x') return { address: candidate, version, flavour };
+    if (await codeAt(ep, candidate, { signal }) !== '0x') return { address: candidate, version, flavour };
   }
   const why = candidates.length === 0
     ? `none deployed on chain ${chainId}` : `no code at ${candidates.join(', ')}`;
@@ -416,13 +410,13 @@ export async function buildOn(batch: Batch, on: On, io: Io): Promise<Built> {
 
 /** Runs the command; configUrl is a parameter for tests only. */
 export async function build(values: Values, io: Io, configUrl = CONFIG_URL): Promise<Result> {
-  const chain = option(values, 'chain') ?? '';
+  const chain = requiredOption(values, 'chain');
   const chainId = chainIdOf(chain);
-  const safe = address(values, 'safe');
+  const safe = addressOption(values, 'safe');
   const ep = rpcOption(values);
-  const batch = parseBatch(await readSource(option(values, 'from-file') ?? ''));
+  const batch = parseBatch(await readSource(requiredOption(values, 'from-file')));
   const find = async () =>
-    findMultiSend(ep ?? await publicRpc(chainId, configUrl), chain, chainId, safe);
+    findMultiSend(await connect(ep, { chain, chainId }, configUrl), chain, chainId, safe);
   return summary(await buildOn(batch, { chain, chainId, safe, find }, io));
 }
 
