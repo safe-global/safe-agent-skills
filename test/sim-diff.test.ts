@@ -3,164 +3,244 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import {
-  encodeAbiParameters, getAddress, keccak256, maxUint256, pad, parseAbiParameters, toHex,
+  encodeAbiParameters, encodeFunctionData, getAddress, keccak256, maxUint256, pad,
+  parseAbi, parseAbiParameters, toHex, zeroAddress,
 } from 'viem';
 import type { Address, Hex } from 'viem';
+import { GUARD_SLOT, SENTINEL } from '../src/deployments.ts';
 import { endpoint } from '../src/rpc.ts';
 import {
   MAX_SIM_LOGS, buildSimulateRequest, decodeSimLogs, formatSimulationDiff, simulateDiff,
 } from '../src/sim-diff.ts';
 
-const SAFE = getAddress('0x49F2AB64a6741733B60d1d7a1417F0aD47A8CB5b');
-const OTHER = getAddress('0x1111111111111111111111111111111111111111');
-const SPENDER = getAddress('0x2222222222222222222222222222222222222222');
-const USDC = getAddress('0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913');
-const NFT = getAddress('0x3333333333333333333333333333333333333333');
-const GUARD = getAddress('0x4444444444444444444444444444444444444444');
-const MODULE = getAddress('0x5555555555555555555555555555555555555555');
-const HANDLER = getAddress('0x6666666666666666666666666666666666666666');
+const [SAFE, OTHER, SPENDER, USDC, WXDAI, PERMIT2, NFT, ERC1155, GUARD, MODULE, HANDLER, SINGLETON,
+  SINGLETON_NEW] = [
+  '0x49F2AB64a6741733B60d1d7a1417F0aD47A8CB5b', '0x1111111111111111111111111111111111111111',
+  '0x2222222222222222222222222222222222222222', '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913',
+  '0xe91D153E0b41518A2Ce8Dd3D7944Fa863463a97d', '0x000000000022D473030F116dDEE9F6B43aC78BA3',
+  '0x3333333333333333333333333333333333333333', '0x7777777777777777777777777777777777777777',
+  '0x4444444444444444444444444444444444444444', '0x5555555555555555555555555555555555555555',
+  '0x6666666666666666666666666666666666666666', '0x29fcB43b46531BcA003ddC8FCB67FFE91900C762',
+  '0x41675C099F32341bf84BFc5382aF534df5C7461a',
+].map((a) => getAddress(a)) as [
+  Address, Address, Address, Address, Address, Address, Address, Address,
+  Address, Address, Address, Address, Address,
+];
 const NATIVE_LOG = '0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE';
-const SINGLETON = '0x29fcB43b46531BcA003ddC8FCB67FFE91900C762';
+const GETH_NATIVE_LOG = '0xfffffffffffffffffffffffffffffffffffffffe';
+const MODULE_GUARD_SLOT = '0xb104e0b93118902c651344349b610029d694cfdec91c589c91ebafbcd0289947';
+const FALLBACK_SLOT = '0x6c9a6c4a39284e37ed1cf53d337577d14212a4870fb976a4366c693b939918d5';
 
 const topic = (sig: string) => keccak256(toHex(sig));
 const padAddr = (a: Address): Hex => pad(a, { size: 32 });
 const word = (n: bigint): Hex => `0x${n.toString(16).padStart(64, '0')}`;
+const mkLog = (address: string, sig: string, args: Hex[], data: Hex) =>
+  ({ address, topics: [topic(sig), ...args], data });
 const simAccessorOk = () =>
   `0x${[1n, 0x80n, 0xd25n, 1n, 0x60n, 0n].map((n) => n.toString(16).padStart(64, '0')).join('')}`;
+const encBytes32 = (a: Address) => encodeAbiParameters(parseAbiParameters('bytes'), [padAddr(a)]);
+const MULTISEND_ABI = parseAbi(['function multiSend(bytes transactions)']);
 
-test('buildSimulateRequest uses direct call for op=0 and module stateDiff for op=1', () => {
-  const direct = buildSimulateRequest(SAFE, {
-    to: USDC, value: 10n, data: '0x1234', operation: 0,
-  }) as { blockStateCalls: { stateOverrides?: unknown; calls: Record<string, string>[] }[] };
-  const [block0] = direct.blockStateCalls;
-  assert.equal(block0?.stateOverrides, undefined);
-  assert.deepEqual(block0?.calls[0], { from: SAFE, to: USDC, data: '0x1234', value: '0xa' });
+test('buildSimulateRequest wraps CALL and DELEGATECALL with state and balance reads', () => {
+  const direct = buildSimulateRequest(
+    SAFE, { to: USDC, value: 10n, data: '0x1234', operation: 0 }, [USDC],
+  ) as { blockStateCalls: { stateOverrides?: unknown; calls: Record<string, string>[] }[] };
+  assert.equal(direct.blockStateCalls[0]?.stateOverrides, undefined);
+  assert.equal(direct.blockStateCalls[0]?.calls.length, 17);
+  assert.deepEqual(direct.blockStateCalls[0]?.calls[8],
+    { from: SAFE, to: USDC, data: '0x1234', value: '0xa' });
 
-  const deleg = buildSimulateRequest(SAFE, {
-    to: OTHER, value: 0n, data: '0xabcd', operation: 1,
-  }) as {
-    blockStateCalls: {
-      stateOverrides?: Record<string, { stateDiff: Record<string, Hex> }>;
-      calls: Record<string, string>[];
-    }[];
-  };
-  const [block1] = deleg.blockStateCalls;
-  assert.ok(block1?.stateOverrides?.[SAFE] !== undefined);
-  const diffValues = Object.values(block1.stateOverrides[SAFE].stateDiff);
-  assert.deepEqual(diffValues, [pad('0x0000000000000000000000000000000000000001', { size: 32 })]);
-  const call1 = block1.calls[0];
-  assert.ok(call1 !== undefined);
-  assert.equal(call1.to, SAFE);
-  assert.ok(call1.data?.startsWith('0x468721a7'));
+  const deleg = buildSimulateRequest(
+    SAFE, { to: OTHER, value: 0n, data: '0xabcd', operation: 1 },
+  ) as { blockStateCalls: { stateOverrides?: Record<string, { stateDiff: Record<string, Hex> }>;
+    calls: Record<string, string>[] }[] };
+  const b1 = deleg.blockStateCalls[0];
+  assert.ok(b1?.stateOverrides?.[SAFE] !== undefined);
+  assert.deepEqual(Object.values(b1.stateOverrides[SAFE].stateDiff), [padAddr(SENTINEL)]);
+  assert.equal(b1.calls.length, 15);
+  assert.equal(b1.calls[7]?.to, SAFE);
+  assert.ok(b1.calls[7]?.data?.startsWith('0x468721a7'));
 });
 
-test('decodeSimLogs computes native + multi-hop ERC-20 deltas, NFTs, and approvals', () => {
-  const logs = [
-    { address: NATIVE_LOG, topics: [topic('Transfer(address,address,uint256)'), padAddr(SAFE),
-      padAddr(OTHER)], data: word(500n) },
-    { address: USDC, topics: [topic('Transfer(address,address,uint256)'), padAddr(SAFE),
-      padAddr(OTHER)], data: word(1000n) },
-    { address: USDC, topics: [topic('Transfer(address,address,uint256)'), padAddr(OTHER),
-      padAddr(SAFE)], data: word(250n) },
-    // Self-transfer should not change net delta
-    { address: USDC, topics: [topic('Transfer(address,address,uint256)'), padAddr(SAFE),
-      padAddr(SAFE)], data: word(999n) },
-    // ERC-721 4-topic transfer
-    { address: NFT, topics: [topic('Transfer(address,address,uint256)'), padAddr(SAFE),
-      padAddr(OTHER), word(42n)], data: '0x' },
-    // Unlimited ERC-20 approvals (2^256-1 and 2^96-1) + finite approval + ApprovalForAll
-    { address: USDC, topics: [topic('Approval(address,address,uint256)'), padAddr(SAFE),
-      padAddr(SPENDER)], data: word(maxUint256) },
-    { address: USDC, topics: [topic('Approval(address,address,uint256)'), padAddr(SAFE),
-      padAddr(OTHER)], data: word((1n << 96n) - 1n) },
-    { address: USDC, topics: [topic('Approval(address,address,uint256)'), padAddr(SAFE),
-      padAddr(SPENDER)], data: word(500n) },
-    { address: NFT, topics: [topic('ApprovalForAll(address,address,bool)'), padAddr(SAFE),
-      padAddr(SPENDER)], data: word(1n) },
-    { address: NFT, topics: [topic('ApprovalForAll(address,address,bool)'), padAddr(SAFE),
-      padAddr(OTHER)], data: word(0n) },
-  ];
-  const decoded = decodeSimLogs(SAFE, logs);
+test('decodeSimLogs handles both native addresses, ERC-20, ERC-721, ERC-1155, and approvals', () => {
+  const batchData = encodeAbiParameters(
+    [{ type: 'uint256[]' }, { type: 'uint256[]' }], [[10n, 11n], [3n, 0n]],
+  );
+  const T = 'Transfer(address,address,uint256)';
+  const A = 'Approval(address,address,uint256)';
+  const AA = 'ApprovalForAll(address,address,bool)';
+  const decoded = decodeSimLogs(SAFE, [
+    mkLog(NATIVE_LOG, T, [padAddr(SAFE), padAddr(OTHER)], word(500n)),
+    mkLog(GETH_NATIVE_LOG, T, [padAddr(OTHER), padAddr(SAFE)], word(200n)),
+    mkLog(USDC, T, [padAddr(SAFE), padAddr(OTHER)], word(1000n)),
+    mkLog(USDC, T, [padAddr(OTHER), padAddr(SAFE)], word(250n)),
+    mkLog(USDC, T, [padAddr(SAFE), padAddr(SAFE)], word(999n)),
+    mkLog(NFT, T, [padAddr(SAFE), padAddr(OTHER), word(42n)], '0x'),
+    mkLog(ERC1155, 'TransferSingle(address,address,address,uint256,uint256)',
+      [padAddr(SPENDER), padAddr(SAFE), padAddr(OTHER)], `${word(7n)}${word(5n).slice(2)}`),
+    mkLog(ERC1155, 'TransferBatch(address,address,address,uint256[],uint256[])',
+      [padAddr(SPENDER), padAddr(OTHER), padAddr(SAFE)], batchData),
+    mkLog(USDC, A, [padAddr(SAFE), padAddr(SPENDER)], word(maxUint256)),
+    mkLog(USDC, A, [padAddr(SAFE), padAddr(OTHER)], word((1n << 96n) - 1n)),
+    mkLog(NFT, A, [padAddr(SAFE), padAddr(SPENDER), word(42n)], '0x'),
+    mkLog(NFT, A, [padAddr(SAFE), padAddr(zeroAddress), word(42n)], '0x'),
+    mkLog(NFT, AA, [padAddr(SAFE), padAddr(SPENDER)], word(1n)),
+    mkLog(NFT, AA, [padAddr(SAFE), padAddr(OTHER)], word(0n)),
+    mkLog(PERMIT2, 'Approval(address,address,address,uint160,uint48)',
+      [padAddr(SAFE), padAddr(USDC), padAddr(SPENDER)],
+      `${word((1n << 160n) - 1n)}${word(1900000000n).slice(2)}`),
+    mkLog(PERMIT2, 'Permit(address,address,address,uint160,uint48,uint48)',
+      [padAddr(SAFE), padAddr(USDC), padAddr(OTHER)],
+      `${word(500n)}${word(1900000000n).slice(2)}${word(0n).slice(2)}`),
+  ]);
+  assert.equal(decoded.truncatedLogs, false);
   assert.deepEqual(decoded.assetDeltas, [
-    { asset: 'native', delta: '-500', transfers: 1 },
+    { asset: 'native', delta: '-300', transfers: 2 },
     { asset: USDC, delta: '-750', transfers: 2 },
   ]);
   assert.deepEqual(decoded.nftTransfers, [{ asset: NFT, from: SAFE, to: OTHER, tokenId: '42' }]);
+  assert.deepEqual(decoded.erc1155Transfers, [
+    { asset: ERC1155, from: SAFE, to: OTHER, tokenId: '7', amount: '5' },
+    { asset: ERC1155, from: OTHER, to: SAFE, tokenId: '10', amount: '3' },
+  ]);
   assert.deepEqual(decoded.approvals, [
     { asset: USDC, spender: SPENDER, amount: maxUint256.toString(), unlimited: true },
     { asset: USDC, spender: OTHER, amount: ((1n << 96n) - 1n).toString(), unlimited: true },
-    { asset: USDC, spender: SPENDER, amount: '500', unlimited: false },
+    { asset: NFT, spender: SPENDER, amount: '#42', unlimited: false },
+    { asset: NFT, spender: zeroAddress, amount: '#42 (revoked)', unlimited: false },
     { asset: NFT, spender: SPENDER, amount: 'all', unlimited: true },
     { asset: NFT, spender: OTHER, amount: 'revoked', unlimited: false },
+    { asset: USDC, spender: SPENDER, amount: ((1n << 160n) - 1n).toString(), unlimited: true,
+      via: PERMIT2, expiration: '1900000000' },
+    { asset: USDC, spender: OTHER, amount: '500', unlimited: false,
+      via: PERMIT2, expiration: '1900000000' },
   ]);
 });
 
-test('decodeSimLogs handles Safe 1.3.0/1.4.1+ governance, blocks spoofing, and bounds logs', () => {
-  const logs = [
-    // Safe 1.4.1+ indexed AddedOwner
-    { address: SAFE, topics: [topic('AddedOwner(address)'), padAddr(OTHER)], data: '0x' },
-    // Safe 1.3.0 non-indexed ChangedGuard + EnabledModule + ChangedFallbackHandler
-    { address: SAFE, topics: [topic('ChangedGuard(address)')], data: padAddr(GUARD) },
-    { address: SAFE, topics: [topic('EnabledModule(address)')], data: padAddr(MODULE) },
-    { address: SAFE, topics: [topic('ChangedFallbackHandler(address)')], data: padAddr(HANDLER) },
-    { address: SAFE, topics: [topic('ChangedThreshold(uint256)')], data: word(2n) },
-    // Spoofed governance events from non-Safe contract MUST be ignored
-    { address: OTHER, topics: [topic('AddedOwner(address)'), padAddr(SPENDER)], data: '0x' },
-    { address: OTHER, topics: [topic('ChangedGuard(address)')], data: padAddr(SPENDER) },
-    { address: OTHER, topics: [topic('ChangedThreshold(uint256)')], data: word(1n) },
-  ];
-  const decoded = decodeSimLogs(SAFE, logs);
-  assert.deepEqual(decoded.governanceEvents, [
-    { kind: 'AddedOwner', owner: OTHER },
-    { kind: 'ChangedGuard', guard: GUARD },
-    { kind: 'EnabledModule', module: MODULE },
-    { kind: 'ChangedFallbackHandler', handler: HANDLER },
-    { kind: 'ChangedThreshold', threshold: '2' },
-  ]);
+test('decodeSimLogs fails closed on log overflow and ignores malformed logs', () => {
+  const many = Array.from({ length: MAX_SIM_LOGS + 5 }, () =>
+    mkLog(USDC, 'Transfer(address,address,uint256)', [padAddr(SAFE), padAddr(OTHER)], word(1n)));
+  assert.deepEqual(decodeSimLogs(SAFE, many), { logCount: MAX_SIM_LOGS + 5, truncatedLogs: true });
 
-  const many = Array.from({ length: MAX_SIM_LOGS + 5 }, () => ({
-    address: SAFE, topics: [topic('ChangedThreshold(uint256)')], data: word(3n),
-  }));
-  const bounded = decodeSimLogs(SAFE, many);
-  assert.equal(bounded.logCount, MAX_SIM_LOGS + 5);
-  assert.equal(bounded.truncatedLogs, true);
-  assert.equal(bounded.governanceEvents.length, MAX_SIM_LOGS);
+  const bigIds = Array.from({ length: MAX_SIM_LOGS + 1 }, (_, i) => BigInt(i));
+  const bigBatch = decodeSimLogs(SAFE, [mkLog(
+    ERC1155, 'TransferBatch(address,address,address,uint256[],uint256[])',
+    [padAddr(SPENDER), padAddr(SAFE), padAddr(OTHER)],
+    encodeAbiParameters([{ type: 'uint256[]' }, { type: 'uint256[]' }], [bigIds, bigIds]),
+  )]);
+  assert.deepEqual(bigBatch, { logCount: 1, truncatedLogs: true });
+
+  const malformed = decodeSimLogs(SAFE, [
+    null, { address: 'bad', topics: [], data: '0x' },
+    { address: USDC, topics: ['bad'], data: '0x' }, { address: USDC, topics: 'bad', data: '0x' },
+    { address: USDC, topics: [], data: '0x' },
+    mkLog(USDC, 'Transfer(address,address,uint256)', [padAddr(SAFE), padAddr(OTHER)], word(0n)),
+    mkLog(ERC1155, 'TransferBatch(address,address,address,uint256[],uint256[])',
+      [padAddr(SPENDER), padAddr(SAFE), padAddr(OTHER)], '0x1234'),
+    mkLog(PERMIT2, 'Permit(address,address,address,uint160,uint48,uint48)',
+      [padAddr(SAFE), padAddr(USDC), padAddr(OTHER)], word(1n)),
+  ]);
+  assert.equal(malformed.truncatedLogs, false);
+  assert.deepEqual(malformed.assetDeltas, []);
+  assert.deepEqual(malformed.erc1155Transfers, []);
+  assert.deepEqual(malformed.approvals, []);
 });
+
+type SimMode =
+  | 'ok' | 'silent-gov' | 'spoofed-gov' | 'wxdai-deposit' | 'pass2-router' | 'state-broken'
+  | 'truncated-logs' | 'insufficient-funds' | 'rpc-revert' | 'unsupported' | 'internal-err'
+  | 'delegate-false' | 'reverted' | 'unexpected' | 'nft-no-double';
+type MockState = {
+  owners: Address[]; threshold: bigint; modules: Address[]; nextModule: Address;
+  singleton: Address; guard: Address; moduleGuard: Address; fallbackHandler: Address;
+  balances: Record<string, bigint>; brokenAfter?: boolean;
+};
 
 let rpcUrl = '';
-let simMode: 'ok' | 'delegate-false' | 'unsupported' | 'rpc-error' | 'unexpected' | 'reverted' = 'ok';
+let simMode: SimMode = 'ok';
+const okCall = (returnData: Hex) => ({ status: '0x1', returnData, gasUsed: '0x0', logs: [] });
+const failCall = () => ({ status: '0x0', returnData: '0x', gasUsed: '0x0', logs: [] });
 
-function handleSimulateV1(): Record<string, unknown> {
-  if (simMode === 'unsupported') {
-    return { error: { code: -32601, message: 'Method not found' } };
-  }
-  if (simMode === 'rpc-error') {
-    return { error: { code: 3, message: 'execution reverted' } };
-  }
-  if (simMode === 'unexpected') {
-    return { result: [{ calls: [] }] };
-  }
-  if (simMode === 'reverted') {
-    return { result: [{ calls: [{ status: '0x0', returnData: '0x', gasUsed: 'bad', logs: null }] }] };
-  }
-  if (simMode === 'delegate-false') {
-    return { result: [{ calls: [{ status: '0x1', returnData: word(0n), gasUsed: '0x5208',
-      logs: [] }] }] };
-  }
+function baseState(): MockState {
   return {
-    result: [{
-      calls: [{
-        status: '0x1',
-        returnData: word(1n),
-        gasUsed: '0x9c40',
-        logs: [
-          { address: USDC, topics: [topic('Transfer(address,address,uint256)'), padAddr(SAFE),
-            padAddr(OTHER)], data: word(1_000_000n) },
-          { address: SAFE, topics: [topic('ChangedGuard(address)'), padAddr(GUARD)], data: '0x' },
-        ],
-      }],
-    }],
+    owners: [OTHER], threshold: 2n, modules: [], nextModule: SENTINEL,
+    singleton: SINGLETON, guard: zeroAddress, moduleGuard: zeroAddress,
+    fallbackHandler: zeroAddress,
+    balances: { [USDC.toLowerCase()]: 5_000_000n, [WXDAI.toLowerCase()]: 0n,
+      [NFT.toLowerCase()]: 1n },
   };
+}
+
+function respondRead(call: { to: string; data: string }, st: MockState, isAfter: boolean) {
+  if (isAfter && st.brokenAfter) return failCall();
+  const data = call.data.toLowerCase();
+  if (data.startsWith('0xa0e67e2b')) return okCall(encodeAbiParameters(parseAbiParameters('address[]'), [st.owners]));
+  if (data.startsWith('0xe75235b8')) return okCall(word(st.threshold));
+  if (data.startsWith('0xcc2f8452')) return okCall(encodeAbiParameters(parseAbiParameters('address[],address'), [st.modules, st.nextModule]));
+  if (data.startsWith('0x5624b25b')) {
+    const map: Record<string, Address> = {
+      [word(0n)]: st.singleton, [GUARD_SLOT]: st.guard,
+      [MODULE_GUARD_SLOT]: st.moduleGuard, [FALLBACK_SLOT]: st.fallbackHandler,
+    };
+    return okCall(encBytes32(map[`0x${data.slice(10, 74)}`] ?? zeroAddress));
+  }
+  if (data.startsWith('0x70a08231')) {
+    const bal = st.balances[call.to.toLowerCase()];
+    return bal === undefined ? failCall() : okCall(word(bal));
+  }
+  return failCall();
+}
+
+const RPC_MODE_ERRORS: Partial<Record<SimMode, Record<string, unknown>>> = {
+  unsupported: { error: { code: -32601, message: 'Method not found' } },
+  'internal-err': { error: { code: -32603, message: 'internal error' } },
+  'insufficient-funds': { error: { code: -38014, message: 'Insufficient funds for gas and value' } },
+  'rpc-revert': { error: { code: 3, message: 'execution reverted' } },
+  unexpected: { result: [{ calls: [] }] },
+};
+
+function applySimMode(afterSt: MockState): Record<string, unknown> {
+  const res: Record<string, unknown> = { status: '0x1', returnData: word(1n), gasUsed: '0x9c40', logs: [] };
+  if (simMode === 'ok') {
+    afterSt.balances[USDC.toLowerCase()] = 4_000_000n;
+    afterSt.guard = GUARD;
+    res.logs = [mkLog(USDC, 'Transfer(address,address,uint256)', [padAddr(SAFE), padAddr(OTHER)], word(1_000_000n))];
+  } else if (simMode === 'silent-gov') {
+    Object.assign(afterSt, { threshold: 1n, singleton: SINGLETON_NEW, owners: [SPENDER], modules: [MODULE], moduleGuard: GUARD, fallbackHandler: HANDLER });
+  } else if (simMode === 'spoofed-gov') {
+    res.logs = [mkLog(SAFE, 'AddedOwner(address)', [padAddr(SPENDER)], '0x')];
+  } else if (simMode === 'wxdai-deposit') {
+    afterSt.balances[WXDAI.toLowerCase()] = 10n ** 18n;
+    res.logs = [
+      mkLog(NATIVE_LOG, 'Transfer(address,address,uint256)', [padAddr(SAFE), padAddr(WXDAI)], word(10n ** 18n)),
+      mkLog(WXDAI, 'Deposit(address,uint256)', [padAddr(SAFE)], word(10n ** 18n)),
+    ];
+  } else if (simMode === 'pass2-router') {
+    afterSt.balances[WXDAI.toLowerCase()] = 250n;
+    res.logs = [mkLog(WXDAI, 'Deposit(address,uint256)', [padAddr(SAFE)], word(250n))];
+  } else if (simMode === 'state-broken') { afterSt.brokenAfter = true; }
+  else if (simMode === 'truncated-logs') {
+    afterSt.threshold = 1n;
+    res.logs = Array.from({ length: MAX_SIM_LOGS + 5 }, () => mkLog(OTHER, 'Ping(uint256)', [], word(1n)));
+  } else if (simMode === 'nft-no-double') {
+    afterSt.balances[NFT.toLowerCase()] = 0n;
+    res.logs = [mkLog(NFT, 'Transfer(address,address,uint256)', [padAddr(SAFE), padAddr(OTHER), word(9n)], '0x')];
+  } else if (simMode === 'reverted') return { status: '0x0', returnData: '0x', gasUsed: 'bad', logs: null };
+  else if (simMode === 'delegate-false') return { status: '0x1', returnData: word(0n), gasUsed: '0x5208', logs: [] };
+  return res;
+}
+
+function handleSimulateV1(params: unknown[]): Record<string, unknown> {
+  const canned = RPC_MODE_ERRORS[simMode];
+  if (canned !== undefined) return canned;
+  const req = params[0] as { blockStateCalls: { calls: { from?: string; to: string; data: string }[] }[] };
+  const calls = req.blockStateCalls[0]?.calls ?? [];
+  const targetIdx = calls.findIndex((c) => c.from !== undefined);
+  const [before, afterSt] = [baseState(), baseState()];
+  const targetRes = applySimMode(afterSt);
+  const out = calls.map((c, idx) =>
+    idx === targetIdx ? targetRes : respondRead(c, idx < targetIdx ? before : afterSt, idx > targetIdx));
+  return { result: [{ number: '0x10', calls: out }] };
 }
 
 function handleRpc(method: string, params: unknown[]): Record<string, unknown> {
@@ -171,22 +251,18 @@ function handleRpc(method: string, params: unknown[]): Record<string, unknown> {
   }
   if (method === 'eth_call') {
     const { data } = params[0] as { data: string };
-    if (data.startsWith('0xffa1ad74')) {
-      return { result: encodeAbiParameters(parseAbiParameters('string'), ['1.4.1']) };
-    }
-    return { error: { code: 3, message: 'execution reverted', data: simAccessorOk() } };
+    return data.startsWith('0xffa1ad74')
+      ? { result: encodeAbiParameters(parseAbiParameters('string'), ['1.4.1']) }
+      : { error: { code: 3, message: 'execution reverted', data: simAccessorOk() } };
   }
-  if (method === 'eth_simulateV1') return handleSimulateV1();
-  return { result: '0x' };
+  return method === 'eth_simulateV1' ? handleSimulateV1(params) : { result: '0x' };
 }
 
 const server = createServer((req, res) => {
   let body = '';
   req.on('data', (c: Buffer) => { body += c.toString(); });
   req.on('end', () => {
-    const { id, method, params } = JSON.parse(body) as {
-      id: number; method: string; params: unknown[];
-    };
+    const { id, method, params } = JSON.parse(body) as { id: number; method: string; params: unknown[] };
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ jsonrpc: '2.0', id, ...handleRpc(method, params) }));
   });
@@ -196,158 +272,115 @@ before(async () => {
   await new Promise<void>((resolve) => { server.listen(0, '127.0.0.1', resolve); });
   rpcUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });
-
 after(async () => {
   await new Promise<void>((resolve) => { server.close(() => { resolve(); }); });
 });
 
-test('simulateDiff handles ok, delegatecall false return, and unsupported fallback', async () => {
+test('simulateDiff detects silent governance changes, ignores spoofed events, flags broken state', async () => {
+  const ep = endpoint(rpcUrl);
+  assert.ok(ep !== null);
+  simMode = 'ok';
+  const okDiff = await simulateDiff(ep, SAFE, { to: USDC, value: 0n, data: '0x', operation: 0 });
+  assert.ok(okDiff.supported && okDiff.status === 'success' && okDiff.stateVerified);
+  assert.deepEqual(okDiff.assetDeltas, [{ asset: USDC, delta: '-1000000', transfers: 1 }]);
+  assert.deepEqual(okDiff.governanceChanges, [{ kind: 'ChangedGuard', guard: GUARD }]);
+  simMode = 'silent-gov';
+  const silent = await simulateDiff(ep, SAFE, { to: OTHER, value: 0n, data: '0x', operation: 1 });
+  assert.ok(silent.supported && silent.status === 'success');
+  assert.deepEqual(silent.governanceChanges, [
+    { kind: 'ChangedSingleton', singleton: SINGLETON_NEW },
+    { kind: 'AddedOwner', owner: SPENDER }, { kind: 'RemovedOwner', owner: OTHER },
+    { kind: 'ChangedThreshold', threshold: '1' }, { kind: 'EnabledModule', module: MODULE },
+    { kind: 'ChangedModuleGuard', guard: GUARD }, { kind: 'ChangedFallbackHandler', handler: HANDLER },
+  ]);
+  simMode = 'spoofed-gov';
+  const spoofed = await simulateDiff(ep, SAFE, { to: OTHER, value: 0n, data: '0x', operation: 1 });
+  assert.ok(spoofed.supported && spoofed.status === 'success');
+  assert.deepEqual(spoofed.governanceChanges, []);
+  simMode = 'state-broken';
+  const broken = await simulateDiff(ep, SAFE, { to: OTHER, value: 0n, data: '0x', operation: 1 });
+  assert.ok(broken.supported && broken.status === 'success' && !broken.stateVerified);
+  assert.ok(broken.governanceChanges.some((c) => c.kind === 'StateUnreadable' && c.field === 'singleton'));
+});
+
+test('simulateDiff captures WXDAI balanceOf (Pass 1 & 2), skips NFT double-count, fails closed', async () => {
+  const ep = endpoint(rpcUrl);
+  assert.ok(ep !== null);
+  simMode = 'wxdai-deposit';
+  const wrap = await simulateDiff(ep, SAFE,
+    { to: WXDAI, value: 10n ** 18n, data: '0xd0e30db0', operation: 0 });
+  assert.ok(wrap.supported && wrap.status === 'success');
+  assert.deepEqual(wrap.assetDeltas, [
+    { asset: 'native', delta: '-1000000000000000000', transfers: 1 },
+    { asset: WXDAI, delta: '1000000000000000000', transfers: 0 },
+  ]);
+  assert.ok(formatSimulationDiff(wrap).some((l) => l.includes('+1000000000000000000 (balance change)')));
+  simMode = 'pass2-router';
+  const router = await simulateDiff(ep, SAFE, { to: OTHER, value: 0n, data: '0x', operation: 0 });
+  assert.ok(router.supported && router.status === 'success');
+  assert.deepEqual(router.assetDeltas, [{ asset: WXDAI, delta: '250', transfers: 0 }]);
+  const packed = `0x00${WXDAI.slice(2)}${'0'.repeat(64)}${'0'.repeat(64)}` as Hex;
+  const msData = encodeFunctionData({ abi: MULTISEND_ABI, functionName: 'multiSend', args: [packed] });
+  simMode = 'wxdai-deposit';
+  const ms = await simulateDiff(ep, SAFE, { to: OTHER, value: 0n, data: msData, operation: 1 });
+  assert.ok(ms.supported && ms.status === 'success' &&
+    ms.assetDeltas.some((d) => d.asset === WXDAI && d.delta === '1000000000000000000'));
+  simMode = 'nft-no-double';
+  const nftRes = await simulateDiff(ep, SAFE, { to: NFT, value: 0n, data: '0x', operation: 0 });
+  assert.ok(nftRes.supported && nftRes.status === 'success' && nftRes.nftTransfers.length === 1);
+  assert.deepEqual(nftRes.assetDeltas, []);
+  simMode = 'truncated-logs';
+  const trunc = await simulateDiff(ep, SAFE, { to: OTHER, value: 0n, data: '0x', operation: 0 });
+  assert.ok(trunc.supported && trunc.status === 'truncated' && !trunc.complete);
+  assert.deepEqual(trunc.governanceChanges, [{ kind: 'ChangedThreshold', threshold: '1' }]);
+  const truncLines = formatSimulationDiff(trunc);
+  assert.ok(truncLines[0]?.includes('[INCOMPLETE]') && !truncLines[0]?.includes('0 asset delta'));
+  assert.ok(truncLines.some((l) => l.includes('ChangedThreshold 1')));
+});
+
+test('simulateDiff distinguishes execution errors from unsupported RPC and formats all variants', async () => {
   const ep = endpoint(rpcUrl);
   assert.ok(ep !== null);
   const tx = { to: USDC, value: 0n, data: '0x' as Hex, operation: 0 as const };
 
-  simMode = 'ok';
-  const okDiff = await simulateDiff(ep, SAFE, tx);
-  assert.equal(okDiff.supported, true);
-  assert.equal(okDiff.status, 'success');
-  assert.equal(okDiff.gasUsed, '40000');
-  assert.deepEqual(okDiff.assetDeltas, [{ asset: USDC, delta: '-1000000', transfers: 1 }]);
-  assert.deepEqual(okDiff.governanceEvents, [{ kind: 'ChangedGuard', guard: GUARD }]);
-  assert.ok(formatSimulationDiff(okDiff).some((l) => l.includes('-1000000')));
-
-  simMode = 'delegate-false';
-  const delFail = await simulateDiff(ep, SAFE, { ...tx, operation: 1 });
-  assert.equal(delFail.supported, true);
-  assert.equal(delFail.status, 'reverted');
-
+  simMode = 'insufficient-funds';
+  const ins = await simulateDiff(ep, SAFE, tx);
+  assert.ok(ins.supported && ins.status === 'error' && formatSimulationDiff(ins)[0]?.includes('[FAILED]'));
+  simMode = 'rpc-revert';
+  const rpcRev = await simulateDiff(ep, SAFE, tx);
+  assert.ok(rpcRev.supported && rpcRev.status === 'error');
   simMode = 'unsupported';
-  const fallback = await simulateDiff(ep, SAFE, tx);
-  assert.equal(fallback.supported, false);
-  assert.ok(fallback.reason.includes('-32601'));
-  assert.ok(formatSimulationDiff(fallback)[0]?.includes('unavailable'));
-
-  simMode = 'rpc-error';
-  const rpcErr = await simulateDiff(ep, SAFE, tx);
-  assert.equal(rpcErr.supported, false);
-  assert.equal(rpcErr.reason, 'execution reverted');
-
+  const unsup = await simulateDiff(ep, SAFE, tx);
+  assert.ok(!unsup.supported && formatSimulationDiff(unsup)[0]?.includes('unavailable'));
+  simMode = 'internal-err';
+  assert.equal((await simulateDiff(ep, SAFE, tx)).supported, false);
   simMode = 'unexpected';
-  const unexpected = await simulateDiff(ep, SAFE, tx);
-  assert.equal(unexpected.supported, false);
-  assert.equal(unexpected.reason, 'unexpected eth_simulateV1 response');
-
+  assert.equal((await simulateDiff(ep, SAFE, tx)).supported, false);
+  simMode = 'delegate-false';
+  const df = await simulateDiff(ep, SAFE, { ...tx, operation: 1 });
+  assert.ok(df.supported && df.status === 'reverted');
   simMode = 'reverted';
   const rev = await simulateDiff(ep, SAFE, tx);
-  assert.equal(rev.supported, true);
-  assert.equal(rev.status, 'reverted');
-  assert.equal(rev.gasUsed, '0');
-  assert.deepEqual(rev.assetDeltas, []);
+  assert.ok(rev.supported && rev.status === 'reverted' && rev.gasUsed === '0');
+  await assert.rejects(() => simulateDiff(ep, SAFE, tx, AbortSignal.abort()), { name: 'AbortError' });
 
-  await assert.rejects(
-    () => simulateDiff(ep, SAFE, tx, AbortSignal.abort()),
-    { name: 'AbortError' },
-  );
-});
-
-test('decodeSimLogs ignores malformed, irrelevant, and zero-value logs and sorts deltas', () => {
-  const otherToken = getAddress('0x9999999999999999999999999999999999999999');
-  const logs: unknown[] = [
-    null,
-    { address: 'not-an-address', topics: [], data: '0x' },
-    { address: USDC, topics: ['not-a-topic'], data: '0x' },
-    { address: USDC, topics: 'bad', data: '0x' },
-    { address: USDC, topics: [], data: '0x' },
-    // Transfer not involving Safe, missing topic, zero amount, short data
-    { address: USDC, topics: [topic('Transfer(address,address,uint256)'), padAddr(OTHER),
-      padAddr(SPENDER)], data: word(100n) },
-    { address: USDC, topics: [topic('Transfer(address,address,uint256)'), padAddr(SAFE)],
-      data: word(100n) },
-    { address: USDC, topics: [topic('Transfer(address,address,uint256)'), padAddr(SAFE),
-      padAddr(OTHER)], data: word(0n) },
-    { address: USDC, topics: [topic('Transfer(address,address,uint256)'), padAddr(SAFE),
-      padAddr(OTHER)], data: '0x1234' },
-    // Approval not from Safe, short topics, short data
-    { address: USDC, topics: [topic('Approval(address,address,uint256)'), padAddr(OTHER),
-      padAddr(SPENDER)], data: word(10n) },
-    { address: USDC, topics: [topic('Approval(address,address,uint256)'), padAddr(SAFE)],
-      data: word(10n) },
-    { address: USDC, topics: [topic('Approval(address,address,uint256)'), padAddr(SAFE),
-      padAddr(SPENDER)], data: '0x' },
-    // Governance with short data or unknown topic
-    { address: SAFE, topics: [topic('ChangedThreshold(uint256)')], data: '0x' },
-    { address: SAFE, topics: [topic('ChangedGuard(address)')], data: '0x' },
-    { address: SAFE, topics: [topic('UnknownEvent(uint256)')], data: word(1n) },
-    // Valid deltas across native + 2 ERC-20 tokens to exercise sorting
-    { address: otherToken, topics: [topic('Transfer(address,address,uint256)'), padAddr(OTHER),
-      padAddr(SAFE)], data: word(50n) },
-    { address: USDC, topics: [topic('Transfer(address,address,uint256)'), padAddr(OTHER),
-      padAddr(SAFE)], data: word(10n) },
-    { address: NATIVE_LOG, topics: [topic('Transfer(address,address,uint256)'), padAddr(OTHER),
-      padAddr(SAFE)], data: word(1n) },
-  ];
-  const decoded = decodeSimLogs(SAFE, logs);
-  assert.deepEqual(decoded.assetDeltas, [
-    { asset: 'native', delta: '1', transfers: 1 },
-    { asset: USDC, delta: '10', transfers: 1 },
-    { asset: otherToken, delta: '50', transfers: 1 },
-  ]);
-  assert.deepEqual(decoded.approvals, []);
-  assert.deepEqual(decoded.governanceEvents, []);
-});
-
-test('formatSimulationDiff renders deltas, NFTs, approvals, governance, revert, and truncation', () => {
   const lines = formatSimulationDiff({
-    supported: true,
-    status: 'reverted',
-    gasUsed: '12345',
-    logCount: MAX_SIM_LOGS + 1,
-    truncatedLogs: true,
-    assetDeltas: [
-      { asset: 'native', delta: '500', transfers: 1 },
-      { asset: USDC, delta: '0', transfers: 2 },
-      { asset: OTHER, delta: '-25', transfers: 1 },
-    ],
+    supported: true, status: 'reverted', complete: true, gasUsed: '1', logCount: 2,
+    truncatedLogs: false, stateVerified: false,
+    assetDeltas: [{ asset: 'native', delta: '500', transfers: 1 }, { asset: USDC, delta: '0', transfers: 0 }],
     nftTransfers: [{ asset: NFT, from: SAFE, to: OTHER, tokenId: '7' }],
-    approvals: [
-      { asset: USDC, spender: SPENDER, amount: 'all', unlimited: true },
-      { asset: USDC, spender: OTHER, amount: '500', unlimited: false },
-    ],
-    governanceEvents: [
-      { kind: 'AddedOwner', owner: OTHER },
-      { kind: 'ChangedThreshold', threshold: '2' },
-      { kind: 'EnabledModule', module: MODULE },
-      { kind: 'ChangedGuard', guard: GUARD },
-      { kind: 'ChangedFallbackHandler', handler: HANDLER },
+    erc1155Transfers: [{ asset: ERC1155, from: SAFE, to: OTHER, tokenId: '3', amount: '9' }],
+    approvals: [{ asset: USDC, spender: SPENDER, amount: 'all', unlimited: true, via: PERMIT2 }],
+    governanceChanges: [
+      { kind: 'ChangedSingleton', singleton: SINGLETON_NEW }, { kind: 'AddedOwner', owner: OTHER },
+      { kind: 'ChangedThreshold', threshold: '2' }, { kind: 'EnabledModule', module: MODULE },
+      { kind: 'ChangedGuard', guard: GUARD }, { kind: 'ChangedFallbackHandler', handler: HANDLER },
+      { kind: 'StateUnreadable', field: 'owners' },
     ],
   });
-  assert.ok(lines[0]?.includes('[REVERTED]'));
-  assert.ok(lines[0]?.includes('1 NFT transfer(s)'));
-  assert.ok(lines[0]?.includes(`truncated at ${MAX_SIM_LOGS} logs`));
-  assert.ok(lines.some((l) => l.includes('asset native: +500')));
-  assert.ok(lines.some((l) => l.includes(`asset ${USDC}: 0`)));
-  assert.ok(lines.some((l) => l.includes(`asset ${OTHER}: -25`)));
-  assert.ok(lines.some((l) => l.includes(`nft ${NFT} #7: ${SAFE} -> ${OTHER}`)));
-  assert.ok(lines.some((l) => l.includes('(UNLIMITED)')));
-  assert.ok(lines.some((l) => l.includes(`spender ${OTHER}: 500`) && !l.includes('UNLIMITED')));
-  assert.ok(lines.some((l) => l.includes(`AddedOwner ${OTHER}`)));
-  assert.ok(lines.some((l) => l.includes('ChangedThreshold 2')));
-  assert.ok(lines.some((l) => l.includes(`EnabledModule ${MODULE}`)));
-  assert.ok(lines.some((l) => l.includes(`ChangedGuard ${GUARD}`)));
-  assert.ok(lines.some((l) => l.includes(`ChangedFallbackHandler ${HANDLER}`)));
-});
-
-test('decodeSimLogs records 4-topic ERC-721 single-NFT Approval events for Safe', () => {
-  const approvalTopic = topic('Approval(address,address,uint256)');
-  const approvalAllTopic = topic('ApprovalForAll(address,address,bool)');
-  const decoded = decodeSimLogs(SAFE, [
-    // Valid 4-topic ERC-721 Approval(SAFE, SPENDER, 42) with empty data
-    { address: NFT, topics: [approvalTopic, padAddr(SAFE), padAddr(SPENDER), word(42n)], data: '0x' },
-    // Non-Safe owner must be ignored
-    { address: NFT, topics: [approvalTopic, padAddr(OTHER), padAddr(SPENDER), word(99n)], data: '0x' },
-    // Malformed 4-topic ApprovalForAll must be ignored
-    { address: NFT, topics: [approvalAllTopic, padAddr(SAFE), padAddr(SPENDER), word(1n)], data: '0x' },
-  ]);
-  assert.deepEqual(decoded.approvals, [
-    { asset: NFT, spender: SPENDER, amount: '#42', unlimited: false },
-  ]);
+  assert.ok(lines[0]?.includes('[REVERTED]') && lines[0]?.includes('1 ERC-1155 transfer(s)'));
+  assert.ok(lines[0]?.includes('partial Safe state verification'));
+  assert.ok(lines.some((l) => l.includes(`erc1155 ${ERC1155} #3 x9`)));
+  assert.ok(lines.some((l) => l.includes(`via ${PERMIT2} (UNLIMITED)`)));
+  assert.ok(lines.some((l) => l.includes('StateUnreadable owners')));
 });
