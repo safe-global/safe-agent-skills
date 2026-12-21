@@ -141,9 +141,7 @@ function parseSource(path: string, raw: string): ApiKeySource {
   throw usage(`${path}: unsupported auth pointer entry`);
 }
 
-function readApiKeySource(): {
-  source: ApiKeySource; path: string; mtimeMs: number; ino: number; size: number;
-} | null {
+function readApiKeySource(): { source: ApiKeySource; path: string; mtimeMs: number } | null {
   const path = authPointerPath();
   const read = readRegularFileSync(path, {
     maxBytes: SOURCE_MAX_BYTES,
@@ -160,13 +158,7 @@ function readApiKeySource(): {
     }
     throw usage(`cannot read ${path}: ${read.error.message}`);
   }
-  return {
-    source: parseSource(path, read.value.text),
-    path,
-    mtimeMs: read.value.mtimeMs,
-    ino: read.value.ino,
-    size: read.value.size,
-  };
+  return { source: parseSource(path, read.value.text), path, mtimeMs: read.value.mtimeMs };
 }
 
 function loadKeyFromSource(
@@ -208,17 +200,6 @@ function cachedApiKeyHit(
     ? cachedKey.key : undefined;
 }
 
-function cacheApiKeyIfUnchanged(
-  entry: { path: string; mtimeMs: number; ino: number; size: number },
-  key: string, exec: ExecRunner, platform: string, opBin: string | undefined,
-): void {
-  if (!isCacheFileValid(entry.path, entry.mtimeMs, entry.ino, entry.size)) return;
-  cachedKey = {
-    path: entry.path, mtimeMs: entry.mtimeMs, ino: entry.ino, size: entry.size,
-    platform, exec, opBin, expiresAt: Date.now() + KEY_CACHE_TTL_MS, key,
-  };
-}
-
 /** Reads the Safe API key from auth.json (Keychain or 1Password) when configured. */
 export function readStoredApiKey(
   exec: ExecRunner = defaultExec, platform: string = process.platform, opBin?: string,
@@ -229,7 +210,15 @@ export function readStoredApiKey(
   const entry = readApiKeySource();
   if (entry === null) return undefined;
   const key = loadKeyFromSource(entry.source, exec, platform, opBin);
-  cacheApiKeyIfUnchanged(entry, key, exec, platform, opBin);
+  try {
+    const st = lstatSync(entry.path);
+    if (!st.isSymbolicLink() && st.isFile() && st.mtimeMs === entry.mtimeMs) {
+      cachedKey = {
+        path: entry.path, mtimeMs: entry.mtimeMs, ino: st.ino, size: st.size,
+        platform, exec, opBin, expiresAt: Date.now() + KEY_CACHE_TTL_MS, key,
+      };
+    }
+  } catch { /* skip caching if pointer disappeared mid-read */ }
   return key;
 }
 

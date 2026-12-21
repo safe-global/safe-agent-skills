@@ -22,7 +22,6 @@ type ReadRegularResult = {
   text: string;
   mode: number;
   mtimeMs: number;
-  ino: number;
   size: number;
 };
 
@@ -81,9 +80,7 @@ export function readRegularFileSync(path: string, opts: ReadRegularOptions): Rea
     const text = readFileSync(fd, 'utf8');
     return {
       ok: true,
-      value: {
-        text, mode: stat.mode & 0o777, mtimeMs: stat.mtimeMs, ino: stat.ino, size: stat.size,
-      },
+      value: { text, mode: stat.mode & 0o777, mtimeMs: stat.mtimeMs, size: stat.size },
     };
   } finally {
     closeSync(fd);

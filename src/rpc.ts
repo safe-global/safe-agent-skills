@@ -149,9 +149,7 @@ async function attempts(ep: RpcEndpoint, method: string, params: unknown[],
     const ms = retryMs(attempt, got.headers);
     const note = `${line} -> ${retry.why}; retry in ${(ms / 1000).toFixed(3)}s`;
     process.stderr.write(`safe: ${escapeLine(note)}\n`);
-    await sleep(ms, undefined, { signal: deadline }).catch(() => {
-      throw new CliError('network_error', `${line} -> aborted: ${describe(deadline?.reason)}`);
-    });
+    await sleep(ms, undefined, { signal: deadline });
   }
 }
 
@@ -168,10 +166,8 @@ export function raceAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<
 const lanes = new Map<string, Promise<unknown>>();
 
 function enqueue<T>(host: string, deadline: AbortSignal, work: () => Promise<T>): Promise<T> {
-  const aborted = () =>
-    new CliError('network_error', `${host} -> aborted: ${describe(deadline.reason)}`);
   const turn = (lanes.get(host) ?? Promise.resolve()).then(() => {
-    if (deadline.aborted) throw aborted();
+    deadline.throwIfAborted();
     return work();
   });
   const next = turn.catch(() => undefined);
@@ -179,10 +175,7 @@ function enqueue<T>(host: string, deadline: AbortSignal, work: () => Promise<T>)
   void next.finally(() => {
     if (lanes.get(host) === next) lanes.delete(host);
   });
-  return raceAbort(turn, deadline).catch((err: unknown) => {
-    if (err instanceof CliError) throw err;
-    throw deadline.aborted ? aborted() : err;
-  });
+  return raceAbort(turn, deadline);
 }
 
 /** One JSON-RPC call: its result or its revert. Retries a rate limit up to MAX_ATTEMPTS times,

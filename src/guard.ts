@@ -263,14 +263,9 @@ function callMovements(
 }
 
 /** Static asset movement summary across top-level call or decoded official MultiSend batch. */
-export function extractMovements(tx: Tx, safe?: Address): Movement[] {
+export function extractMovements(tx: Tx): Movement[] {
   if (tx.operation === 0) return callMovements(tx);
-  const contract = BATCH_CONTRACTS.get(tx.to.toLowerCase());
-  const decoded = contract !== undefined ? decodeBatch(tx.data) : null;
+  const decoded = BATCH_CONTRACTS.has(tx.to.toLowerCase()) ? decodeBatch(tx.data) : null;
   if (decoded === null || 'error' in decoded) return [];
-  const resolvedSafe = contract?.version === '1.5.0' && safe !== undefined
-    ? getAddress(safe) : undefined;
-  return decoded.calls.flatMap((c) => callMovements(
-    resolvedSafe !== undefined && c.to === zeroAddress ? { ...c, to: resolvedSafe } : c,
-  ));
+  return decoded.calls.flatMap(callMovements);
 }

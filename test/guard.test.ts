@@ -3,8 +3,7 @@ import assert from 'node:assert/strict';
 import {
   concatHex, encodeFunctionData, erc20Abi, getAddress, padHex, parseAbi, toHex, zeroAddress,
 } from 'viem';
-import type { Address, Hex } from 'viem';
-import { BATCH_CONTRACTS } from '../src/deployments.ts';
+import type { Hex } from 'viem';
 import {
   adminRisks, batchNote, decodeBatch, extractMovements, risks, safeChanges,
 } from '../src/guard.ts';
@@ -310,26 +309,4 @@ test('extractMovements captures native/ERC-20 flows and ignores value on delegat
   assert.deepEqual(extractMovements({ to: TOKEN, value: 0n, data: nftApprove, operation: 0 }), [
     { kind: 'token-approve', asset: TOKEN, to: SPENDER, amountOrTokenId: '7' },
   ]);
-
-  // MultiSend 1.5.0 resolves inner zeroAddress to the Safe itself when safe is provided;
-  // MultiSend 1.4.1 keeps zeroAddress unchanged.
-  const ms150Entry = [...BATCH_CONTRACTS.entries()].find(([, c]) => c.version === '1.5.0');
-  assert.ok(ms150Entry !== undefined);
-  const ms150 = getAddress(ms150Entry[0]) as Address;
-  const zeroBatch = encodeMultiSend([{ operation: 0, to: zeroAddress, value: 10n, data: '0x' }]);
-  assert.deepEqual(
-    extractMovements({ to: ms150, value: 0n, data: zeroBatch, operation: 1 }, SAFE),
-    [{ kind: 'native', asset: 'native', to: SAFE, amount: '10' }],
-  );
-  assert.deepEqual(
-    extractMovements(
-      { to: ms150, value: 0n, data: zeroBatch, operation: 1 },
-      SAFE.toLowerCase() as Address,
-    ),
-    [{ kind: 'native', asset: 'native', to: SAFE, amount: '10' }],
-  );
-  assert.deepEqual(
-    extractMovements({ to: MULTISEND_141, value: 0n, data: zeroBatch, operation: 1 }, SAFE),
-    [{ kind: 'native', asset: 'native', to: zeroAddress, amount: '10' }],
-  );
 });
