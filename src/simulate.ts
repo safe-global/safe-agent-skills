@@ -1,16 +1,18 @@
-import { decodeErrorResult, decodeFunctionResult, encodeFunctionData, getAddress, isAddress,
-  maxUint256, parseAbi, zeroAddress } from 'viem';
+import { decodeErrorResult, decodeFunctionResult, encodeFunctionData, maxUint256, parseAbi,
+  zeroAddress } from 'viem';
 import type { Address, Hex } from 'viem';
 import { chainIdOf } from './chains.ts';
 import type { Command, Result, Values } from './cli.ts';
+import { WEI_RE, addressOption, option, requiredOption, rpcOption } from './command-input.ts';
 import { accessorsFor, batchContractAt, BATCH_CONTRACTS, GUARD_SLOT, isZksyncSingleton,
   readSingleton, slotAddress } from './deployments.ts';
 import { CliError } from './errors.ts';
 import { decodeBatch } from './guard.ts';
 import type { Tx } from './guard.ts';
-import { cut, quote } from './lib.ts';
-import { CONFIG_URL, endpoint, publicRpc, rpc } from './rpc.ts';
-import type { RpcAnswer, RpcEndpoint } from './rpc.ts';
+import { cut, isHex, quote } from './lib.ts';
+import { CONFIG_URL, rpc } from './rpc.ts';
+import type { RpcEndpoint } from './rpc.ts';
+import { codeAt, connect, supportedVersion } from './safe-read.ts';
 import { formatSimulationDiff, simulateDiff } from './sim-diff.ts';
 import type { SimulationDiff } from './sim-diff.ts';
 
@@ -27,14 +29,9 @@ export type Simulation = { version: string; accessor: Address; targetHasCode: bo
 // 1.5.0 returns the data.
 const NO_REVERT_DATA = new Set([...BATCH_CONTRACTS]
   .filter(([, c]) => ['1.1.1', '1.3.0', '1.4.1'].includes(c.version)).map(([address]) => address));
-const ABI = parseAbi(['function VERSION() view returns (string)',
+const ABI = parseAbi([
   'function simulateAndRevert(address targetContract, bytes calldataPayload)',
   'function simulate(address, uint256, bytes, uint8) returns (uint256, bool, bytes)']);
-export const VERSION_CALL = encodeFunctionData({ abi: ABI, functionName: 'VERSION' });
-const HEX_RE = /^0x(?:[0-9a-fA-F]{2})*$/;
-export const QUANTITY_RE = /^0x[0-9a-fA-F]{1,64}$/;
-export const WEI_RE = /^[0-9]{1,78}$/;
-export const VERSION_RE = /^(\d{1,6})\.(\d{1,6})\.\d{1,6}$/;
 const HEAD_HEX_CHARS = 128;
 const MIN_PAYLOAD_BYTES = 128n;
 const FROM_1_3_0 = 'simulateAndRevert exists from Safe 1.3.0';
@@ -45,19 +42,6 @@ const usage = (message: string) => new CliError('usage', message);
 const refused = (message: string) => new CliError('refused', message);
 const unexpected = (why: string) =>
   new CliError('server_error', `unexpected answer from simulateAndRevert: ${why}`);
-export const isHex = (value: unknown, re = HEX_RE): value is Hex => typeof value === 'string' &&
-  re.test(value);
-export const option = (values: Values, name: string) => {
-  const value = values[name];
-  return typeof value === 'string' ? value : undefined;
-};
-
-export function address(values: Values, name: string): Address {
-  const value = option(values, name) ?? '';
-  if (!isAddress(value)) throw usage(`--${name} is not an address with a valid checksum: ${value}`);
-  return getAddress(value);
-}
-
 function wei(values: Values): bigint {
   const value = option(values, 'value') ?? '0';
   if (WEI_RE.test(value) && BigInt(value) <= maxUint256) return BigInt(value);
@@ -70,69 +54,11 @@ function calldata(values: Values): Hex {
   return data;
 }
 
-export function rpcOption(values: Values): RpcEndpoint | null {
-  const value = option(values, 'rpc-url');
-  const ep = value === undefined ? null : endpoint(value);
-  if (ep !== null || value === undefined) return ep;
-  throw usage('--rpc-url must be an http(s):// URL with a host and no user name or password');
-}
-
 function readInput(values: Values): Input {
-  const chain = option(values, 'chain') ?? '';
-  return { chain, chainId: chainIdOf(chain), safe: address(values, 'safe'),
-    to: address(values, 'to'), value: wei(values), data: calldata(values),
+  const chain = requiredOption(values, 'chain');
+  return { chain, chainId: chainIdOf(chain), safe: addressOption(values, 'safe'),
+    to: addressOption(values, 'to'), value: wei(values), data: calldata(values),
     operation: values.delegatecall === true ? 1 : 0, ep: rpcOption(values) };
-}
-
-export function resultOf(ep: RpcEndpoint, method: string, answer: RpcAnswer, re = HEX_RE): Hex {
-  const result = 'result' in answer ? answer.result : undefined;
-  if (!isHex(result, re)) throw new CliError('server_error', `${ep.host} ${method}: not hex`);
-  return result;
-}
-
-export async function codeAt(ep: RpcEndpoint, address: Address,
-  deadline?: AbortSignal): Promise<Hex> {
-  return resultOf(ep, 'eth_getCode', await rpc(ep, 'eth_getCode', [address, 'latest'], deadline));
-}
-
-/** The endpoint, or the public RPC of the chain, after a check of its chain ID. */
-export async function connect(input: Pick<Input, 'chain' | 'chainId' | 'ep'>,
-  configUrl: string, signal?: AbortSignal): Promise<RpcEndpoint> {
-  const ep = input.ep ?? await publicRpc(input.chainId, configUrl);
-  const id = BigInt(resultOf(ep, 'eth_chainId', await rpc(ep, 'eth_chainId', [], signal),
-    QUANTITY_RE));
-  if (id !== BigInt(input.chainId)) {
-    throw refused(`the RPC ${ep.host} serves chain ${id}, not ${input.chain} (${input.chainId}). ` +
-      'Nothing was simulated.');
-  }
-  return ep;
-}
-
-/** VERSION() of the contract, or null when it has none or it is not an ABI string. */
-export function versionOf(answer: RpcAnswer): string | null {
-  if (!('result' in answer) || !isHex(answer.result) || answer.result === '0x') return null;
-  try {
-    return decodeFunctionResult({ abi: ABI, functionName: 'VERSION', data: answer.result });
-  } catch {
-    return null; // Not an ABI string: the caller refuses an unreadable version.
-  }
-}
-
-async function safeVersion(ep: RpcEndpoint, input: Call, signal?: AbortSignal): Promise<string> {
-  const code = await codeAt(ep, input.safe, signal);
-  if (code === '0x') throw refused(`no contract at ${input.safe} on ${input.chain}`);
-  const version = versionOf(await rpc(ep, 'eth_call',
-    [{ to: input.safe, data: VERSION_CALL }, 'latest'], signal));
-  if (version === null) {
-    throw refused(`${input.safe} on ${input.chain} has no readable VERSION(): ${FROM_1_3_0}`);
-  }
-  const match = VERSION_RE.exec(version);
-  if (match === null) throw refused(`Safe version ${quote(version)}: ${FROM_1_3_0}`);
-  const [major, minor] = [Number(match[1]), Number(match[2])];
-  if (major < 1 || (major === 1 && minor < 3)) {
-    throw refused(`Safe version ${version} is below 1.3.0: ${FROM_1_3_0}`);
-  }
-  return version;
 }
 
 /** The first SimulateTxAccessor officially deployed on the chain for the singleton flavour. */
@@ -143,7 +69,7 @@ async function findAccessor(ep: RpcEndpoint, input: Call,
   const chainId = chainIdOf(input.chain);
   const candidates = accessorsFor(flavour, chainId);
   for (const accessor of candidates) {
-    if (await codeAt(ep, accessor, signal) !== '0x') return accessor;
+    if (await codeAt(ep, accessor, { signal }) !== '0x') return accessor;
   }
   const why = candidates.length === 0
     ? `none deployed on chain ${chainId}` : `no code at ${candidates.join(', ')}`;
@@ -213,7 +139,7 @@ export async function resolveSafeSimContext(
   ep: RpcEndpoint, safe: Address, chain: string, signal?: AbortSignal,
 ): Promise<SafeSimContext> {
   const stub: Call = { to: safe, value: 0n, data: '0x', operation: 0, chain, safe };
-  const version = await safeVersion(ep, stub, signal);
+  const version = await supportedVersion(ep, stub, FROM_1_3_0, { signal });
   const accessor = await findAccessor(ep, stub, signal);
   return { safe, chain, version, accessor };
 }
@@ -223,7 +149,7 @@ export async function simulateWithContext(
   ep: RpcEndpoint, tx: Tx, simCtx: SafeSimContext, signal?: AbortSignal,
 ): Promise<Simulation> {
   const call: Call = { ...tx, chain: simCtx.chain, safe: simCtx.safe };
-  const targetHasCode = await codeAt(ep, tx.to, signal) !== '0x';
+  const targetHasCode = await codeAt(ep, tx.to, { signal }) !== '0x';
   const sim = await run(ep, call, simCtx.accessor, signal);
   const revert = sim.success ? null : revertOf(sim.returnData);
   return {
@@ -262,7 +188,7 @@ export async function checkGuard(ep: RpcEndpoint, safe: Address, tx: Tx,
   signal?: AbortSignal): Promise<GuardCheck> {
   const guard = await slotAddress(ep, safe, GUARD_SLOT, { signal });
   if (guard === zeroAddress) return { guard: null, allowed: true, revertText: null };
-  if (await codeAt(ep, guard, signal) === '0x') {
+  if (await codeAt(ep, guard, { signal }) === '0x') {
     return { guard, allowed: false, revertText: `guard ${guard} has no contract code` };
   }
   const data = encodeFunctionData({
@@ -368,7 +294,7 @@ function formatSimulateResult(
 /** Runs the command; configUrl is a parameter for tests only. */
 export async function simulate(values: Values, configUrl = CONFIG_URL): Promise<Result> {
   const input = readInput(values);
-  const ep = await connect(input, configUrl);
+  const ep = await connect(input.ep, input, configUrl);
   const simCtx = await resolveSafeSimContext(ep, input.safe, input.chain);
   const sim = await simulateWithContext(ep, input, simCtx);
   const guardCheck = values['check-guard'] === true

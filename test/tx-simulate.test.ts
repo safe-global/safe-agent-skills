@@ -10,12 +10,13 @@ import { concat, encodeAbiParameters, encodeFunctionData, parseAbi, parseAbiPara
   toHex, zeroAddress } from 'viem';
 import type { Address, Hex } from 'viem';
 import { COMMANDS, main } from '../src/cli.ts';
+import { rpcOption } from '../src/command-input.ts';
 import { CliError, EXIT } from '../src/errors.ts';
 import type { ErrorCode } from '../src/errors.ts';
 import { endpoint, rpc } from '../src/rpc.ts';
+import { codeAt, resultOf, versionOf } from '../src/safe-read.ts';
 import {
-  checkGuard, codeAt, pinpointBatch, resolveSafeSimContext, resultOf, rpcOption, simulate,
-  simulateTx, simulateWithContext, versionOf,
+  checkGuard, pinpointBatch, resolveSafeSimContext, simulate, simulateTx, simulateWithContext,
 } from '../src/simulate.ts';
 import { VERSION } from '../src/version.ts';
 import './home.ts';
@@ -73,7 +74,7 @@ const S1_CALLDATA = `0xb4faba09${word(BigInt(ACCESSORS[0] ?? ''))}${word(0x40n)}
 const slot = (address: string) => `0x${'0'.repeat(24)}${address.slice(2)}`;
 
 let world: { chainId: unknown; slot: unknown; code: string[]; version: Reply; simulation: Reply;
-  codeError?: string };
+  codeError?: string; delegated?: string };
 let queue: Reply[] = [];
 let hits: Hit[] = [];
 let configs: Record<string, Reply> = {};
@@ -102,6 +103,7 @@ const opWord = (h: Hit | undefined) => callData(h).slice(402, 466);
 
 function getCode(first: unknown): Reply {
   if (first === world.codeError) return fail(-32602, 'bad');
+  if (first === world.delegated) return ok(`0xef0100${SAFE_L2_1_4_1.slice(2)}`);
   return ok(world.code.includes(String(first)) ? '0x60' : '0x');
 }
 
@@ -245,14 +247,18 @@ test('a target with no code: data or a delegatecall warns, a transfer does not',
 });
 
 test('refused before the simulation: no contract, VERSION() below 1.3.0, chain ID', async () => {
-  const unreadable = `${SAFE} on sep has no readable VERSION(): ${FROM_1_3_0}`;
-  const cases: [Reply, string][] = [[reverted('0x'), unreadable], [ok('0x'), unreadable],
-    [fail(-32000, 'execution reverted'), unreadable], [ok('0x1234'), unreadable],
-    ...['1.1.1', '1.2.0', '0.9.9'].map((v): [Reply, string] =>
-      [version(v), `Safe version ${v} is below 1.3.0: ${FROM_1_3_0}`]),
-    ...['v1.4.1', '1.3', '1.4.1+L2'].map((v): [Reply, string] =>
-      [version(v), `Safe version "${v}": `]),
-    [version('9'.repeat(1500)), `Safe version "${'9'.repeat(1000)}"... (cut, 1500 characters)`]];
+  const at = `${SAFE} on sep`;
+  const unreadable = `${at} has no readable VERSION(): ${FROM_1_3_0}`;
+  const notSafe = (code: number, message: string) =>
+    `${at} is not a set-up Safe: VERSION() failed (JSON-RPC error ${code}: "${message}")`;
+  const cases: [Reply, string][] = [[reverted('0x'), notSafe(3, 'execution reverted')],
+    [fail(-32000, 'execution reverted'), notSafe(-32000, 'execution reverted')],
+    [fail(-32003, 'EVM error: InvalidFEOpcode'), notSafe(-32003, 'EVM error: InvalidFEOpcode')],
+    [ok('0x'), unreadable], [ok('0x1234'), unreadable],
+    ...['1.1.1', '1.2.0', '0.9.9', 'v1.4.1', '1.3', '1.4.1+L2'].map((v): [Reply, string] =>
+      [version(v), `${at} has Safe version "${v}": ${FROM_1_3_0}`]),
+    [version('9'.repeat(1500)),
+      `${at} has Safe version "${'9'.repeat(1000)}"... (cut, 1500 characters)`]];
   for (const [reply, start] of cases) {
     world.version = reply;
     await fails('refused', start);
@@ -261,6 +267,9 @@ test('refused before the simulation: no contract, VERSION() below 1.3.0, chain I
   await fails('rejected', `${host} eth_call -> JSON-RPC error -32603: "internal error"`);
   world.code = [];
   await fails('refused', `no contract at ${SAFE} on sep`);
+  world.delegated = SAFE;
+  await fails('refused', `${at} is an account with an EIP-7702 delegation, not a Safe proxy`);
+  world.delegated = undefined;
   assert.equal(hits.filter(isSimulation).length, 0);
   world.code = [SAFE, ...ACCESSORS];
   for (const v of ['1.3.0', '1.5.0', '2.0.0']) {
@@ -268,8 +277,7 @@ test('refused before the simulation: no contract, VERSION() below 1.3.0, chain I
     assert.equal((await json()).data.version, v);
   }
   [world.chainId, hits] = ['0x2105', []];
-  await fails('refused', `the RPC ${host} serves chain 8453, not sep (11155111). Nothing was ` +
-    'simulated.');
+  await fails('refused', `the RPC ${host} serves chain 8453, not sep (11155111)`);
   assert.equal(hits.length, 1);
 });
 
@@ -389,8 +397,8 @@ test('bad input is a usage error, and nothing is sent', async () => {
   const cases: [Flags, string][] = [
     ...['nope', 'SEP', '__proto__', 'toString'].map((chain): [Flags, string] =>
       [{ chain }, `unknown chain slug: "${chain}". Known slugs: eth, oeth, xdc,`]),
-    [{ safe: '0x1234' }, '--safe is not an address'],
-    [{ to: '0x000000000000000000000000000000000000DeaD' }, '--to is not an address'],
+    [{ safe: '0x1234' }, '--safe: 0x1234 is not a valid address'],
+    [{ to: '0x000000000000000000000000000000000000DeaD' }, '--to: 0x000000000000000000000000000000000000DeaD is not a valid address'],
     ...['+1', '0x10', '1.5', '1e18', '', (2n ** 256n).toString()].map((value): [Flags, string] =>
       [{ value }, '--value must be a whole number of wei, from 0 to 2^256 - 1']),
     ...['0x1', 'abcd', '0xzz'].map((data): [Flags, string] => [{ data }, '--data must be 0x']),

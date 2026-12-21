@@ -141,7 +141,7 @@ export const isOfficialSingleton = (address: string) =>
   EVM_SINGLETONS.has(address.toLowerCase()) || isZksyncSingleton(address);
 
 /** Where a storage read runs: tag is a block tag (default latest); signal: as for rpc(). */
-type ReadAt = { signal?: AbortSignal; tag?: string };
+export type ReadAt = { signal?: AbortSignal; tag?: string };
 
 /** The address in a storage slot of a contract. */
 export async function slotAddress(ep: RpcEndpoint, at: Address, slot: Hex,
