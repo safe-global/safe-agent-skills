@@ -1,16 +1,11 @@
 import { mock, test } from 'node:test';
 import assert from 'node:assert/strict';
-import {
-  decodeFunctionResult, encodeAbiParameters, encodeFunctionResult, getAddress, zeroAddress,
-} from 'viem';
+import { encodeAbiParameters, encodeFunctionResult, getAddress, zeroAddress } from 'viem';
 import type { Address, Hex } from 'viem';
+import { SENTINEL } from '../src/deployments.ts';
 import { CliError } from '../src/errors.ts';
-import {
-  ABI, GUARD_SLOT, MAX_PARALLEL_CHAINS, NOT_LISTED, SENTINEL, lookup, lookupAt, pool, readModules,
-  viaApi, view,
-} from '../src/lookup.ts';
-import type { Reader } from '../src/lookup.ts';
-import { CONFIG_URL, endpoint } from '../src/rpc.ts';
+import { ABI, MAX_PARALLEL_CHAINS, lookup, pool, viaApi } from '../src/lookup.ts';
+import { CONFIG_URL } from '../src/rpc.ts';
 import './home.ts';
 
 const SAFE = getAddress('0x49F2AB64a6741733B60d1d7a1417F0aD47A8CB5b');
@@ -110,7 +105,7 @@ function makeRpcHandler(opts: RpcOpts = {}) {
   };
 }
 
-test('pool preserves item order and bounds concurrency to MAX_PARALLEL_CHAINS', async () => {
+test('pool keeps the item order and runs MAX_PARALLEL_CHAINS items at a time', async () => {
   let active = 0;
   let peak = 0;
   const items = Array.from({ length: MAX_PARALLEL_CHAINS * 2 }, (_, i) => i);
@@ -123,9 +118,6 @@ test('pool preserves item order and bounds concurrency to MAX_PARALLEL_CHAINS', 
   });
   assert.deepEqual(out, items.map((n) => n * 10));
   assert.ok(peak <= MAX_PARALLEL_CHAINS);
-  assert.equal(SENTINEL, '0x0000000000000000000000000000000000000001');
-  assert.ok(GUARD_SLOT.startsWith('0x'));
-  assert.ok(NOT_LISTED.includes('Safe Config Service'));
 });
 
 test('lookup rejects invalid checksum address and unknown chain slug before any fetch', async () => {
@@ -139,7 +131,7 @@ test('lookup rejects invalid checksum address and unknown chain slug before any 
   );
 });
 
-test('lookupAt reads deployed Safe 1.4.1 (zkSync, guard, moreModules), 1.0.0, and absent Safe',
+test('lookup reads deployed Safe 1.4.1 (zkSync, guard, moreModules), 1.0.0, and absent Safe',
   async (t) => {
     let rpcHandler = makeRpcHandler({
       singleton: slot(ZK_SINGLETON), guard: slot(GUARD), modules: [MOD1], nextMod: MOD2,
@@ -150,15 +142,15 @@ test('lookupAt reads deployed Safe 1.4.1 (zkSync, guard, moreModules), 1.0.0, an
       return Promise.resolve(rpcHandler(String(init?.body ?? '')));
     });
 
-    const [zkRead] = await lookupAt(SAFE, ['sep'], { api: false });
-    assert.ok(zkRead !== undefined && zkRead.ep !== null);
-    assert.equal(zkRead.state.status, 'deployed');
-    if (zkRead.state.status === 'deployed') {
-      assert.equal(zkRead.state.flavour, 'zksync');
-      assert.equal(zkRead.state.guard, GUARD);
-      assert.deepEqual(zkRead.state.modules, [MOD1]);
-      assert.equal(zkRead.state.moreModules, true);
-      assert.equal(zkRead.state.block, 16n);
+    const [zkRead] = await lookup(SAFE, ['sep'], { api: false });
+    assert.ok(zkRead !== undefined && zkRead.status === 'deployed');
+    assert.equal(zkRead.rpcHost, 'rpc.sep.test');
+    if (zkRead.status === 'deployed') {
+      assert.equal(zkRead.flavour, 'zksync');
+      assert.equal(zkRead.guard, GUARD);
+      assert.deepEqual(zkRead.modules, [MOD1]);
+      assert.equal(zkRead.moreModules, true);
+      assert.equal(zkRead.block, 16n);
     }
 
     rpcHandler = makeRpcHandler({ version: '1.0.0', modules: [MOD1, MOD2] });
@@ -203,40 +195,9 @@ test('lookup surfaces RPC errors: wrong chain, no VERSION, dirty slot, short bat
     t.mock.method(globalThis, 'fetch', () => Promise.resolve(configResp([])));
     const [unlisted] = await lookup(SAFE, ['sep'], { api: false });
     assert.ok(unlisted !== undefined && unlisted.status === 'error');
-    assert.match(unlisted.error, /no public RPC/);
+    assert.equal(unlisted.error,
+      'no public RPC: the chain is not in the chain list of the Safe Config Service');
   });
-
-test('view and readModules handle paginated, legacy 1.0.0, revert, and JSON-RPC error', async (t) => {
-  const ep = endpoint(RPC_URL);
-  assert.ok(ep !== null);
-  const r: Reader = { ep, safe: SAFE, signal: AbortSignal.timeout(5000), tag: 'latest' };
-
-  let replyBody: Record<string, unknown> = jsonRpc(1, enc.paginated([MOD1], SENTINEL));
-  t.mock.method(globalThis, 'fetch', () =>
-    Promise.resolve(new Response(JSON.stringify(replyBody), { status: 200 })));
-
-  const [mods, next] = await readModules(r, '1.4.1', MOD1);
-  assert.deepEqual(mods, [MOD1]);
-  assert.equal(next, SENTINEL);
-
-  replyBody = jsonRpc(1, enc.modules([MOD2]));
-  const [oldMods, oldNext] = await readModules(r, '1.0.0');
-  assert.deepEqual(oldMods, [MOD2]);
-  assert.equal(oldNext, SENTINEL);
-
-  // Revert returns null in view() and throws server_error in readModules()
-  replyBody = { jsonrpc: '2.0', id: 1, error: { code: 3, message: 'execution reverted' } };
-  assert.equal(await view(r, 'VERSION', (d) =>
-    decodeFunctionResult({ abi: ABI, functionName: 'VERSION', data: d })), null);
-  await assert.rejects(() => readModules(r, '1.4.1'),
-    (e: unknown) => e instanceof CliError && e.code === 'server_error');
-
-  // Non-revert JSON-RPC error throws in view()
-  replyBody = { jsonrpc: '2.0', id: 1, error: { code: -32603, message: 'internal error' } };
-  await assert.rejects(() => view(r, 'VERSION', (d) =>
-    decodeFunctionResult({ abi: ABI, functionName: 'VERSION', data: d })),
-  (e: unknown) => e instanceof CliError && e.code === 'rejected');
-});
 
 test('viaApi and lookup fallback handle valid payload, 404 indexed/unserved, and bad fields',
   async (t) => {
