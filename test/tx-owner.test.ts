@@ -249,11 +249,11 @@ test('ownerChange compares the addresses checksummed, whatever their case', () =
     [removeData(A, B, 2), A, [A, C], `Owners before (3): ${A}, ${B}, ${C}`]);
 });
 
-test('readOwners: chain ID, code, then VERSION() and the owners at one block', async () => {
+test('readOwners: chain ID, then the code, VERSION() and the owners at one block', async () => {
   assert.deepEqual(await readOwners(ep, 'sep', SAFE), state([A, B, C], 2));
   const call = (data: string) => ['eth_call', [{ to: SAFE, data }, '0x8a3c41']];
   assert.deepEqual(hits.map((h) => [h.method, h.params]), [['eth_chainId', []],
-    ['eth_getCode', [SAFE, 'latest']], ['eth_blockNumber', []], call('0xffa1ad74'),
+    ['eth_blockNumber', []], ['eth_getCode', [SAFE, '0x8a3c41']], call('0xffa1ad74'),
     call('0xa0e67e2b'), call('0xe75235b8')]);
   for (const v of ['1.3.0', '1.5.0', '2.0.0']) {
     world.version = version(v);
@@ -264,17 +264,17 @@ test('readOwners: chain ID, code, then VERSION() and the owners at one block', a
 test('readOwners refuses a wrong chain, no contract and a version below 1.3.0', async () => {
   world.chainId = '0x2105';
   await assert.rejects(readOwners(ep, 'sep', SAFE), { code: 'refused', message: `the RPC ${host} ` +
-    'serves chain 8453, not sep (11155111). Nothing was built.' });
+    'serves chain 8453, not sep (11155111)' });
   assert.equal(hits.length, 1);
   [world, hits] = [{ ...fresh(), code: '0x' }, []];
   await assert.rejects(readOwners(ep, 'sep', SAFE),
     { code: 'refused', message: `no contract at ${SAFE} on sep` });
-  assert.equal(hits.length, 2);
+  assert.equal(hits.length, 3);
   for (const prefix of ['0xef0100', '0xEF0100']) {
     [world, hits] = [{ ...fresh(), code: `${prefix}${'ab'.repeat(20)}` }, []];
     await assert.rejects(readOwners(ep, 'sep', SAFE), { code: 'refused', message: `${SAFE} on ` +
       'sep is an account with an EIP-7702 delegation, not a Safe proxy: its key can act alone' });
-    assert.equal(hits.length, 2);
+    assert.equal(hits.length, 3);
   }
   const unreadable = `${SAFE} on sep has no readable VERSION(): ${FLOOR}`;
   const cases: [Reply, string][] = [[ok('0x'), unreadable],
@@ -362,13 +362,13 @@ test('bad input is a usage error, and nothing is sent', async () => {
     [{ swap: `${A}:${D}`, threshold: '1' }, '--threshold combines with --add or --remove, ' +
       'not with --swap'],
     ...[A, `${A}:${D}:${B}`, ''].map((swap): [Flags, string] => [{ swap }, pair]),
-    [{ swap: `${A}:0x1234` }, '--swap is not an address with a valid checksum: 0x1234'],
-    [{ swap: `:${D}` }, '--swap is not an address with a valid checksum: '],
-    [{ add: mixed }, `--add is not an address with a valid checksum: ${mixed}`],
-    [{ remove: 'nope' }, '--remove is not an address with a valid checksum: nope'],
+    [{ swap: `${A}:0x1234` }, '--swap: 0x1234 is not a valid address'],
+    [{ swap: `:${D}` }, '--swap:  is not a valid address'],
+    [{ add: mixed }, `--add: ${mixed} is not a valid address`],
+    [{ remove: 'nope' }, '--remove: nope is not a valid address'],
     ...['+1', '1.5', 'x', '', '0x2', '1234567890'].map((threshold): [Flags, string] =>
       [{ threshold }, digits]),
-    [{ safe: '0x1234', add: D }, '--safe is not an address with a valid checksum: 0x1234'],
+    [{ safe: '0x1234', add: D }, '--safe: 0x1234 is not a valid address'],
     [{ chain: 'nope', add: D }, 'unknown chain slug: "nope"'],
     [{ add: D, 'rpc-url': 'ftp://x' }, '--rpc-url must be an http(s):// URL']];
   for (const [flags, start] of cases) await fails('usage', start, flags);
@@ -400,21 +400,14 @@ test('node src/cli.ts tx owner --json prints one JSON line', async () => {
 });
 
 test('brokenOwnerRule rejects empty, duplicate, zero/sentinel/safe, and bad threshold', () => {
-  assert.equal(brokenOwnerRule([A, B], 2n), null);
   assert.equal(brokenOwnerRule([A, B], 2n, SAFE), null);
-  const badOwnerLists: [Address[], Address | undefined][] = [
-    [[], undefined],
-    [[A, A.toLowerCase() as Address], undefined],
-    [[A, ZERO], undefined],
-    [[SENTINEL, A], undefined],
-    [[SAFE, A], SAFE],
-    [[SAFE.toLowerCase() as Address, A], SAFE],
-  ];
-  for (const [list, safeAddr] of badOwnerLists) {
-    assert.match(brokenOwnerRule(list, 1n, safeAddr) ?? '', /distinct owners/);
+  const badOwnerLists: Address[][] = [[], [A, A.toLowerCase() as Address], [A, ZERO],
+    [SENTINEL, A], [SAFE, A], [SAFE.toLowerCase() as Address, A]];
+  for (const list of badOwnerLists) {
+    assert.match(brokenOwnerRule(list, 1n, SAFE) ?? '', /distinct owners/);
   }
-  assert.match(brokenOwnerRule([A, B], 0n) ?? '', /not from 1 to the 2/);
-  assert.match(brokenOwnerRule([A, B], 3n) ?? '', /not from 1 to the 2/);
+  assert.match(brokenOwnerRule([A, B], 0n, SAFE) ?? '', /not from 1 to the 2/);
+  assert.match(brokenOwnerRule([A, B], 3n, SAFE) ?? '', /not from 1 to the 2/);
 });
 
 test('readOwners rejects a corrupted RPC returning the Safe itself as an owner', async () => {

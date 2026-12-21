@@ -2,13 +2,13 @@ import { decodeFunctionResult, encodeFunctionData, getAddress, parseAbi, zeroAdd
 import type { Address, Hex } from 'viem';
 import { chainIdOf } from './chains.ts';
 import type { Command, Result, Values } from './cli.ts';
+import { addressOption, option, requiredOption, rpcOption } from './command-input.ts';
 import { SENTINEL } from './deployments.ts';
 import { CliError } from './errors.ts';
-import { quote } from './lib.ts';
+import { QUANTITY_RE, addressArg } from './lib.ts';
 import { CONFIG_URL, publicRpc, rpc } from './rpc.ts';
 import type { RpcEndpoint } from './rpc.ts';
-import { address, codeAt, option, QUANTITY_RE, resultOf, rpcOption, VERSION_CALL, VERSION_RE,
-  versionOf } from './simulate.ts';
+import { callSafe, checkChainId, resultOf, supportedVersion } from './safe-read.ts';
 
 /** A Safe on one chain at one block: its owners in the order of getOwners() and its threshold. */
 export type OwnerState = { safe: Address; block: bigint; version: string; owners: Address[];
@@ -21,7 +21,7 @@ type Plan = { data: Hex; method: string; args: Args; prevOwner: Address | null;
   owners: Address[]; threshold: number; notes: string[] };
 export type Built = { data: Hex; summary: string[]; prevOwner: Address | null;
   change: { method: string; args: Args; ownersAfter: Address[]; thresholdAfter: number } };
-type At = { safe: Address; chain: string; tag: Hex; deadline?: AbortSignal };
+type At = { safe: Address; chain: string; tag: Hex; signal?: AbortSignal };
 
 const ABI = parseAbi(['function getOwners() view returns (address[])',
   'function getThreshold() view returns (uint256)',
@@ -32,10 +32,6 @@ const ABI = parseAbi(['function getOwners() view returns (address[])',
 const KINDS = ['swap', 'add', 'remove'] as const;
 const THRESHOLD_RE = /^[0-9]{1,9}$/;
 const FROM_1_3_0 = 'tx owner supports Safe 1.3.0 and later';
-// The EIP-7702 delegation designator: the code of an account whose own key can still sign.
-const DELEGATION = '0xef0100';
-// rpc() throws an EVM error (an invalid opcode) of an eth_call as this JSON-RPC error.
-const EVM_ERROR_RE = / -> (JSON-RPC error -32003: .+)$/;
 
 const usage = (message: string) => new CliError('usage', message);
 const refused = (message: string) => new CliError('refused', message);
@@ -45,39 +41,10 @@ const prevLine = (prevOwner: Address, owner: Address) => `prevOwner: ${prevOwner
   prevOwner === SENTINEL ? `the sentinel: ${owner} is the first owner` : `the owner before ${owner}`
 })`;
 
-function isFrom130(version: string): boolean {
-  const match = VERSION_RE.exec(version);
-  if (match === null) return false;
-  const [major, minor] = [Number(match[1]), Number(match[2])];
-  return major > 1 || (major === 1 && minor >= 3);
-}
-
-function checkVersion(version: string | null, where: string): string {
-  if (version !== null && isFrom130(version)) return version;
-  const shown = version === null ? 'no readable VERSION()' : `Safe version ${quote(version)}`;
-  throw refused(`${where} has ${shown}: ${FROM_1_3_0}`);
-}
-
-/** An eth_call to the Safe at the block of at. A revert or an EVM error means that the address
- * holds no set-up Safe: refused. Other errors keep their code. */
-async function callSafe(ep: RpcEndpoint, at: At, name: string, data: Hex) {
-  const notSafe = (why: string) =>
-    refused(`${at.safe} on ${at.chain} is not a set-up Safe: ${name} failed (${why})`);
-  const answer = await rpc(ep, 'eth_call', [{ to: at.safe, data }, at.tag], at.deadline).catch(
-    (error: unknown) => {
-      const evm = error instanceof CliError && error.code === 'rejected' ?
-        EVM_ERROR_RE.exec(error.message)?.[1] : undefined;
-      throw evm === undefined ? error : notSafe(evm);
-    });
-  if ('error' in answer) {
-    throw notSafe(`JSON-RPC error ${answer.error.code}: ${quote(answer.error.message)}`);
-  }
-  return answer;
-}
-
 async function view(ep: RpcEndpoint, at: At, name: 'getOwners' | 'getThreshold') {
   const data = encodeFunctionData({ abi: ABI, functionName: name });
-  return resultOf(ep, `eth_call ${name}()`, await callSafe(ep, at, `${name}()`, data));
+  return resultOf(ep, `eth_call ${name}()`,
+    await callSafe(ep, at, { name: `${name}()`, data }, at));
 }
 
 function decode(ep: RpcEndpoint, owners: Hex, threshold: Hex) {
@@ -92,10 +59,10 @@ function decode(ep: RpcEndpoint, owners: Hex, threshold: Hex) {
 
 /** The rule of OwnerManager that the owners and the threshold of a Safe break, or null. */
 export function brokenOwnerRule(
-  owners: readonly Address[], threshold: bigint, safe?: Address,
+  owners: readonly Address[], threshold: bigint, safe: Address,
 ): string | null {
   const lower = owners.map((owner) => owner.toLowerCase());
-  const safeLower = safe?.toLowerCase();
+  const safeLower = safe.toLowerCase();
   const distinct = new Set(lower).size === owners.length;
   const valid = lower.every(
     (owner) => owner !== zeroAddress && owner !== SENTINEL && owner !== safeLower,
@@ -118,30 +85,17 @@ function checkState(
   return Number(threshold);
 }
 
-/** The owners and the threshold of a Safe, after a check of the chain ID of the RPC, of the
- * code at the Safe and of its VERSION() (1.3.0 or later). VERSION(), getOwners() and
- * getThreshold() read the same block: the latest one when the read starts. A revert or an EVM
- * error of these calls, and an account with an EIP-7702 delegation, are refused. */
+/** The owners and the threshold of a Safe, after a check of the chain ID of the RPC. The code,
+ * VERSION() (1.3.0 or later), getOwners() and getThreshold() read the same block: the latest one
+ * when the read starts. A revert or an EVM error of these calls, and an account with an EIP-7702
+ * delegation, are refused. */
 export async function readOwners(ep: RpcEndpoint, chain: string, safe: Address,
-  deadline?: AbortSignal): Promise<OwnerState> {
-  const chainId = chainIdOf(chain);
-  const id = BigInt(resultOf(ep, 'eth_chainId', await rpc(ep, 'eth_chainId', [], deadline),
-    QUANTITY_RE));
-  if (id !== BigInt(chainId)) {
-    throw refused(`the RPC ${ep.host} serves chain ${id}, not ${chain} (${chainId}). ` +
-      'Nothing was built.');
-  }
-  const code = await codeAt(ep, safe, deadline);
-  if (code === '0x') throw refused(`no contract at ${safe} on ${chain}`);
-  if (code.toLowerCase().startsWith(DELEGATION)) {
-    throw refused(`${safe} on ${chain} is an account with an EIP-7702 delegation, not a Safe ` +
-      'proxy: its key can act alone');
-  }
+  signal?: AbortSignal): Promise<OwnerState> {
+  await checkChainId(ep, { chain, chainId: chainIdOf(chain) }, signal);
   const block = BigInt(resultOf(ep, 'eth_blockNumber',
-    await rpc(ep, 'eth_blockNumber', [], deadline), QUANTITY_RE));
-  const at: At = { safe, chain, tag: `0x${block.toString(16)}`, deadline };
-  const version = checkVersion(versionOf(await callSafe(ep, at, 'VERSION()', VERSION_CALL)),
-    `${safe} on ${chain}`);
+    await rpc(ep, 'eth_blockNumber', [], signal), QUANTITY_RE));
+  const at: At = { safe, chain, tag: `0x${block.toString(16)}`, signal };
+  const version = await supportedVersion(ep, at, FROM_1_3_0, at);
   const owners = await view(ep, at, 'getOwners');
   const got = decode(ep, owners, await view(ep, at, 'getThreshold'));
   const threshold = checkState(ep, got.owners, got.threshold, safe);
@@ -258,7 +212,8 @@ function thresholdOption(values: Values): number | undefined {
 function swapPair(values: Values): [Address, Address] {
   const parts = (option(values, 'swap') ?? '').split(':');
   if (parts.length !== 2) throw usage('--swap must be <old owner>:<new owner>');
-  return [address({ swap: parts[0] }, 'swap'), address({ swap: parts[1] }, 'swap')];
+  const [oldOwner = '', newOwner = ''] = parts;
+  return [addressArg('swap', oldOwner), addressArg('swap', newOwner)];
 }
 
 export function readChange(values: Values): OwnerChange {
@@ -269,17 +224,17 @@ export function readChange(values: Values): OwnerChange {
     throw usage('--threshold combines with --add or --remove, not with --swap');
   }
   if (kinds[0] === 'swap') return { swap: swapPair(values) };
-  if (kinds[0] === 'add') return { add: address(values, 'add'), threshold };
-  if (kinds[0] === 'remove') return { remove: address(values, 'remove'), threshold };
+  if (kinds[0] === 'add') return { add: addressOption(values, 'add'), threshold };
+  if (kinds[0] === 'remove') return { remove: addressOption(values, 'remove'), threshold };
   if (threshold === undefined) throw usage('give one of --swap, --add, --remove or --threshold');
   return { threshold };
 }
 
 /** Runs the command; configUrl is a parameter for tests only. */
 export async function ownerTx(values: Values, configUrl = CONFIG_URL): Promise<Result> {
-  const chain = option(values, 'chain') ?? '';
+  const chain = requiredOption(values, 'chain');
   const chainId = chainIdOf(chain);
-  const safe = address(values, 'safe');
+  const safe = addressOption(values, 'safe');
   const change = readChange(values);
   const ep = rpcOption(values) ?? await publicRpc(chainId, configUrl);
   const state = await readOwners(ep, chain, safe);
