@@ -516,3 +516,26 @@ test('a second write that fails exits 5 with an unknown outcome', async () => {
     assert.deepEqual(authSourceInfo(), { source: 'onepassword', target: OP_REF });
   });
 });
+
+test('--from-clipboard warns when it cannot clear the clipboard after a failure', async () => {
+  await withTempHome(async () => {
+    const exec = ((cmd: string) => {
+      if (cmd.endsWith('pbcopy')) throw new Error('clear failed');
+      return 'clip_key\n';
+    }) as unknown as NonNullable<InitDeps['exec']>;
+    const WARNING = /warning: could not clear the clipboard; it can still hold the API key/;
+    const clip = async (status: number) => {
+      mock.method(globalThis, 'fetch', () => Promise.resolve(new Response('{}', {
+        status, headers: AUTH_HEADERS })));
+      const run = makeCtx();
+      await assert.rejects(() => runInit({ 'from-clipboard': true }, run.ctx,
+        { platform: 'darwin', exec }), { code: 'refused' });
+      assert.doesNotMatch(run.err(), /clip_key/);
+      return run.err();
+    };
+    assert.match(await clip(401), WARNING, 'a failed verification');
+    saveConfig({ safe: SAFE });
+    assert.match(await clip(200), WARNING, 'a refusal to replace the config');
+    assert.deepEqual(savedJson(), { safe: SAFE });
+  });
+});

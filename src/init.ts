@@ -305,7 +305,9 @@ async function initClipboard(values: Values, ctx: Context, deps: InitDeps): Prom
   const raw = readOsClipboard(isDarwin, exec);
   const { safe, quota } = await saveVerifiedKey(raw, values, ctx, deps.verifyUrl)
     .catch((error: unknown) => {
-      clearOsClipboard(isDarwin, exec);
+      if (!clearOsClipboard(isDarwin, exec)) {
+        ctx.io.err('safe: warning: could not clear the clipboard; it can still hold the API key\n');
+      }
       throw error;
     });
   return clipResult(safe, quota, clearOsClipboard(isDarwin, exec));
