@@ -1,6 +1,7 @@
 import { mock, test } from 'node:test';
 import type { TestContext } from 'node:test';
 import assert from 'node:assert/strict';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { encodeAbiParameters, encodeFunctionResult, getAddress, zeroAddress } from 'viem';
 import type { Address, Hex } from 'viem';
 import { CHAINS } from '../src/chains.ts';
@@ -119,7 +120,7 @@ test('pool keeps the item order and runs MAX_PARALLEL_CHAINS items at a time', a
     return n * 10;
   });
   assert.deepEqual(out, items.map((n) => n * 10));
-  assert.ok(peak <= MAX_PARALLEL_CHAINS);
+  assert.equal(peak, MAX_PARALLEL_CHAINS);
 });
 
 test('lookup rejects invalid checksum address and unknown chain slug before any fetch', async () => {
@@ -332,6 +333,14 @@ function stubChains(t: TestContext, { rpc, api }: Replies): string[] {
 
 const answers = (chainId: number, opts: RpcOpts) =>
   makeRpcHandler({ chainId: `0x${chainId.toString(16)}`, ...opts });
+/** An answer that comes after ms, or never when the signal of the request aborts first. */
+const slowly = async (ms: number, signal: AbortSignal, reply: () => Response) => {
+  await sleep(ms, undefined, { signal });
+  return reply();
+};
+const badGateway = () => new Response('bad gateway', { status: 502 });
+const BROKEN = (chainId: number) => `${rpcHost(chainId)} eth_chainId -> HTTP 502: not a ` +
+  'JSON-RPC answer. Check the RPC URL.';
 
 function setKey(t: TestContext): void {
   const before = process.env.SAFE_API_KEY;
@@ -352,3 +361,67 @@ test('an account with an EIP-7702 delegation to a Safe is delegated, and the API
       [{ ...at('sep', 'rpc', rpcHost(11155111)), status: 'delegated' }]);
     assert.equal(asked.length, 0);
   });
+
+test('a chain over its deadline is an error, never absent; so is a lookup over its deadline',
+  async (t) => {
+    let slow = [CHAINS.base];
+    stubChains(t, { rpc: (id, { body, signal }) => {
+      if (id === CHAINS.gno) return new Response('{}', { status: 429 });
+      const absent = () => answers(id, { code: '0x' })(body);
+      return slow.includes(id) ? slowly(1000, signal, absent) : absent();
+    } });
+    const start = performance.now();
+    assert.deepEqual(await lookup(SAFE, ['sep', 'base', 'gno'], { chainDeadlineMs: 100 }), [
+      { ...at('sep', 'rpc', rpcHost(11155111)), status: 'absent' },
+      { ...at('base'), status: 'error', error: 'timeout after 0.1 s' },
+      { ...at('gno'), status: 'error', error: 'timeout after 0.1 s' }]);
+    slow = [CHAINS.base, CHAINS.sep];
+    const error = 'timeout: the lookup took over 0.2 s';
+    assert.deepEqual(await lookup(SAFE, ['sep', 'base'], { lookupDeadlineMs: 200 }), [
+      { ...at('sep'), status: 'error', error }, { ...at('base'), status: 'error', error }]);
+    assert.ok(performance.now() - start < 900, 'the deadlines stop the waits and the backoff');
+  });
+
+test('the fallback ends at its deadlines, and none starts after the lookup deadline', async (t) => {
+  setKey(t);
+  let rpc: Replies['rpc'] = (_, { signal }) => slowly(1000, signal, badGateway);
+  let slowPath = '/safes/';
+  const asked = stubChains(t, { rpc: (id, req) => rpc(id, req), api: (path, { signal }) => {
+    const missing = () => new Response('{}', { status: 404, headers: AUTH_HEADERS });
+    return path.includes(slowPath) ? slowly(2000, signal, missing) : missing();
+  } });
+  const errorOf = async (opts: Parameters<typeof lookup>[2]) => {
+    const [state] = await lookup(SAFE, ['oeth'], opts);
+    return state?.status === 'error' && state.error;
+  };
+  assert.equal(await errorOf({ lookupDeadlineMs: 100 }), 'timeout: the lookup took over 0.1 s');
+  assert.equal(asked.length, 0);
+
+  rpc = badGateway;
+  const start = performance.now();
+  assert.equal(await errorOf({ chainDeadlineMs: 200 }),
+    `${BROKEN(10)}; API: timeout after 0.2 s`);
+  assert.equal(await errorOf({ lookupDeadlineMs: 300 }),
+    `${BROKEN(10)}; API: timeout: the lookup took over 0.3 s`);
+  slowPath = '/about/';
+  assert.equal(await errorOf({ chainDeadlineMs: 600 }),
+    `${BROKEN(10)}; API: timeout after 0.6 s`);
+  assert.ok(asked.at(-1)?.endsWith('/about/'), 'the deadline ended the /about/ call');
+  assert.ok(performance.now() - start < 1900, 'the deadlines abort the API calls');
+});
+
+test('every chain by default, MAX_PARALLEL_CHAINS at a time, in slug order', async (t) => {
+  let active = 0;
+  let peak = 0;
+  stubChains(t, { rpc: async (id, { body, signal }) => {
+    active += 1;
+    peak = Math.max(peak, active);
+    const reply = await slowly(5, signal, () => answers(id, { code: '0x' })(body));
+    active -= 1;
+    return reply;
+  } });
+  const result = await lookup(SAFE);
+  assert.deepEqual(result.map((c) => `${c.chain} ${c.status}`),
+    Object.keys(CHAINS).map((slug) => `${slug} absent`));
+  assert.equal(peak, MAX_PARALLEL_CHAINS);
+});
