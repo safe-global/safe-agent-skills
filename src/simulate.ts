@@ -21,7 +21,8 @@ type Call = Tx & { chain: string; safe: Address };
 type Input = Call & { chainId: number; ep: RpcEndpoint | null };
 type Simulated = { estimate: bigint; success: boolean; returnData: Hex };
 type Revert = { reason: string } | { panic: string } | { raw: Hex };
-/** revertText: the revert on one line, null when the call succeeds. */
+/** success: the inner call alone, without guards and signatures; it does not say that
+ * execTransaction would succeed. revertText: the revert on one line, null on success. */
 export type Simulation = { version: string; accessor: Address; targetHasCode: boolean;
   success: boolean; estimate: bigint; revert: Revert | null; revertText: string | null };
 
@@ -166,7 +167,10 @@ export async function simulateTx(ep: RpcEndpoint, safe: Address, tx: Tx,
   return simulateWithContext(ep, tx, simCtx, signal);
 }
 
-export type GuardCheck = { guard: Address | null; allowed: boolean; revertText: string | null };
+/** allowed: checkTransaction does not revert with empty signatures; checkAfterExecution does not
+ * run, so the guard can still stop the transaction. */
+export type GuardCheck = { guard: Address | null; allowed: true; revertText: null }
+  | { guard: Address; allowed: false; revertText: string };
 export type BatchPinpoint = { index: number; to: Address; success: boolean;
   estimate: bigint; revertText: string | null };
 
@@ -183,7 +187,7 @@ const GUARD_CHECK_ABI = [{
   ],
 }] as const;
 
-/** Checks whether an installed Safe transaction guard allows tx via guard.checkTransaction(...). */
+/** Runs checkTransaction of the installed transaction guard, if any, with empty signatures. */
 export async function checkGuard(ep: RpcEndpoint, safe: Address, tx: Tx,
   signal?: AbortSignal): Promise<GuardCheck> {
   const guard = await slotAddress(ep, safe, GUARD_SLOT, { signal });
@@ -243,11 +247,24 @@ export async function pinpointBatch(ep: RpcEndpoint, safe: Address, tx: Tx, chai
   return steps;
 }
 
-function guardLine(g: GuardCheck | undefined): string[] {
-  if (g === undefined) return ['Guards do not run in a simulation.'];
-  if (g.guard === null) return ['Guard: none installed.'];
-  return [g.allowed ? `Guard ${g.guard}: allowed.`
-    : `Guard ${g.guard}: REVERTED (${g.revertText ?? 'no reason'}).`];
+/** The Safe calls the guard before the inner call, so a denial decides the result. */
+function resultLines(sim: Simulation, guardCheck: GuardCheck | undefined): string[] {
+  if (guardCheck?.allowed === false) {
+    return [`Result: would revert at the guard: ${guardCheck.revertText}`,
+      `Inner call without the guard: ${
+        sim.revertText === null ? 'succeeds' : `reverts: ${sim.revertText}`}`];
+  }
+  return [sim.revertText === null ? 'Result: would succeed'
+    : `Result: would revert: ${sim.revertText}`];
+}
+
+function guardLine(g: GuardCheck | undefined): string {
+  if (g === undefined) return 'Guards do not run in a simulation.';
+  if (g.guard === null) return 'Guard: none installed.';
+  return g.allowed
+    ? `Guard ${g.guard}: checkTransaction allows it with empty signatures; checkAfterExecution ` +
+      'did not run.'
+    : `Guard ${g.guard}: checkTransaction with empty signatures REVERTED (${g.revertText}).`;
 }
 
 function pinpointLines(pinpoint: BatchPinpoint[] | undefined): string[] {
@@ -273,20 +290,22 @@ type SimulateExtras = {
 function formatSimulateResult(
   input: Input, ep: RpcEndpoint, sim: Simulation, extras: SimulateExtras,
 ): Result {
-  const outcome = sim.revertText === null ? 'would succeed' : `would revert: ${sim.revertText}`;
   const { guardCheck, batchPinpoint, diff } = extras;
+  // The inner call succeeds and no guard that was checked denies it; without --check-guard an
+  // installed guard is not taken into account.
+  const executable = sim.success && guardCheck?.allowed !== false;
   return {
     data: { chain: input.chain, chainId: input.chainId, safe: input.safe, version: sim.version,
       rpcHost: ep.host, accessor: sim.accessor, targetHasCode: sim.targetHasCode,
-      success: sim.success, estimate: sim.estimate, revert: sim.revert,
+      executable, success: sim.success, estimate: sim.estimate, revert: sim.revert,
       ...(guardCheck === undefined ? {} : { guardCheck }),
       ...(batchPinpoint === undefined ? {} : { batchPinpoint }),
       ...(diff === undefined ? {} : { diff }) },
     text: [`Safe ${input.safe} ${sim.version} on ${input.chain} (${input.chainId}), RPC ${ep.host}`,
-      `Result: ${outcome}`, ...noCodeWarning(input, sim.targetHasCode),
+      ...resultLines(sim, guardCheck), ...noCodeWarning(input, sim.targetHasCode),
       `Estimate: ${sim.estimate} gas for the inner call only, ` +
       'without the signature checks and the execTransaction overhead.',
-      ...pinpointLines(batchPinpoint), ...guardLine(guardCheck),
+      ...pinpointLines(batchPinpoint), guardLine(guardCheck),
       ...(diff === undefined ? [] : formatSimulationDiff(diff))],
   };
 }

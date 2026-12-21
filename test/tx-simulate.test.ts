@@ -377,7 +377,7 @@ test('without --rpc-url: publicRpcUri of the Safe Config Service, never rpcUri',
   configs[CONFIG_PATH] = config(good);
   assert.deepEqual((await simulate(values, origin)).data, { chain: 'sep', chainId: 11155111,
     safe: SAFE, version: '1.4.1', rpcHost: host, accessor: ACCESSORS[0], targetHasCode: false,
-    success: true, estimate: 3365n, revert: null });
+    executable: true, success: true, estimate: 3365n, revert: null });
   assert.deepEqual(hits.map((h) => h.path), [CONFIG_PATH, ...Array(7).fill(rpcPath)]);
   assert.equal(hits[0]?.headers['user-agent'], UA);
   const failures: [Reply | undefined, string][] = [[undefined, 'HTTP 404'],
@@ -447,7 +447,7 @@ test('node src/cli.ts tx simulate --json prints one JSON line; a revert exits 0'
   assert.equal(stdout, `{"ok":true,"data":{"chain":"sep","chainId":11155111,"safe":"${SAFE}",` +
     `"version":"1.4.1","rpcHost":"${host}","accessor":"${String(ACCESSORS[0])}",` +
     '"targetHasCode":false,' +
-    `"success":false,"estimate":"18363","revert":{"reason":"${REASON}"}}}\n`);
+    `"executable":false,"success":false,"estimate":"18363","revert":{"reason":"${REASON}"}}}\n`);
 });
 
 test('exported helpers: rpcOption, resultOf, codeAt, versionOf, simulateTx, resolveSafeSimContext',
@@ -518,13 +518,39 @@ test('checkGuard handles no guard, codeless guard, allowed, reason, panic, custo
     queue = [ok('0xaa36a7'), ok('0x60'), version('1.4.1'), ok(slot(SAFE_L2_1_4_1)), ok('0x60'),
       ok('0x'), reverted(S1), ok(slot(GUARD)), ok('0x60'), ok('0x')];
     const allowCli = await sim({ 'check-guard': true });
-    assert.ok(allowCli.lines.includes(`Guard ${GUARD}: allowed.`));
+    assert.ok(allowCli.lines.includes(`Guard ${GUARD}: checkTransaction allows it with ` +
+      'empty signatures; checkAfterExecution did not run.'));
 
     queue = [ok('0xaa36a7'), ok('0x60'), version('1.4.1'), ok(slot(SAFE_L2_1_4_1)), ok('0x60'),
       ok('0x'), reverted(S1), ok(slot(GUARD)), ok('0x60'), reverted('0xdeadbeef')];
     const revCli = await sim({ 'check-guard': true });
-    assert.ok(revCli.lines.includes(`Guard ${GUARD}: REVERTED (revert data 0xdeadbeef).`));
+    assert.ok(revCli.lines.includes(`Guard ${GUARD}: checkTransaction with empty signatures ` +
+      'REVERTED (revert data 0xdeadbeef).'));
   });
+
+test('a guard that denies the transaction decides the result', async () => {
+  const guard = '0x4444444444444444444444444444444444444444';
+  const denied = 'Result: would revert at the guard: "blocked by guard"';
+  const answers = (simulation: Hex, guardReply: Reply) => [ok('0xaa36a7'), ok('0x60'),
+    version('1.4.1'), ok(slot(SAFE_L2_1_4_1)), ok('0x60'), ok('0x'), reverted(simulation),
+    ok(slot(guard)), ok('0x60'), guardReply];
+  const deny = reverted(errorString('blocked by guard'));
+  const cases: [Hex, string][] = [[S1, 'succeeds'], [S2, `reverts: "${REASON}"`]];
+  for (const [simulation, inner] of cases) {
+    queue = answers(simulation, deny);
+    const { code, lines } = await sim({ 'check-guard': true });
+    assert.equal(code, 0);
+    assert.deepEqual(lines.slice(1, 3), [denied, `Inner call without the guard: ${inner}`]);
+    assert.ok(!lines.join('\n').includes('would succeed'));
+  }
+  const states: [Hex, Reply, boolean, boolean][] = [[S1, deny, false, true],
+    [S1, ok('0x'), true, true], [S2, ok('0x'), false, false]];
+  for (const [simulation, guardReply, executable, success] of states) {
+    queue = answers(simulation, guardReply);
+    const { exit, data } = await json({ 'check-guard': true });
+    assert.deepEqual([exit, data.executable, data.success], [0, executable, success]);
+  }
+});
 
 test('pinpointBatch locates reverting inner call, rejects MultiSendCallOnly delegatecall, reuses ctx',
   async () => {
