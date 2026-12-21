@@ -327,7 +327,7 @@ function checkExclusiveKeyFlags(values: Values): void {
 function resolveAuthPointer(values: Values, platform: NodeJS.Platform) {
   const ref = option(values, 'api-key-ref');
   if (ref !== undefined) {
-    return { backend: 'onepassword' as const, ref: validateOpRef(ref) };
+    return { backend: 'onepassword' as const, ref: validateOpRef(ref, '--api-key-ref') };
   }
   const account = validateKeychainName(option(values, 'api-key-keychain') ?? '');
   if (platform !== 'darwin') {

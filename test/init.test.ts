@@ -130,6 +130,7 @@ test('init rejects positional secret args, invalid vault flags, and mutual exclu
 
     const badRef = await runCliInit(['--api-key-ref', 'op://-vault/Item/api_key', '--json']);
     assert.equal(badRef.code, 2);
+    assert.match(badRef.stdout, /"--api-key-ref must be a valid op:/);
 
     // Non-address --safe is redacted; bad checksum is shown
     const nonAddr = await runCliInit(['--safe', 'secret_looks_like_key', '--json']);

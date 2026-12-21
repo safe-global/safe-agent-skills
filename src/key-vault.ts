@@ -196,10 +196,11 @@ export function isKeystoreJson(text: string): boolean {
   }
 }
 
-/** Validates a 1Password secret reference (`op://<vault>/<item>/<field>`). */
-export function validateOpRef(ref: string): string {
+/** Validates a 1Password secret reference (`op://<vault>/<item>/<field>`); label names the
+ * source of the value, such as its flag, in the message. */
+export function validateOpRef(ref: string, label = 'the 1Password reference'): string {
   if (!OP_REF_RE.test(ref) || ref.includes('..')) {
-    throw usage('--key-ref must be a valid op://<vault>/<item>/<field> reference');
+    throw usage(`${label} must be a valid op://<vault>/<item>/<field> reference`);
   }
   return ref;
 }
@@ -398,7 +399,7 @@ export function writeKeychainSecret(opts: {
 export function readOnePassword(
   ref: string, exec: ExecRunner = defaultExec, opBin?: string,
 ): Hex {
-  const valid = validateOpRef(ref);
+  const valid = validateOpRef(ref, '--key-ref');
   const key = execOnePasswordRead(
     valid, exec, `1Password read failed for ${valid}: ensure op is signed in and item exists`,
     opBin,
