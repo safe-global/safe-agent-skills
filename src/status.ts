@@ -1,4 +1,5 @@
-import { hasAuthenticatedHeaders } from './auth-store.ts';
+import { hasAuthenticatedHeaders, parseQuota } from './auth-store.ts';
+import type { AuthQuota } from './auth-store.ts';
 import { parseChainSlugs } from './chains.ts';
 import type { Command, Result, Values } from './cli.ts';
 import { addressOption } from './command-input.ts';
@@ -10,17 +11,9 @@ import { lookup } from './lookup.ts';
 import type { ChainState } from './lookup.ts';
 import { quote } from './lib.ts';
 
-/** The rate limit of the API key, from the X-RateLimit headers of one hosted API reply. */
-type Quota = { limit: number; remaining: number; resetInSeconds: number | null };
-type QuotaRead = { quota: Quota; why?: undefined } | { quota: null; why: string };
+type QuotaRead = { quota: AuthQuota; why?: undefined } | { quota: null; why: string };
 
-const DIGITS_RE = /^[0-9]{1,15}$/;
 const ABOUT = '/api/v1/about/';
-
-function header(headers: Headers, name: string): number | null {
-  const value = headers.get(name) ?? '';
-  return DIGITS_RE.test(value) ? Number(value) : null;
-}
 
 function quotaOf(reply: Reply): QuotaRead {
   const failed = failure(reply);
@@ -29,14 +22,10 @@ function quotaOf(reply: Reply): QuotaRead {
     return { quota: null, why: 'API key was not recognised by the hosted API ' +
       '(missing X-Consumer-Id / X-RateLimit-Plan headers)' };
   }
-  const limit = header(reply.headers, 'x-ratelimit-limit');
-  const remaining = header(reply.headers, 'x-ratelimit-remaining');
-  if (limit === null || remaining === null) {
-    return { quota: null, why: `HTTP ${reply.status} without ` +
-      'X-RateLimit-Limit and X-RateLimit-Remaining headers' };
-  }
-  return { quota: { limit, remaining,
-    resetInSeconds: header(reply.headers, 'x-ratelimit-reset') } };
+  const quota = parseQuota(reply.headers);
+  if (quota !== null) return { quota };
+  return { quota: null, why: `HTTP ${reply.status} without ` +
+    'X-RateLimit-Limit and X-RateLimit-Remaining headers' };
 }
 
 /** The quota from one call of the hosted API on a chain of the Safe; never invented. */

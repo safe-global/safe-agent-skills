@@ -16,7 +16,8 @@ import { safeFetch } from './net.ts';
 import { isObject } from './lib.ts';
 
 type ApiKeyBackend = 'keychain' | 'onepassword' | 'config';
-type AuthQuota = { limit: number; remaining: number; resetInSeconds: number | null };
+/** The rate limit of an API key, from the X-RateLimit headers of one hosted API reply. */
+export type AuthQuota = { limit: number; remaining: number; resetInSeconds: number | null };
 type StoreResult = {
   verified: true;
   backend: ApiKeyBackend;
@@ -35,7 +36,7 @@ type ParsedSubmission = {
   safe?: Address;
 };
 
-const VERIFY_TIMEOUT_MS = 10_000;
+export const VERIFY_TIMEOUT_MS = 10_000;
 const KEY_CACHE_TTL_MS = 5 * 60_000;
 const API_KEY_KEYCHAIN_SERVICE = 'safe-cli-api-key';
 const DEFAULT_VERIFY_URL = 'https://api.safe.global/tx-service/eth/api/v1/about/';
@@ -417,7 +418,8 @@ function parseHeaderNum(headers: Headers, name: string): number | null {
   return DIGITS_RE.test(v) ? Number(v) : null;
 }
 
-function parseQuota(headers: Headers): AuthQuota | null {
+/** The quota in the headers; null when the limit or the remaining count is missing. */
+export function parseQuota(headers: Headers): AuthQuota | null {
   const limit = parseHeaderNum(headers, 'x-ratelimit-limit');
   const remaining = parseHeaderNum(headers, 'x-ratelimit-remaining');
   if (limit === null || remaining === null) return null;

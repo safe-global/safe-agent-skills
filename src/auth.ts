@@ -1,4 +1,4 @@
-import { authSourceInfo } from './auth-store.ts';
+import { VERIFY_TIMEOUT_MS, authSourceInfo } from './auth-store.ts';
 import type { Command, Option, Result, Values } from './cli.ts';
 import { config } from './config.ts';
 import { envApiKey } from './http.ts';
@@ -33,7 +33,7 @@ async function authStatus(values: Values): Promise<Result> {
   const base = currentAuthStatus();
   let quotaRemaining: number | null = null;
   if (values['check-quota'] === true && base.configured) {
-    const read = await readQuota('eth', AbortSignal.timeout(10_000));
+    const read = await readQuota('eth', AbortSignal.timeout(VERIFY_TIMEOUT_MS));
     quotaRemaining = read.quota?.remaining ?? null;
   }
   const data: AuthStatus = { ...base, quotaRemaining };
