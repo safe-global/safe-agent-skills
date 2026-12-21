@@ -102,11 +102,15 @@ function checkRequest(chain: string, method: Method, path: string, body: unknown
   if (method === 'GET' && body !== undefined) throw usage('GET takes no body');
 }
 
+function isValidServiceUrl(value: string, url: URL | null): url is URL {
+  if (!url || !url.host || url.username || url.password) return false;
+  return SERVICE_URL_RE.test(value) && !TRIPLE_SLASH_RE.test(value) && !EMPTY_USERINFO_RE.test(value);
+}
+
 /** The base URL without its trailing /: the path is appended, so it must stay a path. */
 function serviceUrl(name: string, value: string): string {
   const url = URL.parse(value);
-  if (!SERVICE_URL_RE.test(value) || TRIPLE_SLASH_RE.test(value) || EMPTY_USERINFO_RE.test(value) ||
-      !url?.host || url.username || url.password) {
+  if (!isValidServiceUrl(value, url)) {
     throw usage(`${name} must be an http(s):// URL with a host and no user name, password, ` +
       'query, fragment, spaces or control characters');
   }
