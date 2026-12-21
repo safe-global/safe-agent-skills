@@ -1,5 +1,6 @@
 import {
-  chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync,
+  chmodSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, utimesSync,
+  writeFileSync,
 } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -502,3 +503,31 @@ test('readStoredApiKey skips caching if auth.json becomes open-to-others mid-rea
     assert.equal(execCalls, 2);
   });
 });
+
+test('readStoredApiKey skips caching if auth.json is atomically swapped mid-read at same mtime',
+  async () => {
+    await withTempHome(() => {
+      const authPath = saveAuthPointer({ backend: 'keychain', account: 'first-acct' });
+      const before = statSync(authPath);
+      const payload = JSON.stringify({ backend: 'keychain', account: 'first-acct' });
+      let execCalls = 0;
+      const exec = () => {
+        execCalls += 1;
+        if (execCalls === 1) {
+          const tmp = `${authPath}.swap`;
+          writeFileSync(tmp, payload, { mode: 0o600 });
+          utimesSync(tmp, before.atime, before.mtime);
+          renameSync(tmp, authPath);
+          utimesSync(authPath, before.atime, before.mtime);
+          return 'stale_key_123\n';
+        }
+        return 'fresh_key_456\n';
+      };
+
+      assert.equal(readStoredApiKey(exec, 'darwin'), 'stale_key_123');
+      assert.equal(execCalls, 1);
+      // Same size and mtimeMs, new inode: must NOT have been cached under the swapped inode
+      assert.equal(readStoredApiKey(exec, 'darwin'), 'fresh_key_456');
+      assert.equal(execCalls, 2);
+    });
+  });

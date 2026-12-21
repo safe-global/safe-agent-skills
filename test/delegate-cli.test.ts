@@ -201,3 +201,25 @@ test('submit sends no signature from an old hour or from the next hour', async (
   }
   assert.equal(posts().length, 0);
 });
+
+test('submit handles malformed read-back and uncaught post-write errors safely', async () => {
+  routes.set(`GET ${DELEGATES}`, { status: 200, body: { results: 'not-an-array' } });
+  const badList = await run('sign-delegate.ts', [...SUBMIT, '--owner-key-env', 'TEST_OWNER_KEY'],
+    AS_OWNER);
+  assert.equal(badList.code, 0, badList.stderr);
+  assert.equal(badList.stdout.trim(), '[]');
+  assert.match(badList.stderr, /could not read the registration back/);
+
+  routes.set(`GET ${DELEGATES}`, { status: 200, body: { results: [null] } });
+  const nullRow = await run('sign-delegate.ts', [...SUBMIT, '--owner-key-env', 'TEST_OWNER_KEY'],
+    AS_OWNER);
+  assert.equal(nullRow.code, 0, nullRow.stderr);
+  assert.equal(nullRow.stdout.trim(), '[]');
+
+  routes.set(`GET ${DELEGATES}`, { status: 200, body: { pad: 'x'.repeat(1_200_000) } });
+  const boom = await run('sign-delegate.ts', [...SUBMIT, '--owner-key-env', 'TEST_OWNER_KEY'],
+    AS_OWNER);
+  assert.equal(boom.code, 5, boom.stderr);
+  assert.match(boom.stderr,
+    /the outcome is unknown: the service may have stored the registration; do not register again/);
+});

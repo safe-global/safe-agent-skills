@@ -7,7 +7,7 @@ import {
   checkDelegateSignature, deadlineOf, delegateTypedData, normaliseV, totpAt,
 } from '../src/delegate.ts';
 import type { DelegateAction, Scope, SignatureCheck } from '../src/delegate.ts';
-import { addressArg, api, chainIdOf, isEntry, loadKey } from './lib.ts';
+import { addressArg, api, chainIdOf, isEntry, isObject, loadKey } from './lib.ts';
 import type { ApiResult } from './lib.ts';
 
 export { checkDelegateSignature, deadlineOf, delegateTypedData, normaliseV, totpAt };
@@ -105,13 +105,13 @@ const same = (a: string | null, b: string) => a !== null && a.toLowerCase() === 
 /** The rows of this delegate for this Safe and chain; none, with a note, when the read fails. */
 function rowsOf(chain: string, query: string, chainId: number): DelegateRow[] {
   const r = api(chain, 'GET', query);
-  if (r.exit !== 0) {
+  if (r.exit !== 0 || !isObject(r.body) || !Array.isArray(r.body.results)) {
     process.stderr.write('sign-delegate: could not read the registration back. Check with:\n' +
       `  scripts/safe-api.sh ${chain} GET '${query}'\n`);
     return [];
   }
-  const rows = (r.body as { results?: DelegateRow[] } | null)?.results ?? [];
-  return rows.filter((row) => row.chainId === null || row.chainId === String(chainId));
+  return r.body.results.filter((row): row is DelegateRow =>
+    isObject(row) && (row.chainId === null || row.chainId === String(chainId)));
 }
 
 /** Only a 4xx is a refusal: after a 5xx or a network error the outcome is unknown. */
@@ -138,7 +138,7 @@ function refuseNonOwner(chain: string, safe: Address, delegator: Address) {
     'Nothing was sent. Sign with one of these owners.');
 }
 
-let written = false;
+let postWriteError: ((message: string) => string) | null = null;
 
 async function submit(o: Options) {
   const { chain, safe, delegate, label } = submitOptions(o);
@@ -149,9 +149,11 @@ async function submit(o: Options) {
     delegator, now);
   refuseNonOwner(chain, safe, delegator);
   const body = { delegate, delegator, signature, label, chainId: scope.chainId, safe };
-  written = true;
-  const posted = api(chain, 'POST', DELEGATES, body);
   const query = `${DELEGATES}?delegate=${delegate}&safe=${safe}`;
+  postWriteError = (message) => 'the outcome is unknown: the service may have stored the ' +
+    `registration; do not register again (${message}). Check with:\n` +
+    `  scripts/safe-api.sh ${chain} GET '${query}'`;
+  const posted = api(chain, 'POST', DELEGATES, body);
   if (posted.status === 409) {
     // The service already holds this registration: the outcome of an earlier run.
     console.log(JSON.stringify(rowsOf(chain, query, scope.chainId)));
@@ -174,7 +176,8 @@ async function remove(o: Options) {
     'delete');
   const signature = await delegate.signTypedData(data);
   const body = { delegate: delegate.address, delegator, signature, chainId, safe };
-  written = true;
+  postWriteError = (message) =>
+    `the outcome is unknown: the service may have removed the registration (${message}).`;
   const r = api(o.chain, 'DELETE', DELEGATES, body);
   if (r.exit === 5) {
     die('the outcome is unknown: the service may have removed the registration.', 5);
@@ -190,7 +193,7 @@ async function remove(o: Options) {
 }
 
 async function main(argv: string[]) {
-  written = false;
+  postWriteError = null;
   const [command, ...rest] = argv;
   const options = {
     out: { type: 'string' }, chain: { type: 'string' }, safe: { type: 'string' },
@@ -207,6 +210,12 @@ async function main(argv: string[]) {
   die(USAGE);
 }
 
+function handleUncaught(error: unknown): never {
+  const message = error instanceof Error ? error.message : String(error);
+  if (postWriteError !== null) die(postWriteError(message), 5);
+  die(message, 2);
+}
+
 if (isEntry(import.meta.url)) {
-  await main(process.argv.slice(2)).catch((error: Error) => die(error.message, written ? 5 : 2));
+  await main(process.argv.slice(2)).catch(handleUncaught);
 }

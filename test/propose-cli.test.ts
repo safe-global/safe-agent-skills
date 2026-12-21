@@ -546,3 +546,37 @@ test('a rejection at a pending nonce is sent without any extra option, and says 
     assert.ok(r.stderr.includes('\n  Nonce: 5 (REPLACES pending nonce 5)\n'), r.stderr);
     assert.ok(!r.stderr.includes('WARNING operation'), r.stderr);
   });
+
+test('a stored proposal with empty or non-object 200 read-back exits 5 and warns not to resend',
+  async () => {
+    const cases: [string, Route, Route][] = [
+      ['201 empty + GET 200 empty', { status: 201 }, { status: 200 }],
+      ['409 + GET 200 empty', { status: 409 }, { status: 200 }],
+      ['201 empty + GET 200 array', { status: 201 }, { status: 200, body: [] }],
+      ['409 + GET 200 array', { status: 409 }, { status: 200, body: [] }],
+    ];
+    for (const [name, post, byHash] of cases) {
+      routes.set(`POST ${MULTISIG}`, post);
+      routes.set('GET *', byHash);
+      clearSeen();
+      const r = await run('propose.ts', PROPOSE, AS_DELEGATE);
+      assert.equal(r.code, 5, name);
+      assert.equal(r.stdout, '', name);
+      assert.match(r.stderr, /proposed: the service stored the proposal, but the read-back failed/, name);
+      assert.match(r.stderr, /Do not propose it again/, name);
+      assert.match(r.stderr, new RegExp(`safeTxHash: ${postedHash()}`), name);
+      assert.match(r.stderr, /Check: scripts\/safe-api\.sh local GET/, name);
+    }
+  });
+
+test('an uncaught error after the proposal POST exits 5 and warns not to resend', async () => {
+  routes.set(`POST ${MULTISIG}`, { status: 201 });
+  routes.set('GET *', { status: 200, body: { pad: 'x'.repeat(1_200_000) } });
+  clearSeen();
+  const r = await run('propose.ts', PROPOSE, AS_DELEGATE);
+  assert.equal(r.code, 5, r.stderr);
+  assert.equal(r.stdout, '');
+  assert.match(r.stderr, /the outcome is unknown: the proposal may be stored; do not send it again/);
+  assert.match(r.stderr, new RegExp(`safeTxHash: ${postedHash()}`));
+  assert.match(r.stderr, /Check: scripts\/safe-api\.sh local GET/);
+});
