@@ -173,6 +173,11 @@ export type GuardCheck = { guard: Address | null; allowed: true; revertText: nul
   | { guard: Address; allowed: false; revertText: string };
 export type BatchPinpoint = { index: number; to: Address; success: boolean;
   estimate: bigint; revertText: string | null };
+/** An extra that the user asked for and that did not run. */
+type Skipped = { status: 'skipped'; reason: string };
+/** callCount: all calls of the batch; steps holds the first simulatedCount of them. */
+export type PinpointResult = Skipped
+  | { status: 'simulated'; callCount: number; simulatedCount: number; steps: BatchPinpoint[] };
 
 const PINPOINT_MAX = 25;
 const GUARD_CHECK_ABI = [{
@@ -230,13 +235,17 @@ async function pinpointCall(
   return { index, to, success: sim.success, estimate: sim.estimate, revertText: sim.revertText };
 }
 
-/** Simulates each decoded inner call of a MultiSend batch to pinpoint which call reverts. */
+const skipped = (reason: string): Skipped => ({ status: 'skipped', reason });
+
+/** Simulates the first PINPOINT_MAX calls of an official MultiSend batch, each one alone on the
+ * current state, to find the one that reverts. */
 export async function pinpointBatch(ep: RpcEndpoint, safe: Address, tx: Tx, chain: string,
-  options: { signal?: AbortSignal; simCtx?: SafeSimContext } = {}): Promise<BatchPinpoint[]> {
+  options: { signal?: AbortSignal; simCtx?: SafeSimContext } = {}): Promise<PinpointResult> {
+  if (tx.operation !== 1) return skipped('the transaction is not a delegatecall to a MultiSend');
   const contract = batchContractAt(tx.to, chainIdOf(chain));
-  if (tx.operation !== 1 || contract === undefined) return [];
+  if (contract === undefined) return skipped(`${tx.to} is not an official MultiSend on ${chain}`);
   const decoded = decodeBatch(tx.data);
-  if ('error' in decoded) return [];
+  if ('error' in decoded) return skipped(`the batch does not decode: ${decoded.error}`);
   const simCtx = options.simCtx ?? await resolveSafeSimContext(ep, safe, chain, options.signal);
   const meta = { simCtx, callOnly: contract.name === 'MultiSendCallOnly',
     replaceZero: contract.version === '1.5.0' };
@@ -244,7 +253,8 @@ export async function pinpointBatch(ep: RpcEndpoint, safe: Address, tx: Tx, chai
   for (const [i, inner] of decoded.calls.slice(0, PINPOINT_MAX).entries()) {
     steps.push(await pinpointCall(ep, i + 1, inner, meta, options.signal));
   }
-  return steps;
+  return { status: 'simulated', callCount: decoded.calls.length, simulatedCount: steps.length,
+    steps };
 }
 
 /** The Safe calls the guard before the inner call, so a denial decides the result. */
@@ -267,12 +277,29 @@ function guardLine(g: GuardCheck | undefined): string {
     : `Guard ${g.guard}: checkTransaction with empty signatures REVERTED (${g.revertText}).`;
 }
 
-function pinpointLines(pinpoint: BatchPinpoint[] | undefined): string[] {
-  if (pinpoint === undefined || pinpoint.length === 0) return [];
-  return ['Batch call breakdown:', ...pinpoint.map((s) => {
-    const res = s.success ? `ok (${s.estimate} gas)` : `REVERT: ${s.revertText ?? 'no reason'}`;
-    return `  call ${s.index} (${s.to}): ${res}`;
-  })];
+/** Says which calls have no result, so that a cut list does not read as 'no call fails'. */
+function unsimulatedLine(callCount: number, simulatedCount: number): string[] {
+  if (simulatedCount >= callCount) return [];
+  const first = simulatedCount + 1;
+  const which = first === callCount ? `call ${first} was` : `calls ${first} to ${callCount} were`;
+  return [`  ${which} not simulated (PINPOINT_MAX = ${PINPOINT_MAX})`];
+}
+
+function pinpointLines(pinpoint: PinpointResult | undefined): string[] {
+  if (pinpoint === undefined) return [];
+  if (pinpoint.status === 'skipped') return [`Batch call breakdown: skipped: ${pinpoint.reason}.`];
+  return ['Batch call breakdown:',
+    '  Each call is simulated alone on the current state: a call that needs an earlier one can ' +
+    'fail here only, and a call that an earlier one breaks can pass here.',
+    ...pinpoint.steps.map((s) => `  call ${s.index} (${s.to}): ${
+      s.revertText === null ? `ok (${s.estimate} gas)` : `REVERT: ${s.revertText}`}`),
+    ...unsimulatedLine(pinpoint.callCount, pinpoint.simulatedCount)];
+}
+
+function diffLines(diff: SimulationDiff | Skipped | undefined): string[] {
+  if (diff === undefined) return [];
+  return 'status' in diff && diff.status === 'skipped'
+    ? [`Simulated effects (eth_simulateV1): skipped: ${diff.reason}.`] : formatSimulationDiff(diff);
 }
 
 function noCodeWarning(input: Input, targetHasCode: boolean): string[] {
@@ -281,10 +308,11 @@ function noCodeWarning(input: Input, targetHasCode: boolean): string[] {
     ? [`WARNING the target ${input.to} has no code on ${input.chain}: the call does nothing.`] : [];
 }
 
+/** An extra is undefined only when the user did not ask for it. */
 type SimulateExtras = {
   guardCheck?: GuardCheck;
-  batchPinpoint?: BatchPinpoint[];
-  diff?: SimulationDiff;
+  batchPinpoint?: PinpointResult;
+  diff?: SimulationDiff | Skipped;
 };
 
 function formatSimulateResult(
@@ -305,10 +333,19 @@ function formatSimulateResult(
       ...resultLines(sim, guardCheck), ...noCodeWarning(input, sim.targetHasCode),
       `Estimate: ${sim.estimate} gas for the inner call only, ` +
       'without the signature checks and the execTransaction overhead.',
-      ...pinpointLines(batchPinpoint), guardLine(guardCheck),
-      ...(diff === undefined ? [] : formatSimulationDiff(diff))],
+      ...pinpointLines(batchPinpoint), guardLine(guardCheck), ...diffLines(diff)],
   };
 }
+
+const pinpointFailure = async (ep: RpcEndpoint, input: Input, sim: Simulation,
+  simCtx: SafeSimContext): Promise<PinpointResult> => (sim.success
+  ? skipped('the inner call succeeds, so there is no failing call to find')
+  : pinpointBatch(ep, input.safe, input, input.chain, { simCtx }));
+
+const diffSuccess = async (ep: RpcEndpoint, input: Input,
+  sim: Simulation): Promise<SimulationDiff | Skipped> => (sim.success
+  ? simulateDiff(ep, input.safe, input)
+  : skipped('the inner call reverts, so it has no effects'));
 
 /** Runs the command; configUrl is a parameter for tests only. */
 export async function simulate(values: Values, configUrl = CONFIG_URL): Promise<Result> {
@@ -318,10 +355,9 @@ export async function simulate(values: Values, configUrl = CONFIG_URL): Promise<
   const sim = await simulateWithContext(ep, input, simCtx);
   const guardCheck = values['check-guard'] === true
     ? await checkGuard(ep, input.safe, input) : undefined;
-  const batchPinpoint = !sim.success && values['pinpoint-batch'] === true
-    ? await pinpointBatch(ep, input.safe, input, input.chain, { simCtx }) : undefined;
-  const diff = sim.success && values.diff === true
-    ? await simulateDiff(ep, input.safe, input) : undefined;
+  const batchPinpoint = values['pinpoint-batch'] === true
+    ? await pinpointFailure(ep, input, sim, simCtx) : undefined;
+  const diff = values.diff === true ? await diffSuccess(ep, input, sim) : undefined;
   return formatSimulateResult(input, ep, sim, { guardCheck, batchPinpoint, diff });
 }
 
@@ -338,10 +374,11 @@ export const SIMULATE: Command = {
     'check-guard': { type: 'boolean',
       description: 'Also call guard.checkTransaction(...) if a transaction guard is installed.' },
     'pinpoint-batch': { type: 'boolean',
-      description: 'When a MultiSend batch reverts, simulate each inner call to locate it.' },
+      description: 'When a MultiSend batch reverts, simulate each of its first ' +
+        `${PINPOINT_MAX} calls alone to locate the failing one.` },
     diff: { type: 'boolean',
-      description: 'Also run eth_simulateV1 to decode asset deltas, approvals, and Safe ' +
-        'governance events (falls back gracefully when unsupported).' },
+      description: 'When the call succeeds, also run eth_simulateV1 to decode asset deltas, ' +
+        'approvals, and Safe governance events (falls back gracefully when unsupported).' },
     'rpc-url': { type: 'string', description: 'The JSON-RPC URL (default: the public RPC ' +
       'of the chain in the Safe Config Service).' },
   },

@@ -552,36 +552,82 @@ test('a guard that denies the transaction decides the result', async () => {
   }
 });
 
+const MS_ABI = parseAbi(['function multiSend(bytes transactions)']);
+const pack = (op: 0 | 1, to: Address, value: bigint, data: Hex) =>
+  concat([toHex(op, { size: 1 }), to, toHex(value, { size: 32 }),
+    toHex(size(data), { size: 32 }), data]);
+const batchOf = (calls: Hex[]) => encodeFunctionData({ abi: MS_ABI, functionName: 'multiSend',
+  args: [concat(calls)] });
+
+test('--pinpoint-batch names the calls past PINPOINT_MAX that it did not simulate', async () => {
+  const answers = () => [ok('0xaa36a7'), ok('0x60'), version('1.4.1'), ok(slot(SAFE_L2_1_4_1)),
+    ok('0x60'), ok('0x60'), reverted(S6)]; // Then world.simulation: each call alone succeeds.
+  const cases: [number, string[]][] = [[25, []],
+    [26, ['  call 26 was not simulated (PINPOINT_MAX = 25)']],
+    [30, ['  calls 26 to 30 were not simulated (PINPOINT_MAX = 25)']]];
+  for (const [callCount, cut] of cases) {
+    // Only call 30 is the failing one, so nothing that was simulated shows a revert.
+    const flags: Flags = { to: MSCO_1_5_0, delegatecall: true, 'pinpoint-batch': true,
+      data: batchOf(Array.from({ length: callCount }, (_, i) =>
+        pack(0, EOA, 0n, i === 29 ? '0xdeadbeef' : '0x'))) };
+    [queue, hits] = [answers(), []];
+    const { code, lines } = await sim(flags);
+    assert.equal(code, 0);
+    assert.equal(hits.filter(isSimulation).length, 26);
+    assert.equal(lines.filter((l) => /^  call \d+ \(.*: ok /.test(l)).length, 25);
+    assert.deepEqual(lines.filter((l) => l.includes('not simulated')), cut);
+    assert.ok(lines.some((l) => l.includes('Each call is simulated alone on the current state')));
+    queue = answers();
+    const { batchPinpoint } = (await json(flags)).data;
+    assert.deepEqual([batchPinpoint.status, batchPinpoint.callCount, batchPinpoint.simulatedCount,
+      batchPinpoint.steps.length], ['simulated', callCount, 25, 25]);
+  }
+});
+
+test('an extra that was asked for and did not run says why, in text and JSON', async () => {
+  const breakdown = 'Batch call breakdown';
+  const cases: [Hex, Flags, 'diff' | 'batchPinpoint', string, string][] = [
+    [S2, { diff: true }, 'diff', 'Simulated effects (eth_simulateV1)',
+      'the inner call reverts, so it has no effects'],
+    [S1, { 'pinpoint-batch': true }, 'batchPinpoint', breakdown,
+      'the inner call succeeds, so there is no failing call to find'],
+    [S2, { 'pinpoint-batch': true }, 'batchPinpoint', breakdown,
+      'the transaction is not a delegatecall to a MultiSend'],
+    [S2, { 'pinpoint-batch': true, delegatecall: true }, 'batchPinpoint', breakdown,
+      `${EOA} is not an official MultiSend on sep`],
+    [S2, { 'pinpoint-batch': true, delegatecall: true, to: MSCO_1_5_0, data: '0x12345678' },
+      'batchPinpoint', breakdown, 'the batch does not decode: the calldata starts with ' +
+      '0x12345678, not the multiSend(bytes) selector 0x8d80ff0a']];
+  for (const [simulation, flags, field, label, reason] of cases) {
+    world.simulation = reverted(simulation);
+    const { code, lines } = await sim(flags);
+    assert.equal(code, 0);
+    assert.ok(lines.includes(`${label}: skipped: ${reason}.`), lines.join('\n'));
+    assert.deepEqual((await json(flags)).data[field], { status: 'skipped', reason });
+  }
+});
+
 test('pinpointBatch locates reverting inner call, rejects MultiSendCallOnly delegatecall, reuses ctx',
   async () => {
     const ep = endpoint(`${origin}/rpc`);
     assert.ok(ep !== null);
-    const MS_ABI = parseAbi(['function multiSend(bytes transactions)']);
-    const pack = (op: 0 | 1, to: Address, value: bigint, data: Hex) =>
-      concat([toHex(op, { size: 1 }), to, toHex(value, { size: 32 }),
-        toHex(size(data), { size: 32 }), data]);
-    const batchData = encodeFunctionData({
-      abi: MS_ABI, functionName: 'multiSend',
-      args: [concat([pack(0, EOA, 0n, '0x'), pack(1, zeroAddress, 0n, '0x1234')])],
-    });
+    const batchData = batchOf([pack(0, EOA, 0n, '0x'), pack(1, zeroAddress, 0n, '0x1234')]);
 
-    // Non-batch or bad calldata returns []
-    assert.deepEqual(await pinpointBatch(ep, SAFE, { to: EOA, value: 0n, data: '0x',
-      operation: 0 }, 'sep'), []);
-    assert.deepEqual(await pinpointBatch(ep, SAFE, { to: MSCO_1_5_0 as Address, value: 0n,
-      data: '0x1234', operation: 1 }, 'sep'), []);
-    // Official zkSync MultiSendCallOnly is not deployed on Sepolia -> ignored
-    assert.deepEqual(await pinpointBatch(ep, SAFE, {
-      to: '0x0408EF011960d02349d50286D20531229BCef773', value: 0n, data: batchData, operation: 1,
-    }, 'sep'), []);
+    // An official zkSync MultiSendCallOnly that is not deployed on Sepolia is no batch there.
+    const zkOnly = '0x0408EF011960d02349d50286D20531229BCef773';
+    assert.deepEqual(await pinpointBatch(ep, SAFE, { to: zkOnly, value: 0n, data: batchData,
+      operation: 1 }, 'sep'),
+    { status: 'skipped', reason: `${zkOnly} is not an official MultiSend on sep` });
 
     // MultiSendCallOnly 1.5.0: call 1 succeeds, call 2 (op=1, to=zeroAddress -> SAFE) rejected
     const ctx = await resolveSafeSimContext(ep, SAFE, 'sep');
     hits = [];
-    const steps = await pinpointBatch(ep, SAFE, {
+    const pinpoint = await pinpointBatch(ep, SAFE, {
       to: MSCO_1_5_0 as Address, value: 0n, data: batchData, operation: 1,
     }, 'sep', { simCtx: ctx });
-    assert.equal(steps.length, 2);
+    assert.ok(pinpoint.status === 'simulated');
+    const { steps, callCount, simulatedCount } = pinpoint;
+    assert.deepEqual([steps.length, callCount, simulatedCount], [2, 2, 2]);
     assert.equal(steps[0]?.success, true);
     assert.equal(steps[1]?.to, SAFE);
     assert.equal(steps[1]?.success, false);
@@ -590,10 +636,7 @@ test('pinpointBatch locates reverting inner call, rejects MultiSendCallOnly dele
     assert.equal(hits.filter((h) => h.method === 'eth_getStorageAt').length, 0);
 
     // CLI --pinpoint-batch on reverted batch renders breakdown lines
-    const batchOkThenFail = encodeFunctionData({
-      abi: MS_ABI, functionName: 'multiSend',
-      args: [concat([pack(0, EOA, 0n, '0x'), pack(0, EOA, 1n, '0x')])],
-    });
+    const batchOkThenFail = batchOf([pack(0, EOA, 0n, '0x'), pack(0, EOA, 1n, '0x')]);
     queue = [
       ok('0xaa36a7'), ok('0x60'), version('1.4.1'), ok(slot(SAFE_L2_1_4_1)), ok('0x60'),
       ok('0x60'), reverted(S6),
