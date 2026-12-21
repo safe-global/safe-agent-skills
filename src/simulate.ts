@@ -319,9 +319,8 @@ function formatSimulateResult(
   input: Input, ep: RpcEndpoint, sim: Simulation, extras: SimulateExtras,
 ): Result {
   const { guardCheck, batchPinpoint, diff } = extras;
-  // The inner call succeeds and no guard that was checked denies it; without --check-guard an
-  // installed guard is not taken into account.
-  const executable = sim.success && guardCheck?.allowed !== false;
+  // null is unknown: without --check-guard, a guard of the Safe can still deny the transaction.
+  const executable = sim.success ? guardCheck?.allowed ?? null : false;
   return {
     data: { chain: input.chain, chainId: input.chainId, safe: input.safe, version: sim.version,
       rpcHost: ep.host, accessor: sim.accessor, targetHasCode: sim.targetHasCode,

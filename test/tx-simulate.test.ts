@@ -377,7 +377,7 @@ test('without --rpc-url: publicRpcUri of the Safe Config Service, never rpcUri',
   configs[CONFIG_PATH] = config(good);
   assert.deepEqual((await simulate(values, origin)).data, { chain: 'sep', chainId: 11155111,
     safe: SAFE, version: '1.4.1', rpcHost: host, accessor: ACCESSORS[0], targetHasCode: false,
-    executable: true, success: true, estimate: 3365n, revert: null });
+    executable: null, success: true, estimate: 3365n, revert: null });
   assert.deepEqual(hits.map((h) => h.path), [CONFIG_PATH, ...Array(7).fill(rpcPath)]);
   assert.equal(hits[0]?.headers['user-agent'], UA);
   const failures: [Reply | undefined, string][] = [[undefined, 'HTTP 404'],
