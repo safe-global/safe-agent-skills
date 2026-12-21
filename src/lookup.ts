@@ -7,10 +7,10 @@ import type { Flavour } from './deployments.ts';
 import { CliError } from './errors.ts';
 import { apiKey, call, failure } from './http.ts';
 import { brokenOwnerRule } from './owner.ts';
-import { isObject, quote } from './lib.ts';
+import { QUANTITY_RE, isHex, isObject, quote } from './lib.ts';
 import { configChains, rpc, rpcBatch } from './rpc.ts';
 import type { RpcAnswer, RpcEndpoint } from './rpc.ts';
-import { QUANTITY_RE, VERSION_RE, isHex, resultOf } from './simulate.ts';
+import { resultOf, versionParts } from './safe-read.ts';
 
 export { GUARD_SLOT, SENTINEL } from './deployments.ts';
 
@@ -95,8 +95,7 @@ async function must<T>(r: Reader, name: Name, decode: (data: Hex) => T, call?: H
 
 /** Safe 1.1.0 added getModulesPaginated(); a version that does not parse counts as 1.1. */
 function paginated(version: string): boolean {
-  const match = VERSION_RE.exec(version);
-  const [major, minor] = [Number(match?.[1] ?? 1), Number(match?.[2] ?? 1)];
+  const [major, minor] = versionParts(version) ?? [1, 1];
   return major > 1 || (major === 1 && minor >= 1);
 }
 
