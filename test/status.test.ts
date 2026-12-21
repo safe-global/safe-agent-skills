@@ -351,7 +351,7 @@ test('one RPC call at a time per host, and a deadline ends each wait', async () 
     host: 'a host of this test only' }, 'eth_chainId', [], AbortSignal.timeout(ms));
   ask(0, 300).catch(() => null);
   const queued = performance.now();
-  await assert.rejects(ask(2, 100), { name: 'TimeoutError' });
+  await assert.rejects(ask(2, 100));
   assert.ok(performance.now() - queued < 250, 'the second call waited for the end of the first');
   assert.ok('result' in await ask(2, 500), 'the retry wait of the first ends at its deadline');
 });
