@@ -130,11 +130,12 @@ such value.
   `proposer` (the owner who registered the delegate), `proposedVia` (`DELEGATE`), `proposedBy`
   (the delegate), `originName`, `notes`, `confirmations` (0), `confirmationsRequired` (the
   threshold of the Safe) and `summary`. It takes these values from the transaction that the
-  service returns. When the response holds no transaction, it reads the transaction back with
-  `GET /queue/api/v1/multisig-transactions/<safeTxHash>`. It prints a warning when the service
-  gives a `safeTxHash` that differs from the one it computed. Then it lists the proposals with
-  its nonce and prints a warning when there is more than one. Neither warning changes the exit
-  code (0).
+  service returns. When the response does not hold the transaction with the `safeTxHash` it
+  computed, it reads the transaction back with
+  `GET /queue/api/v1/multisig-transactions/<safeTxHash>`; it first prints a warning when the
+  response gives another `safeTxHash`. When the read-back fails, it prints no JSON line and exits
+  as below. Then it lists the proposals with its nonce and prints a warning when there is more
+  than one. Neither warning changes the exit code by itself.
 - When the service already holds a proposal with this `safeTxHash` (HTTP 409), the script reads
   it and prints the same JSON line with `mode` (`exists`), then
   `propose: already proposed; nothing new was stored.` on stderr. The `notes` in that line are
@@ -197,7 +198,8 @@ password, query or fragment in a URL is not shown.
 When the service stores the proposal but the read-back that follows fails, the script prints
 "proposed: the service stored the proposal, but the read-back failed", the `safeTxHash` and the
 read-back command. It exits 3 when the read-back got a 429, and 5 for every other failure (a
-4xx, a 5xx or a network error). Do not propose it again; run the command later.
+4xx, a 5xx, a network error, or a reply that is not the transaction with this `safeTxHash`). Do
+not propose it again; run the command later.
 
 A registration has no expiry: it is valid until someone removes it (register-delegate).
 

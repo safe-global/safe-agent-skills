@@ -10,6 +10,7 @@ import {
 import type {
   DelegateRow, DelegateStatus, NonceKind, Refusal, SafeTx, Summary,
 } from '../src/proposal.ts';
+import { escapeLine, escapeUnsafe } from '../src/escape.ts';
 import { addressArg, api, chainIdOf, isEntry, isObject, loadKey } from './lib.ts';
 
 export {
@@ -37,8 +38,9 @@ export function attribution(test: boolean) {
     declared: { channel: 'CLI', appName: name, appUrl: URL_ } };
 }
 
+/** The message can quote the service, so its control characters are escaped. */
 function die(message: string, code = 2): never {
-  process.stderr.write(`propose: ${message}\n`);
+  process.stderr.write(`propose: ${escapeUnsafe(message, false)}\n`);
   process.exit(code);
 }
 
@@ -112,10 +114,18 @@ function unknownOutcome(chain: string, hash: Hex): never {
     `${checkLines(chain, hash)}\n  200: it is proposed. 404: it is not; run propose.ts again.`, 5);
 }
 
-/** After a stored proposal every read-back failure exits 5, except a 429 (3). */
+/** The body when it is the transaction with this safeTxHash; else null. */
+function transactionOf(body: unknown, hash: Hex): Record<string, unknown> | null {
+  if (!isObject(body) || typeof body.safeTxHash !== 'string') return null;
+  return body.safeTxHash.toLowerCase() === hash.toLowerCase() ? body : null;
+}
+
+/** After a stored proposal every read-back failure exits 5, except a 429 (3). A reply that is not
+ * the transaction with this safeTxHash is a failure too: it does not show that it is stored. */
 function readBack(chain: string, hash: Hex): Record<string, unknown> {
   const back = api(chain, 'GET', `${MULTISIG}/${hash}`);
-  if (back.exit === 0 && isObject(back.body)) return back.body;
+  const stored = back.exit === 0 ? transactionOf(back.body, hash) : null;
+  if (stored !== null) return stored;
   die('proposed: the service stored the proposal, but the read-back failed. Do not propose ' +
     `it again.\n${checkLines(chain, hash)}`, back.exit === 3 ? 3 : 5);
 }
@@ -142,13 +152,19 @@ function report(mode: 'sent' | 'exists', t: Record<string, unknown>, r: Report) 
   const confirmations = Array.isArray(t.confirmations) ? t.confirmations.length : 0;
   console.log(JSON.stringify({ mode, safeTxHash: h, nonce, proposer, proposedVia, proposedBy,
     originName, notes, confirmations, confirmationsRequired: r.threshold, summary: r.summary }));
-  return h;
 }
 
-function warnHashMismatch(actual: unknown, expected: Hex) {
-  if (typeof actual === 'string' && actual.toLowerCase() === expected.toLowerCase()) return;
-  process.stderr.write(`propose: WARNING the service returned safeTxHash ${String(actual)}, not ` +
-    `${expected}. Check the proposal in Safe{Wallet} before anyone confirms it.\n`);
+/** The transaction in the reply to the POST. When the reply has none, or another one, the read by
+ * hash decides whether this proposal is stored. */
+function postedTransaction(chain: string, hash: Hex, body: unknown): Record<string, unknown> {
+  const posted = transactionOf(body, hash);
+  if (posted !== null) return posted;
+  if (isObject(body) && typeof body.safeTxHash === 'string') {
+    process.stderr.write('propose: WARNING the service returned safeTxHash ' +
+      `${escapeLine(body.safeTxHash)}, not ${hash}. Check the proposal in Safe{Wallet} before ` +
+      'anyone confirms it.\n');
+  }
+  return readBack(chain, hash);
 }
 
 let sentTarget: { chain: string; hash: Hex } | null = null;
@@ -165,10 +181,8 @@ function send(o: Options, t: Target, hash: Hex, request: Request, r: Report) {
   if (posted.exit === 5) unknownOutcome(o.chain, hash);
   if (posted.exit === 4) die(explainRefusal(posted.body, r.rows).message, 4);
   if (posted.exit !== 0) process.exit(posted.exit);
-  const body = isObject(posted.body) ? posted.body : null;
-  const h = report('sent', body?.safeTxHash ? body : readBack(o.chain, hash), r);
+  report('sent', postedTransaction(o.chain, hash, posted.body), r);
   process.stderr.write('propose: proposed. Owners confirm and execute it in Safe{Wallet}.\n');
-  warnHashMismatch(h, hash);
   warnSameNonce(t, r.nonce);
 }
 
@@ -235,8 +249,8 @@ async function main(argv: string[]) {
 function handleUncaught(error: unknown): never {
   const message = error instanceof Error ? error.message : String(error);
   if (sentTarget !== null) {
-    die(`the outcome is unknown: the proposal may be stored; do not send it again (${message}).\n` +
-      `${checkLines(sentTarget.chain, sentTarget.hash)}`, 5);
+    die('the outcome is unknown: the proposal may be stored; do not send it again ' +
+      `(${escapeLine(message)}).\n${checkLines(sentTarget.chain, sentTarget.hash)}`, 5);
   }
   die(message, 2);
 }

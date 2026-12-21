@@ -324,9 +324,8 @@ test('the summary names both self-hosted services and every nonce variant', asyn
 });
 
 test('the service lines show the hosts, never the credentials or query of the URLs', async () => {
-  const line = (await run('propose.ts', DRY_RUN, AS_DELEGATE)).stderr
-    .match(/Transaction Service: (\S+)/)![1];
-  const host = new URL(line).host;
+  const { stderr } = await run('propose.ts', DRY_RUN, AS_DELEGATE);
+  const { host } = new URL(/Transaction Service: (\S+)/.exec(stderr)?.[1] ?? '');
   // safe-api.sh appends each path to the URL, so a fragment would cut it off; unit tests cover it.
   const env = { SAFE_TX_SERVICE_URL: `http://txuser:T5ECRET@${host}/?token=T0KEN`,
     SAFE_QUEUE_SERVICE_URL: `http://quser:Q5ECRET@${host}/queue?token=Q0KEN` };
@@ -360,26 +359,63 @@ test('a self-hosted run with only one of the two service URLs stops before any P
     assert.equal(posts().length, 0);
   });
 
-test('the returned hash is compared, and the same-nonce check uses the local nonce',
+test('another safeTxHash in the reply to the POST warns, and the read-back decides', async () => {
+  const other = `0x${'ee'.repeat(32)}`;
+  routes.set(`POST ${MULTISIG}`, { status: 201, body: { safeTxHash: other, confirmations: [] } });
+  const lost = await run('propose.ts', PROPOSE, AS_DELEGATE);
+  assert.equal(lost.code, 5, lost.stderr);
+  assert.equal(lost.stdout, '');
+  const warning = `propose: WARNING the service returned safeTxHash ${other}, not ${postedHash()}.`;
+  assert.ok(lost.stderr.includes(warning), lost.stderr);
+  assert.match(lost.stderr, /read-back failed\. Do not propose it again/);
+
+  storeProposals();
+  clearSeen();
+  const found = await run('propose.ts', PROPOSE, AS_DELEGATE);
+  assert.equal(found.code, 0, found.stderr);
+  assert.ok(found.stderr.includes(warning), found.stderr);
+  const { mode, safeTxHash } = JSON.parse(found.stdout);
+  assert.deepEqual([mode, safeTxHash], ['sent', postedHash()]);
+});
+
+test('the returned hash matches in any case, and the same-nonce check uses the local nonce',
   async () => {
-    const other = `0x${'ee'.repeat(32)}`;
-    routes.set(`POST ${MULTISIG}`, { status: 201, body: { safeTxHash: other, nonce: '99',
-      confirmations: [] } });
-    routes.set(AT_NONCE_5, { status: 200, body: { count: 2, results: [] } });
-    const r = await run('propose.ts', PROPOSE, AS_DELEGATE);
-    assert.equal(r.code, 0, r.stderr);
-    assert.ok(r.stderr.includes(`propose: WARNING the service returned safeTxHash ${other}, ` +
-      `not ${postedHash()}.`), r.stderr);
-    assert.match(r.stderr, /WARNING 2 proposals have nonce 5; only one can execute/);
-    assert.ok(!seen.some((s) => s.url.includes('nonce=99')));
-    routes.delete(`POST ${MULTISIG}`);
-    routes.set(`POST ${MULTISIG}`, (request) => ({ status: 201, body: stored(request.body) }));
-    routes.set(AT_NONCE_5, { status: 200, body: { count: 1, results: [] } });
-    clearSeen();
-    const same = await run('propose.ts', PROPOSE, AS_DELEGATE);
-    assert.equal(same.code, 0, same.stderr);
-    assert.doesNotMatch(same.stderr, /WARNING/);
+    const upper = (hash: Hex) => `0x${hash.slice(2).toUpperCase()}`;
+    const created: Route = (request) => {
+      const tx = stored(request.body);
+      return { status: 201, body: { ...tx, safeTxHash: upper(tx.safeTxHash), nonce: '99' } };
+    };
+    const readBack: Route = () => {
+      const tx = stored(posts()[0].body);
+      return { status: 200, body: { ...tx, safeTxHash: upper(tx.safeTxHash), nonce: '99' } };
+    };
+    for (const post of [created, { status: 201 }, { status: 409 }]) {
+      routes.set(`POST ${MULTISIG}`, post);
+      routes.set('GET *', readBack);
+      routes.set(AT_NONCE_5, { status: 200, body: { count: 2, results: [] } });
+      clearSeen();
+      const r = await run('propose.ts', PROPOSE, AS_DELEGATE);
+      assert.equal(r.code, 0, r.stderr);
+      assert.equal(JSON.parse(r.stdout).safeTxHash, upper(postedHash()));
+      assert.doesNotMatch(r.stderr, /WARNING the service returned/);
+      assert.match(r.stderr, /WARNING 2 proposals have nonce 5; only one can execute/);
+      assert.ok(!seen.some((s) => s.url.includes('nonce=99')));
+    }
   });
+
+test('control and format characters from the service are escaped on stderr', async () => {
+  const text = 'a\u202eb\u009bc\npropose: proposed.';
+  routes.set(`POST ${MULTISIG}`, { status: 422, body: { detail: text } });
+  const refused = await run('propose.ts', PROPOSE, AS_DELEGATE);
+  assert.equal(refused.code, 4, refused.stderr);
+  assert.ok(refused.stderr.includes(
+    'refused the proposal: {"detail":"a\\u202eb\\x9bc\\npropose: proposed."}'), refused.stderr);
+  routes.set(`POST ${MULTISIG}`, { status: 201, body: { safeTxHash: text } });
+  const other = await run('propose.ts', PROPOSE, AS_DELEGATE);
+  assert.equal(other.code, 5, other.stderr);
+  assert.ok(other.stderr.includes(
+    'returned safeTxHash a\\u202eb\\x9bc\\npropose: proposed., not 0x'), other.stderr);
+});
 
 test('a key file only its owner can read proposes as the delegate; others are refused',
   async () => {
@@ -494,7 +530,7 @@ test('the checks of a sending run come in order: hash, then registration', async
   for (const [args, message, code] of cases) {
     const r = await run('propose.ts', args, AS_DELEGATE);
     assert.equal(r.code, code, r.stderr);
-    assert.match(r.stderr.split('\n').at(-2)!, message);
+    assert.match(r.stderr.split('\n').at(-2) ?? '', message);
   }
   assert.equal(posts().length, 0);
 });
@@ -510,7 +546,8 @@ test('the dry run names the flag of the sending run, and it sends it', async () 
     `--expect-hash ${output.safeTxHash}\npropose: dry run only; nothing was signed or sent.\n`),
   dry.stderr);
   assert.equal(posts().length, 0);
-  const flags = /with (--expect-hash \S+)$/m.exec(dry.stderr)![1].split(' ');
+  const flags = /with (--expect-hash \S+)$/m.exec(dry.stderr)?.[1].split(' ') ?? [];
+  assert.equal(flags.length, 2, dry.stderr);
   const r = await run('propose.ts', [...PROPOSE, ...flags], AS_DELEGATE);
   assert.equal(r.code, 0, r.stderr);
   assert.equal(postedHash(), output.safeTxHash);
@@ -547,9 +584,16 @@ test('a rejection at a pending nonce is sent without any extra option, and says 
     assert.ok(!r.stderr.includes('WARNING operation'), r.stderr);
   });
 
-test('a stored proposal with empty or non-object 200 read-back exits 5 and warns not to resend',
+test('a 200 read-back without the proposed transaction exits 5 and warns not to resend',
   async () => {
+    const other: Route = () =>
+      ({ status: 200, body: { ...stored(posts()[0].body), safeTxHash: `0x${'ee'.repeat(32)}` } });
     const cases: [string, Route, Route][] = [
+      ['201 empty + GET {}', { status: 201 }, { status: 200, body: {} }],
+      ['409 + GET {}', { status: 409 }, { status: 200, body: {} }],
+      ['201 empty + GET another hash', { status: 201 }, other],
+      ['409 + GET another hash', { status: 409 }, other],
+      ['409 + GET a number as hash', { status: 409 }, { status: 200, body: { safeTxHash: 1 } }],
       ['201 empty + GET 200 empty', { status: 201 }, { status: 200 }],
       ['409 + GET 200 empty', { status: 409 }, { status: 200 }],
       ['201 empty + GET 200 array', { status: 201 }, { status: 200, body: [] }],
