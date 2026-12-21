@@ -283,6 +283,41 @@ test('viaApi and lookup fallback handle valid payload, 404 indexed/unserved, and
       const badAddr = await viaApi(SAFE, 'sep', AbortSignal.timeout(5000));
       assert.ok(badAddr.status === 'error' && badAddr.error.includes('no valid address'));
 
+      // Null version (custom/unrecognized singleton) -> distinct message from malformed version
+      safeResp = () => new Response(JSON.stringify({
+        address: SAFE, version: null, masterCopy: SINGLETON,
+        owners: [OWNER], threshold: 1, nonce: '0', guard: zeroAddress, modules: [],
+      }), { status: 200, headers: AUTH_HEADERS });
+      const nullVer = await viaApi(SAFE, 'sep', AbortSignal.timeout(5000));
+      assert.ok(nullVer.status === 'error' && /no readable version.*custom singleton/.test(nullVer.error));
+
+      safeResp = () => new Response(JSON.stringify({
+        address: SAFE, version: 123, masterCopy: SINGLETON,
+        owners: [OWNER], threshold: 1, nonce: '0', guard: zeroAddress, modules: [],
+      }), { status: 200, headers: AUTH_HEADERS });
+      const badVer = await viaApi(SAFE, 'sep', AbortSignal.timeout(5000));
+      assert.ok(badVer.status === 'error' && badVer.error.includes('no valid version'));
+
+      // HTTP 422 code 50 (upstream blockchain read failed) vs code 1 (generic 422)
+      safeResp = () => new Response(JSON.stringify({
+        code: 50, message: 'Cannot get Safe info from blockchain',
+      }), { status: 422, headers: AUTH_HEADERS });
+      const chainErr = await viaApi(SAFE, 'sep', AbortSignal.timeout(5000));
+      assert.ok(chainErr.status === 'error' && /blockchain.*HTTP 422 code 50/.test(chainErr.error));
+
+      safeResp = () => new Response(JSON.stringify({
+        code: 1, message: 'Checksum address validation failed',
+      }), { status: 422, headers: AUTH_HEADERS });
+      const checksumErr = await viaApi(SAFE, 'sep', AbortSignal.timeout(5000));
+      assert.ok(checksumErr.status === 'error' && /HTTP 422 after/.test(checksumErr.error));
+
+      // HTTP 451 (BannedSafeMixin) -> explicit legal-reasons message
+      safeResp = () => new Response(JSON.stringify({
+        detail: 'Safe is unavailable for legal reasons',
+      }), { status: 451, headers: AUTH_HEADERS });
+      const banned = await viaApi(SAFE, 'sep', AbortSignal.timeout(5000));
+      assert.ok(banned.status === 'error' && /Unavailable for legal reasons/.test(banned.error));
+
       // Corrupted API body listing SAFE itself as an owner -> rejected by checked() (GS203)
       safeResp = () => new Response(JSON.stringify({
         address: SAFE, version: '1.4.1', masterCopy: SINGLETON,

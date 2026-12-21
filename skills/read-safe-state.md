@@ -51,9 +51,11 @@ such value.
 scripts/safe-api.sh sep GET "/api/v1/safes/$SAFE/"
 ```
 
-The fields are `address`, `nonce` (a string), `threshold`, `owners`, `modules`,
-`fallbackHandler`, `guard` and `version`. HTTP 404 means that the service does not know this
-Safe on this chain: check the chain slug.
+The fields are `address`, `nonce` (a string), `threshold`, `owners`, `masterCopy`, `modules`,
+`fallbackHandler`, `guard`, `moduleGuard` and `version` (`null` for an unrecognized singleton).
+HTTP 404 means that the service does not know this Safe on this chain: check the chain slug.
+HTTP 451 means the Safe is unavailable for legal reasons. HTTP 422 with `"code": 50` means the
+service could not read the Safe from the blockchain.
 
 ## Balances
 
@@ -131,7 +133,8 @@ scripts/safe-api.sh sep GET \
 scripts/safe-api.sh sep GET "/api/v2/owners/$OWNER/safes/"
 ```
 
-The page lists the Safes with `address`, `owners`, `threshold` and `nonce`.
+The page lists the Safes with `address`, `owners`, `threshold`, `nonce` (a number), `masterCopy`,
+`fallbackHandler`, `enabledModules`, and `guard` / `moduleGuard` (`null` when unset).
 
 ## Several Safes in one call
 

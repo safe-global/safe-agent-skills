@@ -401,6 +401,8 @@ const BY_STATUS: Partial<Record<number, Rule>> = {
   401: KEY_OR_CHAIN,
   403: KEY_OR_CHAIN,
   404: { code: 'rejected', hint: 'Not found: unknown address, chain slug or selector.' },
+  451: { code: 'rejected',
+    hint: 'Unavailable for legal reasons (the Safe is blocked by the service).' },
 };
 const BY_CLASS: Partial<Record<number, Rule>> = {
   3: { code: 'rejected', hint: 'Redirected: check the trailing slash (Transaction Service ' +

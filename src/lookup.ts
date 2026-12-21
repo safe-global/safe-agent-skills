@@ -250,6 +250,10 @@ function wholeOf(value: unknown, name: string): bigint {
 function apiSafe(body: unknown, safe: Address): State {
   const b: Record<string, unknown> = isObject(body) ? body : {};
   if (addressOf(b.address, 'address') !== safe) throw invalid('address');
+  if (b.version === null) {
+    throw new CliError('server_error',
+      'Safe has no readable version in the API answer (custom singleton)');
+  }
   if (typeof b.version !== 'string') throw invalid('version');
   const guard = addressOf(b.guard, 'guard');
   return checked({ status: 'deployed', block: null, version: b.version.replace(BUILD_RE, ''),
@@ -273,6 +277,12 @@ export async function viaApi(safe: Address, chain: string,
   try {
     const reply = await call(chain, 'GET', `/api/v1/safes/${safe}/`, undefined, deadline);
     if (reply.status === 404) return { status: 'error', error: await unindexed(chain, deadline) };
+    if (reply.status === 422 && isObject(reply.body) && reply.body.code === 50) {
+      return {
+        status: 'error',
+        error: 'the service could not read Safe info from the blockchain (HTTP 422 code 50)',
+      };
+    }
     const failed = failure(reply);
     if (failed !== null) throw failed;
     return apiSafe(reply.body, safe);
