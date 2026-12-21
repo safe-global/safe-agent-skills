@@ -18,11 +18,13 @@ type ReadRegularOptions = {
   rejectOpenToOthers?: boolean;
 };
 
+/** What tells the file at a path from another one, or from another version of it. */
+export type FileMeta = { mtimeMs: number; ino: number; size: number };
+
 type ReadRegularResult = {
   text: string;
   mode: number;
-  mtimeMs: number;
-  size: number;
+  meta: FileMeta;
 };
 
 export type ReadRegularFailure =
@@ -80,10 +82,29 @@ export function readRegularFileSync(path: string, opts: ReadRegularOptions): Rea
     const text = readFileSync(fd, 'utf8');
     return {
       ok: true,
-      value: { text, mode: stat.mode & 0o777, mtimeMs: stat.mtimeMs, size: stat.size },
+      value: {
+        text,
+        mode: stat.mode & 0o777,
+        meta: { mtimeMs: stat.mtimeMs, ino: stat.ino, size: stat.size },
+      },
     };
   } finally {
     closeSync(fd);
+  }
+}
+
+/**
+ * True while the path still holds the regular file that meta describes, closed to other users.
+ * A cache of the file is good only then. False for a missing or unreadable path too: the next
+ * read says why.
+ */
+export function isSameRegularFile(path: string, meta: FileMeta): boolean {
+  try {
+    const stat = lstatSync(path);
+    return stat.isFile() && (stat.mode & OPEN_TO_OTHERS) === 0 &&
+      stat.mtimeMs === meta.mtimeMs && stat.ino === meta.ino && stat.size === meta.size;
+  } catch {
+    return false;
   }
 }
 

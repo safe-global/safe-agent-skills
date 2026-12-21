@@ -1,4 +1,6 @@
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, utimesSync, writeFileSync,
+} from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -115,6 +117,77 @@ test('auth pointer persistence rejects extra keys and chmod 644 permission regre
     assert.equal(authSourceInfo(), null);
   });
 });
+
+// utimesSync can set a whole millisecond exactly, so that a cached mtime still matches.
+const MTIME = new Date(1_700_000_000_000);
+function savePointerAtMtime(): string {
+  const path = saveAuthPointer({ backend: 'keychain', account: 'cache-test' });
+  utimesSync(path, MTIME, MTIME);
+  return path;
+}
+
+test('readStoredApiKey reads the vault once for an unchanged auth.json', async () => {
+  await withTempHome(() => {
+    savePointerAtMtime();
+    let reads = 0;
+    const exec = () => { reads += 1; return `key_${reads}\n`; };
+    assert.equal(readStoredApiKey(exec, 'darwin'), 'key_1');
+    assert.equal(readStoredApiKey(exec, 'darwin'), 'key_1');
+    assert.equal(reads, 1);
+  });
+});
+
+test('readStoredApiKey does not cache when auth.json opens to others during the vault read',
+  async () => {
+    await withTempHome(() => {
+      const path = savePointerAtMtime();
+      let reads = 0;
+      const exec = () => {
+        reads += 1;
+        if (reads === 1) chmodSync(path, 0o644);
+        return `key_${reads}\n`;
+      };
+      assert.equal(readStoredApiKey(exec, 'darwin'), 'key_1');
+      // chmod keeps the mtime, so a cached key would be served again from here on.
+      chmodSync(path, 0o600);
+      assert.equal(readStoredApiKey(exec, 'darwin'), 'key_2');
+      assert.equal(readStoredApiKey(exec, 'darwin'), 'key_2');
+    });
+  });
+
+test('readStoredApiKey refuses an auth.json that opened to others after it was cached', async () => {
+  await withTempHome(() => {
+    const path = savePointerAtMtime();
+    assert.equal(readStoredApiKey(() => 'key_1\n', 'darwin'), 'key_1');
+    chmodSync(path, 0o644);
+    assert.throws(() => readStoredApiKey(() => 'key_2\n', 'darwin'), /is open to other users/);
+  });
+});
+
+test('readStoredApiKey does not serve a key after auth.json was replaced by an identical file',
+  async () => {
+    for (const during of [true, false]) {
+      await withTempHome(() => {
+        const path = savePointerAtMtime();
+        const replace = () => {
+          const swap = `${path}.swap`;
+          writeFileSync(swap, readFileSync(path), { mode: 0o600 });
+          utimesSync(swap, MTIME, MTIME);
+          renameSync(swap, path);
+        };
+        let reads = 0;
+        const exec = () => {
+          reads += 1;
+          if (during && reads === 1) replace();
+          return `key_${reads}\n`;
+        };
+        assert.equal(readStoredApiKey(exec, 'darwin'), 'key_1');
+        if (!during) replace();
+        assert.equal(readStoredApiKey(exec, 'darwin'), 'key_2',
+          during ? 'replaced during the vault read' : 'replaced after it');
+      });
+    }
+  });
 
 test('verifyAndStoreApiKey persists to config, keychain, and 1Password and strips plaintext',
   async () => {
