@@ -391,9 +391,8 @@ function diffSafeSnapshots(before: SafeSnapshot, after: SafeSnapshot): {
   if (before.threshold !== null && after.threshold !== null) {
     if (before.threshold !== after.threshold) changes.push({ kind: 'ChangedThreshold', threshold: after.threshold.toString() });
   } else { if (before.threshold !== null) changes.push({ kind: 'StateUnreadable', field: 'threshold' }); ok = false; }
-  if (before.modules && after.modules) {
+  if (before.modules && after.modules && before.modules.complete && after.modules.complete) {
     changes.push(...diffAddressSet(before.modules.list, after.modules.list, (module) => ({ kind: 'EnabledModule', module }), (module) => ({ kind: 'DisabledModule', module })));
-    if (!before.modules.complete || !after.modules.complete) ok = false;
   } else { if (before.modules) changes.push({ kind: 'StateUnreadable', field: 'modules' }); ok = false; }
   ok = diffSlotField(changes, 'guard', before.guard, after.guard, (guard) => ({ kind: 'ChangedGuard', guard })) && ok;
   ok = diffSlotField(changes, 'moduleGuard', before.moduleGuard, after.moduleGuard, (guard) => ({ kind: 'ChangedModuleGuard', guard })) && ok;
@@ -506,7 +505,8 @@ async function probeExtraBalances(
     const ans = await rpc(ep, 'eth_simulateV1', [req, blockTag], signal);
     if ('error' in ans) return;
     const block = extractSimBlock(ans.result, extra.length * 2 + 1);
-    if (block !== null) {
+    const targetCall = block?.calls[extra.length];
+    if (block !== null && targetCall !== undefined && callSucceeded(targetCall, tx.operation)) {
       collectBalanceDeltas(extra, block.calls.slice(0, extra.length),
         block.calls.slice(extra.length + 1), out);
     }

@@ -149,7 +149,8 @@ test('decodeSimLogs fails closed on log overflow and ignores malformed logs', ()
 type SimMode =
   | 'ok' | 'silent-gov' | 'spoofed-gov' | 'wxdai-deposit' | 'pass2-router' | 'state-broken'
   | 'truncated-logs' | 'insufficient-funds' | 'rpc-revert' | 'unsupported' | 'internal-err'
-  | 'delegate-false' | 'reverted' | 'unexpected' | 'nft-no-double';
+  | 'delegate-false' | 'reverted' | 'unexpected' | 'nft-no-double'
+  | 'pass2-reverted' | 'modules-truncated';
 type MockState = {
   owners: Address[]; threshold: bigint; modules: Address[]; nextModule: Address;
   singleton: Address; guard: Address; moduleGuard: Address; fallbackHandler: Address;
@@ -162,13 +163,9 @@ const okCall = (returnData: Hex) => ({ status: '0x1', returnData, gasUsed: '0x0'
 const failCall = () => ({ status: '0x0', returnData: '0x', gasUsed: '0x0', logs: [] });
 
 function baseState(): MockState {
-  return {
-    owners: [OTHER], threshold: 2n, modules: [], nextModule: SENTINEL,
-    singleton: SINGLETON, guard: zeroAddress, moduleGuard: zeroAddress,
-    fallbackHandler: zeroAddress,
-    balances: { [USDC.toLowerCase()]: 5_000_000n, [WXDAI.toLowerCase()]: 0n,
-      [NFT.toLowerCase()]: 1n },
-  };
+  return { owners: [OTHER], threshold: 2n, modules: [], nextModule: SENTINEL, singleton: SINGLETON,
+    guard: zeroAddress, moduleGuard: zeroAddress, fallbackHandler: zeroAddress,
+    balances: { [USDC.toLowerCase()]: 5_000_000n, [WXDAI.toLowerCase()]: 0n, [NFT.toLowerCase()]: 1n } };
 }
 
 function respondRead(call: { to: string; data: string }, st: MockState, isAfter: boolean) {
@@ -202,14 +199,11 @@ const RPC_MODE_ERRORS: Partial<Record<SimMode, Record<string, unknown>>> = {
 function applySimMode(afterSt: MockState): Record<string, unknown> {
   const res: Record<string, unknown> = { status: '0x1', returnData: word(1n), gasUsed: '0x9c40', logs: [] };
   if (simMode === 'ok') {
-    afterSt.balances[USDC.toLowerCase()] = 4_000_000n;
-    afterSt.guard = GUARD;
+    afterSt.balances[USDC.toLowerCase()] = 4_000_000n; afterSt.guard = GUARD;
     res.logs = [mkLog(USDC, 'Transfer(address,address,uint256)', [padAddr(SAFE), padAddr(OTHER)], word(1_000_000n))];
   } else if (simMode === 'silent-gov') {
     Object.assign(afterSt, { threshold: 1n, singleton: SINGLETON_NEW, owners: [SPENDER], modules: [MODULE], moduleGuard: GUARD, fallbackHandler: HANDLER });
-  } else if (simMode === 'spoofed-gov') {
-    res.logs = [mkLog(SAFE, 'AddedOwner(address)', [padAddr(SPENDER)], '0x')];
-  } else if (simMode === 'wxdai-deposit') {
+  } else if (simMode === 'spoofed-gov') { res.logs = [mkLog(SAFE, 'AddedOwner(address)', [padAddr(SPENDER)], '0x')]; } else if (simMode === 'wxdai-deposit') {
     afterSt.balances[WXDAI.toLowerCase()] = 10n ** 18n;
     res.logs = [
       mkLog(NATIVE_LOG, 'Transfer(address,address,uint256)', [padAddr(SAFE), padAddr(WXDAI)], word(10n ** 18n)),
@@ -218,6 +212,10 @@ function applySimMode(afterSt: MockState): Record<string, unknown> {
   } else if (simMode === 'pass2-router') {
     afterSt.balances[WXDAI.toLowerCase()] = 250n;
     res.logs = [mkLog(WXDAI, 'Deposit(address,uint256)', [padAddr(SAFE)], word(250n))];
+  } else if (simMode === 'pass2-reverted') {
+    res.logs = [mkLog(USDC, 'Transfer(address,address,uint256)', [padAddr(SAFE), padAddr(OTHER)], word(1_000_000n))];
+  } else if (simMode === 'modules-truncated') {
+    Object.assign(afterSt, { modules: [SPENDER], nextModule: OTHER });
   } else if (simMode === 'state-broken') { afterSt.brokenAfter = true; }
   else if (simMode === 'truncated-logs') {
     afterSt.threshold = 1n;
@@ -237,7 +235,9 @@ function handleSimulateV1(params: unknown[]): Record<string, unknown> {
   const calls = req.blockStateCalls[0]?.calls ?? [];
   const targetIdx = calls.findIndex((c) => c.from !== undefined);
   const [before, afterSt] = [baseState(), baseState()];
-  const targetRes = applySimMode(afterSt);
+  const isPass2 = simMode === 'pass2-reverted' && calls.length === 3;
+  if (simMode === 'modules-truncated') Object.assign(before, { modules: [MODULE], nextModule: OTHER });
+  const targetRes = isPass2 ? failCall() : applySimMode(afterSt);
   const out = calls.map((c, idx) =>
     idx === targetIdx ? targetRes : respondRead(c, idx < targetIdx ? before : afterSt, idx > targetIdx));
   return { result: [{ number: '0x10', calls: out }] };
@@ -246,18 +246,14 @@ function handleSimulateV1(params: unknown[]): Record<string, unknown> {
 function handleRpc(method: string, params: unknown[]): Record<string, unknown> {
   if (method === 'eth_chainId') return { result: toHex(11155111) };
   if (method === 'eth_getCode') return { result: '0x60' };
-  if (method === 'eth_getStorageAt') {
-    return { result: `0x${'0'.repeat(24)}${SINGLETON.slice(2).toLowerCase()}` };
-  }
+  if (method === 'eth_getStorageAt') return { result: `0x${'0'.repeat(24)}${SINGLETON.slice(2).toLowerCase()}` };
   if (method === 'eth_call') {
-    const { data } = params[0] as { data: string };
-    return data.startsWith('0xffa1ad74')
+    return (params[0] as { data: string }).data.startsWith('0xffa1ad74')
       ? { result: encodeAbiParameters(parseAbiParameters('string'), ['1.4.1']) }
       : { error: { code: 3, message: 'execution reverted', data: simAccessorOk() } };
   }
   return method === 'eth_simulateV1' ? handleSimulateV1(params) : { result: '0x' };
 }
-
 const server = createServer((req, res) => {
   let body = '';
   req.on('data', (c: Buffer) => { body += c.toString(); });
@@ -267,14 +263,8 @@ const server = createServer((req, res) => {
     res.end(JSON.stringify({ jsonrpc: '2.0', id, ...handleRpc(method, params) }));
   });
 });
-
-before(async () => {
-  await new Promise<void>((resolve) => { server.listen(0, '127.0.0.1', resolve); });
-  rpcUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-});
-after(async () => {
-  await new Promise<void>((resolve) => { server.close(() => { resolve(); }); });
-});
+before(async () => { await new Promise<void>((r) => { server.listen(0, '127.0.0.1', r); }); rpcUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`; });
+after(async () => { await new Promise<void>((r) => { server.close(() => { r(); }); }); });
 
 test('simulateDiff detects silent governance changes, ignores spoofed events, flags broken state', async () => {
   const ep = endpoint(rpcUrl);
@@ -301,6 +291,10 @@ test('simulateDiff detects silent governance changes, ignores spoofed events, fl
   const broken = await simulateDiff(ep, SAFE, { to: OTHER, value: 0n, data: '0x', operation: 1 });
   assert.ok(broken.supported && broken.status === 'success' && !broken.stateVerified);
   assert.ok(broken.governanceChanges.some((c) => c.kind === 'StateUnreadable' && c.field === 'singleton'));
+  simMode = 'modules-truncated';
+  const mt = await simulateDiff(ep, SAFE, { to: OTHER, value: 0n, data: '0x', operation: 0 });
+  assert.ok(mt.supported && mt.status === 'success' && !mt.stateVerified);
+  assert.deepEqual(mt.governanceChanges, [{ kind: 'StateUnreadable', field: 'modules' }]);
 });
 
 test('simulateDiff captures WXDAI balanceOf (Pass 1 & 2), skips NFT double-count, fails closed', async () => {
@@ -319,6 +313,10 @@ test('simulateDiff captures WXDAI balanceOf (Pass 1 & 2), skips NFT double-count
   const router = await simulateDiff(ep, SAFE, { to: OTHER, value: 0n, data: '0x', operation: 0 });
   assert.ok(router.supported && router.status === 'success');
   assert.deepEqual(router.assetDeltas, [{ asset: WXDAI, delta: '250', transfers: 0 }]);
+  simMode = 'pass2-reverted';
+  const p2rev = await simulateDiff(ep, SAFE, { to: OTHER, value: 0n, data: '0x', operation: 0 });
+  assert.ok(p2rev.supported && p2rev.status === 'success');
+  assert.deepEqual(p2rev.assetDeltas, [{ asset: USDC, delta: '-1000000', transfers: 1 }]);
   const packed = `0x00${WXDAI.slice(2)}${'0'.repeat(64)}${'0'.repeat(64)}` as Hex;
   const msData = encodeFunctionData({ abi: MULTISEND_ABI, functionName: 'multiSend', args: [packed] });
   simMode = 'wxdai-deposit';
