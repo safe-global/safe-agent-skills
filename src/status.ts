@@ -1,6 +1,7 @@
 import { hasAuthenticatedHeaders } from './auth-store.ts';
 import { parseChainSlugs } from './chains.ts';
 import type { Command, Result, Values } from './cli.ts';
+import { addressOption } from './command-input.ts';
 import { configPath } from './config.ts';
 import { CliError } from './errors.ts';
 import { apiKey, call, failure } from './http.ts';
@@ -8,7 +9,6 @@ import type { Reply } from './http.ts';
 import { lookup } from './lookup.ts';
 import type { ChainState } from './lookup.ts';
 import { quote } from './lib.ts';
-import { address } from './simulate.ts';
 
 /** The rate limit of the API key, from the X-RateLimit headers of one hosted API reply. */
 type Quota = { limit: number; remaining: number; resetInSeconds: number | null };
@@ -78,7 +78,7 @@ export function quotaLine(read: QuotaRead): string {
 
 /** Runs the command. Exit 5 only when every chain fails. */
 async function status(values: Values): Promise<Result> {
-  const safe = address(values, 'safe');
+  const safe = addressOption(values, 'safe');
   const slugs = typeof values.chains === 'string' ? parseChainSlugs(values.chains) : undefined;
   const chains = await lookup(safe, slugs);
   const errors = chains.flatMap((c) => (c.status === 'error' ? [`${c.chain}: ${c.error}`] : []));

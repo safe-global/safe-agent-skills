@@ -470,8 +470,8 @@ test('the quota from one hosted API call; the API key goes nowhere else', async 
 
 test('bad input is a usage error, and nothing is sent', async () => {
   const cases: [string[], string][] = [
-    [['--safe', '0x1234'], '--safe is not an address with a valid checksum: 0x1234'],
-    [['--safe', SAFE.replace('F', 'f')], '--safe is not an address with a valid checksum'],
+    [['--safe', '0x1234'], '--safe: 0x1234 is not a valid address'],
+    [['--safe', SAFE.replace('F', 'f')], `--safe: ${SAFE.replace('F', 'f')} is not a valid address`],
     [['--safe', SAFE, '--chains', 'sep,nope'], 'unknown chain slug: "nope"'],
     [['--safe', SAFE, '--chains', ''], 'unknown chain slug: ""'],
     [['--chains', 'sep'], 'missing required option: --safe']];
