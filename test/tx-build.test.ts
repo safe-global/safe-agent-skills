@@ -234,6 +234,18 @@ test('the Transaction Builder forms: no data, receive, unnamed inputs, missing v
     abi: parseAbi(['function f(string)']), functionName: 'f', args: [''] }));
 });
 
+test('a contractInputsValues key that fits no input is a usage error, not an empty string', () => {
+  const noInput = (key: string) => `${T0}.contractInputsValues."${key}": f has no input with ` +
+    'this name, nor an unnamed input with this index';
+  const [named, unnamed] = [p('string', undefined, 'memo'), p('string', undefined, '')];
+  const cases: [unknown[], string][] = [[[named], 'meno'], [[named], 'Memo'], [[named], '0'],
+    [[named, unnamed], '0'], [[unnamed], '1'], [[unnamed], ''], [[], 'memo']];
+  for (const [inputs, key] of cases) {
+    assert.throws(() => f(inputs, { [key]: 'x' }), { code: 'usage', message: noInput(key) });
+  }
+  assert.deepEqual(f([named, unnamed], { memo: 'x', 1: 'y' }).args?.map((a) => a.value), ['x', 'y']);
+});
+
 test('a malformed file is a usage error that names the transaction and the field', () => {
   const tx = (over: Tx) => batch([{ ...APPROVE_TX, ...over }]);
   const method = (over: Tx) => tx({ contractMethod: { ...APPROVE, ...over } });

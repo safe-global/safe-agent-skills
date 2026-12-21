@@ -108,6 +108,20 @@ function parseValues(raw: unknown, where: string): Map<string, string> {
   return values;
 }
 
+/** The key of an input in contractInputsValues: its name, or its index without one. */
+const inputKey = (input: Param, index: number) => input.name || String(index);
+
+/** A typo in a key would leave its input without a value, and a string without one encodes as
+ * the empty string. */
+function checkKeys(values: Map<string, string>, { name, inputs }: Method, where: string): void {
+  const known = new Set(inputs.map(inputKey));
+  for (const key of values.keys()) {
+    if (known.has(key)) continue;
+    throw usage(`${where}.${quote(key)}: ${name} has no input with this name, nor an unnamed ` +
+      'input with this index');
+  }
+}
+
 function parseBody(raw: Record<string, unknown>, at: string): Body {
   const [hasData, hasMethod] = [present(raw.data), present(raw.contractMethod)];
   if (hasData && hasMethod) throw usage(`${at}: both data and contractMethod; give one`);
@@ -116,8 +130,11 @@ function parseBody(raw: Record<string, unknown>, at: string): Body {
     return { data: raw.data };
   }
   if (!hasMethod) return { data: '0x' };
-  return { method: parseMethod(raw.contractMethod, `${at}.contractMethod`),
-    values: parseValues(raw.contractInputsValues, `${at}.contractInputsValues`) };
+  const method = parseMethod(raw.contractMethod, `${at}.contractMethod`);
+  const where = `${at}.contractInputsValues`;
+  const values = parseValues(raw.contractInputsValues, where);
+  checkKeys(values, method, where);
+  return { method, values };
 }
 
 function parseTx(raw: unknown, index: number): BatchTx {
@@ -280,7 +297,8 @@ function argValue(param: Param, text: string, path: string): unknown {
 
 /**
  * The call of one transaction: its data as given, or encoded from contractMethod and the
- * contractInputsValues, which are keyed by input name, or by index for an unnamed input.
+ * contractInputsValues. A string with no value is the empty string, as in the Transaction
+ * Builder.
  *
  * Throws:
  *   CliError 'usage' that names the transaction and the input of a value that does not fit.
@@ -290,7 +308,7 @@ export function encodeCall(tx: BatchTx): Call {
   if ('data' in tx) return { to, value, data: lowerHex(tx.data), method: null, args: null };
   const { name, inputs, payable } = tx.method;
   const args = inputs.map((p, j) => {
-    const key = p.name || String(j);
+    const key = inputKey(p, j);
     const path = `transactions[${tx.index}].contractInputsValues.${quote(key)}`;
     return { name: p.name, type: p.type, value: argValue(p, tx.values.get(key) ?? '', path) };
   });
