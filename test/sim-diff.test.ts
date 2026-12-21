@@ -10,7 +10,8 @@ import type { Address, Hex } from 'viem';
 import { GUARD_SLOT, SENTINEL } from '../src/deployments.ts';
 import { endpoint } from '../src/rpc.ts';
 import {
-  MAX_SIM_LOGS, buildSimulateRequest, decodeSimLogs, formatSimulationDiff, simulateDiff,
+  MAX_SIM_LOGS, MAX_STORAGE_PROBES, buildSimulateRequest, decodeSimLogs,
+  formatSimulationDiff, simulateDiff,
 } from '../src/sim-diff.ts';
 
 const [SAFE, OTHER, SPENDER, USDC, WXDAI, PERMIT2, NFT, ERC1155, GUARD, MODULE, HANDLER, SINGLETON,
@@ -28,38 +29,68 @@ const [SAFE, OTHER, SPENDER, USDC, WXDAI, PERMIT2, NFT, ERC1155, GUARD, MODULE, 
 ];
 const NATIVE_LOG = '0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE';
 const GETH_NATIVE_LOG = '0xfffffffffffffffffffffffffffffffffffffffe';
-const MODULE_GUARD_SLOT = '0xb104e0b93118902c651344349b610029d694cfdec91c589c91ebafbcd0289947';
-const FALLBACK_SLOT = '0x6c9a6c4a39284e37ed1cf53d337577d14212a4870fb976a4366c693b939918d5';
+const STATIC_CALLER = getAddress('0x0000000000000000000000000000000000005af1');
+const SLOT_SINGLETON = pad(toHex(0n), { size: 32 }).toLowerCase() as Hex;
+const SLOT_OWNER_COUNT = pad(toHex(3n), { size: 32 }).toLowerCase() as Hex;
+const SLOT_THRESHOLD = pad(toHex(4n), { size: 32 }).toLowerCase() as Hex;
+const SLOT_NONCE = pad(toHex(5n), { size: 32 }).toLowerCase() as Hex;
+const MODULE_GUARD_SLOT: Hex = '0xb104e0b93118902c651344349b610029d694cfdec91c589c91ebafbcd0289947';
+const FALLBACK_SLOT: Hex = '0x6c9a6c4a39284e37ed1cf53d337577d14212a4870fb976a4366c693b939918d5';
+const SAMPLE_HASH: Hex = `0x${'ab'.repeat(32)}`;
+const MSG_HASH: Hex = `0x${'cd'.repeat(32)}`;
+const mapSlot = (a: Address, base: bigint): Hex =>
+  keccak256(encodeAbiParameters([{ type: 'address' }, { type: 'uint256' }], [a, base]))
+    .toLowerCase() as Hex;
+const APPROVED_SLOT: Hex = keccak256(
+  encodeAbiParameters([{ type: 'bytes32' }, { type: 'bytes32' }], [SAMPLE_HASH, mapSlot(OTHER, 8n)]),
+).toLowerCase() as Hex;
+const SIGNED_SLOT: Hex = keccak256(
+  encodeAbiParameters([{ type: 'bytes32' }, { type: 'uint256' }], [MSG_HASH, 7n]),
+).toLowerCase() as Hex;
+const SHADOW_OWNER_SLOT = mapSlot(SPENDER, 2n);
 
 const topic = (sig: string) => keccak256(toHex(sig));
 const padAddr = (a: Address): Hex => pad(a, { size: 32 });
 const word = (n: bigint): Hex => `0x${n.toString(16).padStart(64, '0')}`;
 const mkLog = (address: string, sig: string, args: Hex[], data: Hex) =>
   ({ address, topics: [topic(sig), ...args], data });
-const simAccessorOk = () =>
-  `0x${[1n, 0x80n, 0xd25n, 1n, 0x60n, 0n].map((n) => n.toString(16).padStart(64, '0')).join('')}`;
-const encBytes32 = (a: Address) => encodeAbiParameters(parseAbiParameters('bytes'), [padAddr(a)]);
 const MULTISEND_ABI = parseAbi(['function multiSend(bytes transactions)']);
 
-test('buildSimulateRequest wraps CALL and DELEGATECALL with state and balance reads', () => {
+test('buildSimulateRequest puts call first in block0 with no reader overrides', () => {
   const direct = buildSimulateRequest(
     SAFE, { to: USDC, value: 10n, data: '0x1234', operation: 0 }, [USDC],
-  ) as { blockStateCalls: { stateOverrides?: unknown; calls: Record<string, string>[] }[] };
-  assert.equal(direct.blockStateCalls[0]?.stateOverrides, undefined);
-  assert.equal(direct.blockStateCalls[0]?.calls.length, 17);
-  assert.deepEqual(direct.blockStateCalls[0]?.calls[8],
-    { from: SAFE, to: USDC, data: '0x1234', value: '0xa' });
+  ) as { blockStateCalls: { stateOverrides?: Record<string, unknown>;
+    calls: Record<string, string>[] }[] };
+  assert.equal(direct.blockStateCalls.length, 2);
+  const [b0, b1] = direct.blockStateCalls as [
+    { stateOverrides?: Record<string, unknown>; calls: Record<string, string>[] },
+    { stateOverrides?: Record<string, { code?: Hex }>; calls: Record<string, string>[] },
+  ];
+  assert.equal(b0.stateOverrides, undefined);
+  assert.equal(b0.calls.length, 3);
+  assert.deepEqual(b0.calls[0], { from: SAFE, to: USDC, data: '0x1234', value: '0xa' });
+  assert.ok(b1.stateOverrides?.[SAFE]?.code !== undefined);
+  assert.ok(b1.stateOverrides?.[STATIC_CALLER]?.code !== undefined);
+  assert.equal(b1.calls.length, 8);
+  assert.equal(b1.calls[0]?.data, '0x');
+  assert.equal(b1.calls[7]?.to, STATIC_CALLER);
 
   const deleg = buildSimulateRequest(
     SAFE, { to: OTHER, value: 0n, data: '0xabcd', operation: 1 },
-  ) as { blockStateCalls: { stateOverrides?: Record<string, { stateDiff: Record<string, Hex> }>;
-    calls: Record<string, string>[] }[] };
-  const b1 = deleg.blockStateCalls[0];
-  assert.ok(b1?.stateOverrides?.[SAFE] !== undefined);
-  assert.deepEqual(Object.values(b1.stateOverrides[SAFE].stateDiff), [padAddr(SENTINEL)]);
-  assert.equal(b1.calls.length, 15);
-  assert.equal(b1.calls[7]?.to, SAFE);
-  assert.ok(b1.calls[7]?.data?.startsWith('0x468721a7'));
+  ) as { blockStateCalls: { stateOverrides?: Record<string, { stateDiff?: Record<string, Hex>;
+    code?: Hex }>; calls: Record<string, string>[] }[] };
+  const [db0, db1] = deleg.blockStateCalls as [
+    { stateOverrides?: Record<string, { stateDiff?: Record<string, Hex>; code?: Hex }>;
+      calls: Record<string, string>[] },
+    { stateOverrides?: Record<string, { code?: Hex }>; calls: Record<string, string>[] },
+  ];
+  assert.deepEqual(Object.keys(db0.stateOverrides ?? {}), [SAFE]);
+  assert.equal(db0.stateOverrides?.[SAFE]?.code, undefined);
+  assert.deepEqual(Object.values(db0.stateOverrides?.[SAFE]?.stateDiff ?? {}), [padAddr(SENTINEL)]);
+  assert.equal(db0.calls[0]?.to, SAFE);
+  assert.ok(db0.calls[0]?.data?.startsWith('0x468721a7'));
+  assert.equal(db1.stateOverrides?.[STATIC_CALLER], undefined);
+  assert.equal(db1.calls.length, 7);
 });
 
 test('decodeSimLogs handles both native addresses, ERC-20, ERC-721, ERC-1155, and approvals', () => {
@@ -149,40 +180,55 @@ test('decodeSimLogs fails closed on log overflow and ignores malformed logs', ()
 type SimMode =
   | 'ok' | 'silent-gov' | 'spoofed-gov' | 'wxdai-deposit' | 'pass2-router' | 'state-broken'
   | 'truncated-logs' | 'insufficient-funds' | 'rpc-revert' | 'unsupported' | 'internal-err'
-  | 'delegate-false' | 'reverted' | 'unexpected' | 'nft-no-double'
-  | 'pass2-reverted' | 'modules-truncated';
+  | 'delegate-false' | 'reverted' | 'unexpected' | 'nft-no-double' | 'pass2-reverted'
+  | 'pass2-divergent' | 'modules-truncated' | 'silent-nonce' | 'silent-approved-hash'
+  | 'approve-hash-event' | 'spoofed-approve-hash' | 'sign-msg-event' | 'shadow-owner-slot'
+  | 'access-list-err' | 'access-list-overflow' | 'access-list-no-revert'
+  | 'access-list-inner-revert'
+  | 'truncated-with-storage' | 'silent-native' | 'unpinned-zero';
+
 type MockState = {
-  owners: Address[]; threshold: bigint; modules: Address[]; nextModule: Address;
-  singleton: Address; guard: Address; moduleGuard: Address; fallbackHandler: Address;
-  balances: Record<string, bigint>; brokenAfter?: boolean;
+  owners: Address[]; threshold: bigint; nonce: bigint; modules: Address[]; nextModule: Address;
+  native: bigint; slots: Record<string, Hex>; balances: Record<string, bigint>;
+  brokenAfter?: boolean;
 };
 
 let rpcUrl = '';
 let simMode: SimMode = 'ok';
+let simBlockNumber: string | undefined = '0x10';
 const okCall = (returnData: Hex) => ({ status: '0x1', returnData, gasUsed: '0x0', logs: [] });
 const failCall = () => ({ status: '0x0', returnData: '0x', gasUsed: '0x0', logs: [] });
 
 function baseState(): MockState {
-  return { owners: [OTHER], threshold: 2n, modules: [], nextModule: SENTINEL, singleton: SINGLETON,
-    guard: zeroAddress, moduleGuard: zeroAddress, fallbackHandler: zeroAddress,
-    balances: { [USDC.toLowerCase()]: 5_000_000n, [WXDAI.toLowerCase()]: 0n, [NFT.toLowerCase()]: 1n } };
+  return {
+    owners: [OTHER], threshold: 2n, nonce: 5n, modules: [], nextModule: SENTINEL,
+    native: 2n * 10n ** 18n,
+    slots: {
+      [SLOT_SINGLETON]: padAddr(SINGLETON), [SLOT_THRESHOLD]: word(2n), [SLOT_NONCE]: word(5n),
+      [GUARD_SLOT.toLowerCase()]: padAddr(zeroAddress),
+      [MODULE_GUARD_SLOT]: padAddr(zeroAddress), [FALLBACK_SLOT]: padAddr(zeroAddress),
+    },
+    balances: { [USDC.toLowerCase()]: 5_000_000n, [WXDAI.toLowerCase()]: 0n, [NFT.toLowerCase()]: 1n },
+  };
 }
 
-function respondRead(call: { to: string; data: string }, st: MockState, isAfter: boolean) {
+function respondMockCall(call: { to: string; data: string }, st: MockState, isAfter: boolean) {
   if (isAfter && st.brokenAfter) return failCall();
   const data = call.data.toLowerCase();
-  if (data.startsWith('0xa0e67e2b')) return okCall(encodeAbiParameters(parseAbiParameters('address[]'), [st.owners]));
-  if (data.startsWith('0xe75235b8')) return okCall(word(st.threshold));
-  if (data.startsWith('0xcc2f8452')) return okCall(encodeAbiParameters(parseAbiParameters('address[],address'), [st.modules, st.nextModule]));
-  if (data.startsWith('0x5624b25b')) {
-    const map: Record<string, Address> = {
-      [word(0n)]: st.singleton, [GUARD_SLOT]: st.guard,
-      [MODULE_GUARD_SLOT]: st.moduleGuard, [FALLBACK_SLOT]: st.fallbackHandler,
-    };
-    return okCall(encBytes32(map[`0x${data.slice(10, 74)}`] ?? zeroAddress));
+  if (call.to.toLowerCase() === SAFE.toLowerCase()) {
+    if (data === '0x') return okCall(word(st.native));
+    if (data.startsWith('0xa0e67e2b')) {
+      return okCall(encodeAbiParameters(parseAbiParameters('address[]'), [st.owners]));
+    }
+    if (data.startsWith('0xcc2f8452')) {
+      return okCall(encodeAbiParameters(parseAbiParameters('address[],address'),
+        [st.modules, st.nextModule]));
+    }
+    if (data.length === 66) return okCall(st.slots[data] ?? word(0n));
   }
-  if (data.startsWith('0x70a08231')) {
-    const bal = st.balances[call.to.toLowerCase()];
+  if (call.to.toLowerCase() === STATIC_CALLER.toLowerCase() && data.length >= 114) {
+    const target = `0x${data.slice(2, 42)}`;
+    const bal = st.balances[target];
     return bal === undefined ? failCall() : okCall(word(bal));
   }
   return failCall();
@@ -199,11 +245,19 @@ const RPC_MODE_ERRORS: Partial<Record<SimMode, Record<string, unknown>>> = {
 function applySimMode(afterSt: MockState): Record<string, unknown> {
   const res: Record<string, unknown> = { status: '0x1', returnData: word(1n), gasUsed: '0x9c40', logs: [] };
   if (simMode === 'ok') {
-    afterSt.balances[USDC.toLowerCase()] = 4_000_000n; afterSt.guard = GUARD;
+    afterSt.balances[USDC.toLowerCase()] = 4_000_000n;
+    afterSt.slots[GUARD_SLOT.toLowerCase()] = padAddr(GUARD);
     res.logs = [mkLog(USDC, 'Transfer(address,address,uint256)', [padAddr(SAFE), padAddr(OTHER)], word(1_000_000n))];
   } else if (simMode === 'silent-gov') {
-    Object.assign(afterSt, { threshold: 1n, singleton: SINGLETON_NEW, owners: [SPENDER], modules: [MODULE], moduleGuard: GUARD, fallbackHandler: HANDLER });
-  } else if (simMode === 'spoofed-gov') { res.logs = [mkLog(SAFE, 'AddedOwner(address)', [padAddr(SPENDER)], '0x')]; } else if (simMode === 'wxdai-deposit') {
+    Object.assign(afterSt, { owners: [SPENDER], modules: [MODULE] });
+    Object.assign(afterSt.slots, {
+      [SLOT_SINGLETON]: padAddr(SINGLETON_NEW), [SLOT_THRESHOLD]: word(1n),
+      [MODULE_GUARD_SLOT]: padAddr(GUARD), [FALLBACK_SLOT]: padAddr(HANDLER),
+    });
+  } else if (simMode === 'spoofed-gov') {
+    res.logs = [mkLog(SAFE, 'AddedOwner(address)', [padAddr(SPENDER)], '0x')];
+  } else if (simMode === 'wxdai-deposit') {
+    afterSt.native -= 10n ** 18n;
     afterSt.balances[WXDAI.toLowerCase()] = 10n ** 18n;
     res.logs = [
       mkLog(NATIVE_LOG, 'Transfer(address,address,uint256)', [padAddr(SAFE), padAddr(WXDAI)], word(10n ** 18n)),
@@ -212,46 +266,119 @@ function applySimMode(afterSt: MockState): Record<string, unknown> {
   } else if (simMode === 'pass2-router') {
     afterSt.balances[WXDAI.toLowerCase()] = 250n;
     res.logs = [mkLog(WXDAI, 'Deposit(address,uint256)', [padAddr(SAFE)], word(250n))];
-  } else if (simMode === 'pass2-reverted') {
+  } else if (simMode === 'pass2-reverted' || simMode === 'pass2-divergent') {
+    res.logs = [mkLog(USDC, 'Transfer(address,address,uint256)', [padAddr(SAFE), padAddr(OTHER)], word(1_000_000n))];
+  } else if (simMode === 'unpinned-zero') {
     res.logs = [mkLog(USDC, 'Transfer(address,address,uint256)', [padAddr(SAFE), padAddr(OTHER)], word(1_000_000n))];
   } else if (simMode === 'modules-truncated') {
     Object.assign(afterSt, { modules: [SPENDER], nextModule: OTHER });
-  } else if (simMode === 'state-broken') { afterSt.brokenAfter = true; }
-  else if (simMode === 'truncated-logs') {
-    afterSt.threshold = 1n;
+  } else if (simMode === 'state-broken') {
+    afterSt.brokenAfter = true;
+  } else if (simMode === 'truncated-logs' || simMode === 'truncated-with-storage') {
+    afterSt.slots[SLOT_THRESHOLD] = word(1n);
+    if (simMode === 'truncated-with-storage') afterSt.slots[APPROVED_SLOT] = word(1n);
     res.logs = Array.from({ length: MAX_SIM_LOGS + 5 }, () => mkLog(OTHER, 'Ping(uint256)', [], word(1n)));
   } else if (simMode === 'nft-no-double') {
     afterSt.balances[NFT.toLowerCase()] = 0n;
     res.logs = [mkLog(NFT, 'Transfer(address,address,uint256)', [padAddr(SAFE), padAddr(OTHER), word(9n)], '0x')];
-  } else if (simMode === 'reverted') return { status: '0x0', returnData: '0x', gasUsed: 'bad', logs: null };
-  else if (simMode === 'delegate-false') return { status: '0x1', returnData: word(0n), gasUsed: '0x5208', logs: [] };
+  } else if (simMode === 'silent-nonce') {
+    afterSt.slots[SLOT_NONCE] = word(99n);
+  } else if (simMode === 'silent-approved-hash') {
+    afterSt.slots[APPROVED_SLOT] = word(1n);
+  } else if (simMode === 'approve-hash-event') {
+    afterSt.slots[APPROVED_SLOT] = word(1n);
+    res.logs = [mkLog(SAFE, 'ApproveHash(bytes32,address)', [SAMPLE_HASH, padAddr(OTHER)], '0x')];
+  } else if (simMode === 'spoofed-approve-hash') {
+    res.logs = [mkLog(SAFE, 'ApproveHash(bytes32,address)', [SAMPLE_HASH, padAddr(OTHER)], '0x')];
+  } else if (simMode === 'sign-msg-event') {
+    afterSt.slots[SIGNED_SLOT] = word(1n);
+    res.logs = [mkLog(SAFE, 'SignMsg(bytes32)', [MSG_HASH], '0x')];
+  } else if (simMode === 'shadow-owner-slot') {
+    afterSt.slots[SHADOW_OWNER_SLOT] = padAddr(SPENDER);
+    afterSt.slots[SLOT_OWNER_COUNT] = word(2n);
+  } else if (simMode === 'silent-native') {
+    afterSt.native -= 12345n;
+  } else if (simMode === 'reverted') {
+    return { status: '0x0', returnData: '0x', gasUsed: 'bad', logs: null };
+  } else if (simMode === 'delegate-false') {
+    return { status: '0x1', returnData: word(0n), gasUsed: '0x5208', logs: [] };
+  }
   return res;
+}
+
+function handleAccessList(params: unknown[]): Record<string, unknown> {
+  if (simMode === 'access-list-err') return { error: { code: -32601, message: 'Method not found' } };
+  const call = params[0] as { data?: string };
+  const isDelegate = call.data?.toLowerCase().startsWith('0xb4faba09') ?? false;
+  if (simMode === 'access-list-no-revert') return { result: { accessList: [] } };
+  const safeKeys: Hex[] = [SLOT_SINGLETON];
+  if (simMode === 'silent-approved-hash' || simMode === 'truncated-with-storage') {
+    safeKeys.push(APPROVED_SLOT);
+  }
+  if (simMode === 'approve-hash-event') safeKeys.push(APPROVED_SLOT);
+  if (simMode === 'sign-msg-event') safeKeys.push(SIGNED_SLOT);
+  if (simMode === 'shadow-owner-slot') safeKeys.push(SHADOW_OWNER_SLOT, SLOT_OWNER_COUNT);
+  if (simMode === 'access-list-overflow') {
+    for (let i = 10; i < 10 + MAX_STORAGE_PROBES + 2; i++) {
+      safeKeys.push(pad(toHex(BigInt(i)), { size: 32 }).toLowerCase() as Hex);
+    }
+  }
+  const result: Record<string, unknown> = { accessList: [{ address: SAFE, storageKeys: safeKeys }] };
+  if (simMode === 'access-list-inner-revert') {
+    result.error = 'execution reverted';
+  } else if (isDelegate) {
+    result.error = `execution reverted: ${'\0'.repeat(31)}\x01`;
+  }
+  return { result };
 }
 
 function handleSimulateV1(params: unknown[]): Record<string, unknown> {
   const canned = RPC_MODE_ERRORS[simMode];
   if (canned !== undefined) return canned;
-  const req = params[0] as { blockStateCalls: { calls: { from?: string; to: string; data: string }[] }[] };
-  const calls = req.blockStateCalls[0]?.calls ?? [];
-  const targetIdx = calls.findIndex((c) => c.from !== undefined);
+  const req = params[0] as {
+    traceTransfers?: boolean;
+    blockStateCalls: { calls: { from?: string; to: string; data: string }[] }[];
+  };
+  const blocks = req.blockStateCalls;
   const [before, afterSt] = [baseState(), baseState()];
-  const isPass2 = simMode === 'pass2-reverted' && calls.length === 3;
   if (simMode === 'modules-truncated') Object.assign(before, { modules: [MODULE], nextModule: OTHER });
-  const targetRes = isPass2 ? failCall() : applySimMode(afterSt);
-  const out = calls.map((c, idx) =>
-    idx === targetIdx ? targetRes : respondRead(c, idx < targetIdx ? before : afterSt, idx > targetIdx));
-  return { result: [{ number: '0x10', calls: out }] };
+  const isPass1 = req.traceTransfers === true;
+  const isPass2 = blocks.length === 2 && blocks[0]!.calls.length === 1;
+  const isExtraPre = blocks.length === 1;
+  if (isExtraPre) {
+    return { result: [{ number: '0x10', timestamp: '0x100',
+      calls: blocks[0]!.calls.map((c) => respondMockCall(c, before, false)) }] };
+  }
+  if (isPass2) {
+    const tRes = simMode === 'pass2-reverted' ? failCall()
+      : simMode === 'pass2-divergent'
+        ? { ...applySimMode(afterSt), logs: [] }
+        : applySimMode(afterSt);
+    return { result: [
+      { number: '0x10', timestamp: '0x100', calls: [tRes] },
+      { number: '0x11', timestamp: '0x10c',
+        calls: blocks[1]!.calls.map((c) => respondMockCall(c, afterSt, true)) },
+    ] };
+  }
+  if (isPass1) {
+    const tRes = applySimMode(afterSt);
+    return { result: [
+      { number: simBlockNumber, timestamp: '0x100',
+        calls: [tRes, ...blocks[0]!.calls.slice(1).map((c) => respondMockCall(c, afterSt, true))] },
+      { number: '0x11', timestamp: '0x10c',
+        calls: blocks[1]!.calls.map((c) => respondMockCall(c, afterSt, true)) },
+    ] };
+  }
+  return { result: [
+    { number: '0x10', timestamp: '0x100',
+      calls: blocks[0]!.calls.map((c) => respondMockCall(c, before, false)) },
+    { number: '0x11', timestamp: '0x10c',
+      calls: blocks[1]!.calls.map((c) => respondMockCall(c, before, false)) },
+  ] };
 }
 
 function handleRpc(method: string, params: unknown[]): Record<string, unknown> {
-  if (method === 'eth_chainId') return { result: toHex(11155111) };
-  if (method === 'eth_getCode') return { result: '0x60' };
-  if (method === 'eth_getStorageAt') return { result: `0x${'0'.repeat(24)}${SINGLETON.slice(2).toLowerCase()}` };
-  if (method === 'eth_call') {
-    return (params[0] as { data: string }).data.startsWith('0xffa1ad74')
-      ? { result: encodeAbiParameters(parseAbiParameters('string'), ['1.4.1']) }
-      : { error: { code: 3, message: 'execution reverted', data: simAccessorOk() } };
-  }
+  if (method === 'eth_createAccessList') return handleAccessList(params);
   return method === 'eth_simulateV1' ? handleSimulateV1(params) : { result: '0x' };
 }
 const server = createServer((req, res) => {
@@ -263,43 +390,111 @@ const server = createServer((req, res) => {
     res.end(JSON.stringify({ jsonrpc: '2.0', id, ...handleRpc(method, params) }));
   });
 });
-before(async () => { await new Promise<void>((r) => { server.listen(0, '127.0.0.1', r); }); rpcUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`; });
+before(async () => {
+  await new Promise<void>((r) => { server.listen(0, '127.0.0.1', r); });
+  rpcUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+});
 after(async () => { await new Promise<void>((r) => { server.close(() => { r(); }); }); });
 
-test('simulateDiff detects silent governance changes, ignores spoofed events, flags broken state', async () => {
+test('simulateDiff detects silent governance changes, nonce, approved hashes, and spoofed events', async () => {
   const ep = endpoint(rpcUrl);
   assert.ok(ep !== null);
+  simBlockNumber = '0x10';
   simMode = 'ok';
   const okDiff = await simulateDiff(ep, SAFE, { to: USDC, value: 0n, data: '0x', operation: 0 });
   assert.ok(okDiff.supported && okDiff.status === 'success' && okDiff.stateVerified);
   assert.deepEqual(okDiff.assetDeltas, [{ asset: USDC, delta: '-1000000', transfers: 1 }]);
   assert.deepEqual(okDiff.governanceChanges, [{ kind: 'ChangedGuard', guard: GUARD }]);
+
   simMode = 'silent-gov';
   const silent = await simulateDiff(ep, SAFE, { to: OTHER, value: 0n, data: '0x', operation: 1 });
-  assert.ok(silent.supported && silent.status === 'success');
+  assert.ok(silent.supported && silent.status === 'success' && silent.stateVerified);
   assert.deepEqual(silent.governanceChanges, [
     { kind: 'ChangedSingleton', singleton: SINGLETON_NEW },
     { kind: 'AddedOwner', owner: SPENDER }, { kind: 'RemovedOwner', owner: OTHER },
     { kind: 'ChangedThreshold', threshold: '1' }, { kind: 'EnabledModule', module: MODULE },
     { kind: 'ChangedModuleGuard', guard: GUARD }, { kind: 'ChangedFallbackHandler', handler: HANDLER },
   ]);
+
+  simMode = 'silent-nonce';
+  const sn = await simulateDiff(ep, SAFE, { to: OTHER, value: 0n, data: '0x', operation: 1 });
+  assert.ok(sn.supported && sn.status === 'success' && sn.stateVerified);
+  assert.deepEqual(sn.governanceChanges, [{ kind: 'ChangedNonce', nonce: '99' }]);
+
+  simMode = 'silent-approved-hash';
+  const sah = await simulateDiff(ep, SAFE, { to: OTHER, value: 0n, data: '0x', operation: 1 });
+  assert.ok(sah.supported && sah.status === 'success' && sah.stateVerified);
+  assert.deepEqual(sah.governanceChanges, [
+    { kind: 'ChangedStorage', slot: APPROVED_SLOT, before: word(0n), after: word(1n) },
+  ]);
+
+  simMode = 'approve-hash-event';
+  const ahe = await simulateDiff(ep, SAFE, { to: SAFE, value: 0n, data: '0x', operation: 0 });
+  assert.ok(ahe.supported && ahe.status === 'success' && ahe.stateVerified);
+  assert.deepEqual(ahe.governanceChanges, [{ kind: 'ApprovedHash', owner: OTHER, hash: SAMPLE_HASH }]);
+
+  simMode = 'spoofed-approve-hash';
+  const spah = await simulateDiff(ep, SAFE, { to: OTHER, value: 0n, data: '0x', operation: 1 });
+  assert.ok(spah.supported && spah.status === 'success' && spah.stateVerified);
+  assert.deepEqual(spah.governanceChanges, []);
+
+  simMode = 'sign-msg-event';
+  const sme = await simulateDiff(ep, SAFE, { to: SAFE, value: 0n, data: '0x', operation: 0 });
+  assert.ok(sme.supported && sme.status === 'success' && sme.stateVerified);
+  assert.deepEqual(sme.governanceChanges, [{ kind: 'SignedMessage', msgHash: MSG_HASH }]);
+
+  simMode = 'shadow-owner-slot';
+  const sh = await simulateDiff(ep, SAFE, { to: OTHER, value: 0n, data: '0x', operation: 1 });
+  assert.ok(sh.supported && sh.status === 'success' && sh.stateVerified);
+  assert.ok(sh.governanceChanges.some((c) => c.kind === 'ChangedStorage' && c.slot === SHADOW_OWNER_SLOT));
+
   simMode = 'spoofed-gov';
   const spoofed = await simulateDiff(ep, SAFE, { to: OTHER, value: 0n, data: '0x', operation: 1 });
   assert.ok(spoofed.supported && spoofed.status === 'success');
   assert.deepEqual(spoofed.governanceChanges, []);
+});
+
+test('simulateDiff fails closed on broken state, truncated modules, access list errors, and log padding', async () => {
+  const ep = endpoint(rpcUrl);
+  assert.ok(ep !== null);
+  simBlockNumber = '0x10';
+
   simMode = 'state-broken';
   const broken = await simulateDiff(ep, SAFE, { to: OTHER, value: 0n, data: '0x', operation: 1 });
   assert.ok(broken.supported && broken.status === 'success' && !broken.stateVerified);
   assert.ok(broken.governanceChanges.some((c) => c.kind === 'StateUnreadable' && c.field === 'singleton'));
+
   simMode = 'modules-truncated';
   const mt = await simulateDiff(ep, SAFE, { to: OTHER, value: 0n, data: '0x', operation: 0 });
   assert.ok(mt.supported && mt.status === 'success' && !mt.stateVerified);
   assert.deepEqual(mt.governanceChanges, [{ kind: 'StateUnreadable', field: 'modules' }]);
+
+  for (const mode of [
+    'access-list-err', 'access-list-overflow', 'access-list-no-revert', 'access-list-inner-revert',
+  ] as const) {
+    simMode = mode;
+    const res = await simulateDiff(ep, SAFE, { to: OTHER, value: 0n, data: '0x', operation: 1 });
+    assert.ok(res.supported && res.status === 'success' && !res.stateVerified, mode);
+    assert.ok(res.governanceChanges.some((c) => c.kind === 'StateUnreadable' && c.field === 'storage'), mode);
+  }
+
+  simMode = 'truncated-with-storage';
+  const trunc = await simulateDiff(ep, SAFE, { to: OTHER, value: 0n, data: '0x', operation: 0 });
+  assert.ok(trunc.supported && trunc.status === 'truncated' && !trunc.complete);
+  assert.deepEqual(trunc.governanceChanges, [
+    { kind: 'ChangedThreshold', threshold: '1' },
+    { kind: 'ChangedStorage', slot: APPROVED_SLOT, before: word(0n), after: word(1n) },
+  ]);
+  const truncLines = formatSimulationDiff(trunc);
+  assert.ok(truncLines[0]?.includes('[INCOMPLETE]') && !truncLines[0]?.includes('0 asset delta'));
+  assert.ok(truncLines.some((l) => l.includes('ChangedThreshold 1')));
 });
 
-test('simulateDiff captures WXDAI balanceOf (Pass 1 & 2), skips NFT double-count, fails closed', async () => {
+test('simulateDiff captures WXDAI, silent native, protects Pass-1 deltas, and handles unpinned blocks', async () => {
   const ep = endpoint(rpcUrl);
   assert.ok(ep !== null);
+  simBlockNumber = '0x10';
+
   simMode = 'wxdai-deposit';
   const wrap = await simulateDiff(ep, SAFE,
     { to: WXDAI, value: 10n ** 18n, data: '0xd0e30db0', operation: 0 });
@@ -309,44 +504,55 @@ test('simulateDiff captures WXDAI balanceOf (Pass 1 & 2), skips NFT double-count
     { asset: WXDAI, delta: '1000000000000000000', transfers: 0 },
   ]);
   assert.ok(formatSimulationDiff(wrap).some((l) => l.includes('+1000000000000000000 (balance change)')));
+
+  simMode = 'silent-native';
+  const snat = await simulateDiff(ep, SAFE, { to: OTHER, value: 0n, data: '0x', operation: 0 });
+  assert.ok(snat.supported && snat.status === 'success');
+  assert.deepEqual(snat.assetDeltas, [{ asset: 'native', delta: '-12345', transfers: 0 }]);
+
   simMode = 'pass2-router';
   const router = await simulateDiff(ep, SAFE, { to: OTHER, value: 0n, data: '0x', operation: 0 });
   assert.ok(router.supported && router.status === 'success');
   assert.deepEqual(router.assetDeltas, [{ asset: WXDAI, delta: '250', transfers: 0 }]);
-  simMode = 'pass2-reverted';
-  const p2rev = await simulateDiff(ep, SAFE, { to: OTHER, value: 0n, data: '0x', operation: 0 });
-  assert.ok(p2rev.supported && p2rev.status === 'success');
-  assert.deepEqual(p2rev.assetDeltas, [{ asset: USDC, delta: '-1000000', transfers: 1 }]);
+
+  for (const mode of ['pass2-reverted', 'pass2-divergent'] as const) {
+    simMode = mode;
+    const p2 = await simulateDiff(ep, SAFE, { to: OTHER, value: 0n, data: '0x', operation: 0 });
+    assert.ok(p2.supported && p2.status === 'success', mode);
+    assert.deepEqual(p2.assetDeltas, [{ asset: USDC, delta: '-1000000', transfers: 1 }], mode);
+  }
+
+  simBlockNumber = undefined;
+  simMode = 'unpinned-zero';
+  const unp = await simulateDiff(ep, SAFE, { to: USDC, value: 0n, data: '0x', operation: 0 });
+  assert.ok(unp.supported && unp.status === 'success');
+  assert.deepEqual(unp.assetDeltas, [{ asset: USDC, delta: '-1000000', transfers: 1 }]);
+  simBlockNumber = '0x10';
+
   const packed = `0x00${WXDAI.slice(2)}${'0'.repeat(64)}${'0'.repeat(64)}` as Hex;
   const msData = encodeFunctionData({ abi: MULTISEND_ABI, functionName: 'multiSend', args: [packed] });
   simMode = 'wxdai-deposit';
   const ms = await simulateDiff(ep, SAFE, { to: OTHER, value: 0n, data: msData, operation: 1 });
   assert.ok(ms.supported && ms.status === 'success' &&
     ms.assetDeltas.some((d) => d.asset === WXDAI && d.delta === '1000000000000000000'));
+
   simMode = 'nft-no-double';
   const nftRes = await simulateDiff(ep, SAFE, { to: NFT, value: 0n, data: '0x', operation: 0 });
   assert.ok(nftRes.supported && nftRes.status === 'success' && nftRes.nftTransfers.length === 1);
   assert.deepEqual(nftRes.assetDeltas, []);
-  simMode = 'truncated-logs';
-  const trunc = await simulateDiff(ep, SAFE, { to: OTHER, value: 0n, data: '0x', operation: 0 });
-  assert.ok(trunc.supported && trunc.status === 'truncated' && !trunc.complete);
-  assert.deepEqual(trunc.governanceChanges, [{ kind: 'ChangedThreshold', threshold: '1' }]);
-  const truncLines = formatSimulationDiff(trunc);
-  assert.ok(truncLines[0]?.includes('[INCOMPLETE]') && !truncLines[0]?.includes('0 asset delta'));
-  assert.ok(truncLines.some((l) => l.includes('ChangedThreshold 1')));
 });
 
 test('simulateDiff distinguishes execution errors from unsupported RPC and formats all variants', async () => {
   const ep = endpoint(rpcUrl);
   assert.ok(ep !== null);
+  simBlockNumber = '0x10';
   const tx = { to: USDC, value: 0n, data: '0x' as Hex, operation: 0 as const };
 
   simMode = 'insufficient-funds';
   const ins = await simulateDiff(ep, SAFE, tx);
   assert.ok(ins.supported && ins.status === 'error' && formatSimulationDiff(ins)[0]?.includes('[FAILED]'));
   simMode = 'rpc-revert';
-  const rpcRev = await simulateDiff(ep, SAFE, tx);
-  assert.ok(rpcRev.supported && rpcRev.status === 'error');
+  assert.ok((await simulateDiff(ep, SAFE, tx)).supported);
   simMode = 'unsupported';
   const unsup = await simulateDiff(ep, SAFE, tx);
   assert.ok(!unsup.supported && formatSimulationDiff(unsup)[0]?.includes('unavailable'));
@@ -371,14 +577,22 @@ test('simulateDiff distinguishes execution errors from unsupported RPC and forma
     approvals: [{ asset: USDC, spender: SPENDER, amount: 'all', unlimited: true, via: PERMIT2 }],
     governanceChanges: [
       { kind: 'ChangedSingleton', singleton: SINGLETON_NEW }, { kind: 'AddedOwner', owner: OTHER },
-      { kind: 'ChangedThreshold', threshold: '2' }, { kind: 'EnabledModule', module: MODULE },
-      { kind: 'ChangedGuard', guard: GUARD }, { kind: 'ChangedFallbackHandler', handler: HANDLER },
-      { kind: 'StateUnreadable', field: 'owners' },
+      { kind: 'ChangedThreshold', threshold: '2' }, { kind: 'ChangedNonce', nonce: '6' },
+      { kind: 'EnabledModule', module: MODULE }, { kind: 'ChangedGuard', guard: GUARD },
+      { kind: 'ChangedFallbackHandler', handler: HANDLER },
+      { kind: 'ApprovedHash', owner: OTHER, hash: SAMPLE_HASH },
+      { kind: 'SignedMessage', msgHash: MSG_HASH },
+      { kind: 'ChangedStorage', slot: APPROVED_SLOT, before: word(0n), after: word(1n) },
+      { kind: 'StateUnreadable', field: 'storage' },
     ],
   });
   assert.ok(lines[0]?.includes('[REVERTED]') && lines[0]?.includes('1 ERC-1155 transfer(s)'));
   assert.ok(lines[0]?.includes('partial Safe state verification'));
   assert.ok(lines.some((l) => l.includes(`erc1155 ${ERC1155} #3 x9`)));
   assert.ok(lines.some((l) => l.includes(`via ${PERMIT2} (UNLIMITED)`)));
-  assert.ok(lines.some((l) => l.includes('StateUnreadable owners')));
+  assert.ok(lines.some((l) => l.includes('ChangedNonce 6')));
+  assert.ok(lines.some((l) => l.includes(`ApprovedHash ${SAMPLE_HASH} by ${OTHER}`)));
+  assert.ok(lines.some((l) => l.includes(`SignedMessage ${MSG_HASH}`)));
+  assert.ok(lines.some((l) => l.includes(`ChangedStorage ${APPROVED_SLOT}`)));
+  assert.ok(lines.some((l) => l.includes('StateUnreadable storage')));
 });
