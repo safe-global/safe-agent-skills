@@ -208,6 +208,17 @@ function cachedApiKeyHit(
     ? cachedKey.key : undefined;
 }
 
+function cacheApiKeyIfUnchanged(
+  entry: { path: string; mtimeMs: number; ino: number; size: number },
+  key: string, exec: ExecRunner, platform: string, opBin: string | undefined,
+): void {
+  if (!isCacheFileValid(entry.path, entry.mtimeMs, entry.ino, entry.size)) return;
+  cachedKey = {
+    path: entry.path, mtimeMs: entry.mtimeMs, ino: entry.ino, size: entry.size,
+    platform, exec, opBin, expiresAt: Date.now() + KEY_CACHE_TTL_MS, key,
+  };
+}
+
 /** Reads the Safe API key from auth.json (Keychain or 1Password) when configured. */
 export function readStoredApiKey(
   exec: ExecRunner = defaultExec, platform: string = process.platform, opBin?: string,
@@ -218,16 +229,7 @@ export function readStoredApiKey(
   const entry = readApiKeySource();
   if (entry === null) return undefined;
   const key = loadKeyFromSource(entry.source, exec, platform, opBin);
-  try {
-    const st = lstatSync(entry.path);
-    if (!st.isSymbolicLink() && st.isFile() && (st.mode & OPEN_TO_OTHERS) === 0
-      && st.mtimeMs === entry.mtimeMs && st.ino === entry.ino && st.size === entry.size) {
-      cachedKey = {
-        path: entry.path, mtimeMs: entry.mtimeMs, ino: st.ino, size: st.size,
-        platform, exec, opBin, expiresAt: Date.now() + KEY_CACHE_TTL_MS, key,
-      };
-    }
-  } catch { /* skip caching if pointer disappeared mid-read */ }
+  cacheApiKeyIfUnchanged(entry, key, exec, platform, opBin);
   return key;
 }
 

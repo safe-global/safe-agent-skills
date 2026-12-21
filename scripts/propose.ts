@@ -145,6 +145,12 @@ function report(mode: 'sent' | 'exists', t: Record<string, unknown>, r: Report) 
   return h;
 }
 
+function warnHashMismatch(actual: unknown, expected: Hex) {
+  if (typeof actual === 'string' && actual.toLowerCase() === expected.toLowerCase()) return;
+  process.stderr.write(`propose: WARNING the service returned safeTxHash ${String(actual)}, not ` +
+    `${expected}. Check the proposal in Safe{Wallet} before anyone confirms it.\n`);
+}
+
 let sentTarget: { chain: string; hash: Hex } | null = null;
 
 function send(o: Options, t: Target, hash: Hex, request: Request, r: Report) {
@@ -162,10 +168,7 @@ function send(o: Options, t: Target, hash: Hex, request: Request, r: Report) {
   const body = isObject(posted.body) ? posted.body : null;
   const h = report('sent', body?.safeTxHash ? body : readBack(o.chain, hash), r);
   process.stderr.write('propose: proposed. Owners confirm and execute it in Safe{Wallet}.\n');
-  if (typeof h !== 'string' || h.toLowerCase() !== hash.toLowerCase()) {
-    process.stderr.write(`propose: WARNING the service returned safeTxHash ${String(h)}, not ` +
-      `${hash}. Check the proposal in Safe{Wallet} before anyone confirms it.\n`);
-  }
+  warnHashMismatch(h, hash);
   warnSameNonce(t, r.nonce);
 }
 

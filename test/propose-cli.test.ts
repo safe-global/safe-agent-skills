@@ -564,7 +564,7 @@ test('a stored proposal with empty or non-object 200 read-back exits 5 and warns
       assert.equal(r.stdout, '', name);
       assert.match(r.stderr, /proposed: the service stored the proposal, but the read-back failed/, name);
       assert.match(r.stderr, /Do not propose it again/, name);
-      assert.match(r.stderr, new RegExp(`safeTxHash: ${postedHash()}`), name);
+      assert.ok(r.stderr.includes(`safeTxHash: ${postedHash()}`), name);
       assert.match(r.stderr, /Check: scripts\/safe-api\.sh local GET/, name);
     }
   });
@@ -577,6 +577,6 @@ test('an uncaught error after the proposal POST exits 5 and warns not to resend'
   assert.equal(r.code, 5, r.stderr);
   assert.equal(r.stdout, '');
   assert.match(r.stderr, /the outcome is unknown: the proposal may be stored; do not send it again/);
-  assert.match(r.stderr, new RegExp(`safeTxHash: ${postedHash()}`));
+  assert.ok(r.stderr.includes(`safeTxHash: ${postedHash()}`), r.stderr);
   assert.match(r.stderr, /Check: scripts\/safe-api\.sh local GET/);
 });
