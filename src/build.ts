@@ -1,5 +1,5 @@
 import { createReadStream } from 'node:fs';
-import { concat, encodeFunctionData, getAddress, isAddress, maxUint256, parseAbi, size, toHex,
+import { concat, encodeFunctionData, getAddress, isAddress, maxUint256, size, toHex,
   zeroAddress } from 'viem';
 import type { Abi, Address, Hex } from 'viem';
 import { chainIdOf } from './chains.ts';
@@ -8,7 +8,8 @@ import { WEI_RE, addressOption, requiredOption, rpcOption } from './command-inpu
 import { isZksyncSingleton, multiSendCallOnlyFor, readSingleton } from './deployments.ts';
 import type { Flavour } from './deployments.ts';
 import { CliError } from './errors.ts';
-import { isHex, isObject, parseJson, quote } from './lib.ts';
+import { MULTISEND_ABI } from './guard.ts';
+import { ADDRESS_FORM_RE, isHex, isObject, parseJson, quote } from './lib.ts';
 import { CONFIG_URL } from './rpc.ts';
 import type { RpcEndpoint } from './rpc.ts';
 import { codeAt, connect, supportedVersion } from './safe-read.ts';
@@ -28,7 +29,6 @@ type At = { path: string; json: boolean };
 const MAX_CALLS = 100;
 const MAX_FILE_BYTES = 1024 * 1024;
 const MAX_NESTING = 16;
-export const MULTISEND_ABI = parseAbi(['function multiSend(bytes transactions) payable']);
 const FROM_1_3_0 = 'MultiSendCallOnly exists from Safe 1.3.0';
 const OPERATION_CALL = '0x00';
 const OPERATIONS = ['call', 'delegatecall'] as const;
@@ -36,7 +36,6 @@ const OPERATIONS = ['call', 'delegatecall'] as const;
 const NO_CALLDATA = new Set(['receive', 'fallback']);
 const BOOLS = new Map([['true', true], ['1', true], ['false', false], ['0', false]]);
 const CHAIN_ID_RE = /^[1-9][0-9]{0,19}$/;
-const ADDRESS_RE = /^0x[0-9a-fA-F]{40}$/;
 const NAME_RE = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
 const ARG_NAME_RE = /^(?:[A-Za-z_$][A-Za-z0-9_$]*)?$/;
 const INT_BITS = Array.from({ length: 32 }, (_, i) => 8 * (i + 1)).join('|');
@@ -58,7 +57,7 @@ const lowerHex = (hex: Hex) => hex.toLowerCase() as Hex;
 
 /** Any case; a mixed-case address needs a valid checksum. Returns the checksummed address. */
 function toAddress(value: unknown, path: string): Address {
-  if (typeof value !== 'string' || !ADDRESS_RE.test(value)) {
+  if (typeof value !== 'string' || !ADDRESS_FORM_RE.test(value)) {
     throw usage(`${path}: not an address (0x and 40 hex digits)`);
   }
   const digits = value.slice(2);
@@ -346,7 +345,7 @@ export async function readSource(path: string): Promise<string> {
 
 function warnSafe(created: unknown, safe: Address, io: Io): void {
   if (!present(created)) return;
-  const shown = typeof created === 'string' && ADDRESS_RE.test(created) ? created : null;
+  const shown = typeof created === 'string' && ADDRESS_FORM_RE.test(created) ? created : null;
   if (shown?.toLowerCase() === safe.toLowerCase()) return;
   io.err(`safe: warning: meta.createdFromSafeAddress is ${shown ?? 'not an address'}, ` +
     `not --safe ${safe}\n`);
