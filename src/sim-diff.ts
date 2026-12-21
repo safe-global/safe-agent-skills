@@ -7,8 +7,8 @@ import { decodeBatch } from './guard.ts';
 import type { Tx } from './guard.ts';
 import { GUARD_SLOT, SENTINEL } from './deployments.ts';
 import { CliError } from './errors.ts';
-import { isObject } from './lib.ts';
-import { rpc } from './rpc.ts';
+import { QUANTITY_RE, cut, isHex, isObject } from './lib.ts';
+import { JsonRpcError, rpc } from './rpc.ts';
 import type { RpcEndpoint } from './rpc.ts';
 
 type AssetDelta = { asset: Address | 'native'; delta: string; transfers: number };
@@ -88,10 +88,7 @@ const CORE_SLOT_SET = new Set<string>(CORE_SAFE_SLOTS);
 const [MODULES_MAP_SLOT, OWNERS_MAP_SLOT, SIGNED_MSG_MAP_SLOT, APPROVED_HASH_MAP_SLOT] =
   [1n, 2n, 7n, 8n];
 const [UNLIMITED_MIN, UNLIMITED_160, UNLIMITED_96] = [2n ** 255n, 1n << 159n, (1n << 96n) - 1n];
-const [HEX_RE, TOPIC_RE, QUANTITY_RE, SLOT_ADDRESS_RE, JSON_RPC_ERR_RE] = [
-  /^0x(?:[0-9a-fA-F]{2})*$/, /^0x[0-9a-fA-F]{64}$/, /^0x[0-9a-fA-F]{1,64}$/,
-  /^0x0{24}[0-9a-fA-F]{40}$/, /-> JSON-RPC error (-?\d+): (.*)$/,
-];
+const [TOPIC_RE, SLOT_ADDRESS_RE] = [/^0x[0-9a-fA-F]{64}$/, /^0x0{24}[0-9a-fA-F]{40}$/];
 const UNSUPPORTED_SIM_RE =
   /method\b.*\b(not found|not supported|not available|does not exist|unsupported|disabled)|eth_simulatev1.*(not supported|unsupported|disabled|unknown)/i;
 const TX_EXEC_ERROR_RE =
@@ -202,8 +199,8 @@ function parseTopics(raw: unknown): Hex[] | null {
 
 function isValidLogFields(raw: unknown): raw is { address: string; data: string; topics: unknown } {
   if (!isObject(raw)) return false;
-  return typeof raw.address === 'string' && typeof raw.data === 'string'
-    && isAddress(raw.address, { strict: false }) && HEX_RE.test(raw.data);
+  return typeof raw.address === 'string' && isAddress(raw.address, { strict: false })
+    && isHex(raw.data);
 }
 
 function parseLog(raw: unknown): ParsedLog | null {
@@ -495,7 +492,7 @@ function buildPass2Request(
 
 const isCallOk = (c: Record<string, unknown>) => c.status === '0x1' || c.status === 1;
 const callReturnHex = (c: Record<string, unknown>): Hex | null =>
-  isCallOk(c) && typeof c.returnData === 'string' && HEX_RE.test(c.returnData) && c.returnData !== '0x'
+  isCallOk(c) && isHex(c.returnData) && c.returnData !== '0x'
     ? (c.returnData.toLowerCase() as Hex) : null;
 const callReturnWord = (c: Record<string, unknown>): Hex | null => {
   const hex = callReturnHex(c);
@@ -797,10 +794,9 @@ function classifyRpcError(code: number, message: string, fallback = message): Si
 }
 
 function classifyCliError(error: CliError): SimulationDiff {
-  const match = JSON_RPC_ERR_RE.exec(error.message);
-  return match === null
-    ? { supported: false, reason: error.message }
-    : classifyRpcError(Number(match[1]), match[2] ?? error.message, error.message);
+  return error instanceof JsonRpcError
+    ? classifyRpcError(error.rpcCode, cut(error.rpcMessage), error.message)
+    : { supported: false, reason: error.message };
 }
 
 const blockTagInfo = (blockNumber: string | undefined): { tag: string; pinned: boolean } =>

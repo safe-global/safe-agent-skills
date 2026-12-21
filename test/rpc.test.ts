@@ -5,7 +5,7 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { CliError } from '../src/errors.ts';
 import { setMcpContext } from '../src/identity.ts';
-import { configChains, endpoint, publicRpc, rpc, rpcBatch } from '../src/rpc.ts';
+import { JsonRpcError, configChains, endpoint, publicRpc, rpc, rpcBatch } from '../src/rpc.ts';
 import type { RpcEndpoint } from '../src/rpc.ts';
 
 type Req = { method: string; url: string; ua: string; body: string };
@@ -53,7 +53,8 @@ test('rpc rejects non-hex string error.data as node error and does not retry rev
   };
   await assert.rejects(
     () => rpc(EP, 'eth_call', []),
-    (err: unknown) => err instanceof CliError && err.code === 'rejected',
+    (err: unknown) => err instanceof JsonRpcError && err.code === 'rejected' &&
+      err.rpcCode === -32000 && err.rpcMessage === 'internal server problem',
   );
   assert.equal(hits, 1);
 

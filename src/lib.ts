@@ -7,9 +7,16 @@ import { readRegularFileSync } from './fs-safe.ts';
 
 const KEY_FILE_MAX_BYTES = 16_384;
 const MAX_TEXT_CHARS = 1000;
+const HEX_RE = /^0x(?:[0-9a-fA-F]{2})*$/;
+/** A JSON-RPC quantity of at most 32 bytes. */
+export const QUANTITY_RE = /^0x[0-9a-fA-F]{1,64}$/;
 
 export const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/** Hex data in whole bytes, or a value in the form of re. */
+export const isHex = (value: unknown, re = HEX_RE): value is Hex =>
+  typeof value === 'string' && re.test(value);
 
 /** A field of a service answer as String() gives it, absent for null and undefined; the
  * callers compare the text with an expected value. */
