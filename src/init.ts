@@ -371,8 +371,11 @@ export async function runInit(values: Values, ctx: Context, deps: InitDeps = {})
 
 export const INIT: Command = {
   name: 'init', writes: false, secretArgs: true, run: (values, ctx) => runInit(values, ctx),
-  summary: 'Save the API key and a default Safe for the commands that do not write. There is ' +
-    'no default chain. A saved config changes only after a confirmation or with --yes.',
+  summary: 'Save the API key, or a pointer to it in a vault, and a default Safe for the commands ' +
+    'that do not write. It writes local files, never to a service: config.json and auth.json in ' +
+    '$XDG_CONFIG_HOME/safe-cli (default ~/.config/safe-cli). A first save needs no --yes; a ' +
+    'saved config or pointer changes only after a confirmation or with --yes. There is no ' +
+    'default chain.',
   options: {
     'api-key-stdin': { type: 'boolean',
       description: 'Read the API key from stdin, one line; ask nothing. Keeps the saved Safe ' +
