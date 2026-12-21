@@ -5,46 +5,54 @@ import type { Command, Result, Values } from './cli.ts';
 import { addressOption } from './command-input.ts';
 import { configPath } from './config.ts';
 import { CliError } from './errors.ts';
+import type { ErrorCode } from './errors.ts';
 import { apiKey, call, failure } from './http.ts';
 import type { Reply } from './http.ts';
 import { lookup } from './lookup.ts';
 import type { ChainState } from './lookup.ts';
 import { quote } from './lib.ts';
 
-type QuotaRead = { quota: AuthQuota; why?: undefined } | { quota: null; why: string };
+/** quotaError: why there is no quota. keyError: the exit code of a command that checks the key,
+ * when the key or its configuration cannot work; null when the key can still be good. */
+type QuotaRead = { quota: AuthQuota; quotaError: null; keyError: null } |
+  { quota: null; quotaError: string; keyError: ErrorCode | null };
 
 const ABOUT = '/api/v1/about/';
 
+const noQuota = (quotaError: string, keyError: ErrorCode | null = null): QuotaRead =>
+  ({ quota: null, quotaError, keyError });
+
 function quotaOf(reply: Reply): QuotaRead {
   const failed = failure(reply);
-  if (failed !== null) return { quota: null, why: failed.message };
+  if (failed !== null) {
+    const refused = reply.status === 401 || reply.status === 403;
+    return noQuota(failed.message, refused ? failed.code : null);
+  }
   if (!hasAuthenticatedHeaders(reply.headers)) {
-    return { quota: null, why: 'API key was not recognised by the hosted API ' +
-      '(missing X-Consumer-Id / X-RateLimit-Plan headers)' };
+    return noQuota('API key was not recognised by the hosted API ' +
+      '(missing X-Consumer-Id / X-RateLimit-Plan headers)', 'rejected');
   }
   const quota = parseQuota(reply.headers);
-  if (quota !== null) return { quota };
-  return { quota: null, why: `HTTP ${reply.status} without ` +
-    'X-RateLimit-Limit and X-RateLimit-Remaining headers' };
+  if (quota !== null) return { quota, quotaError: null, keyError: null };
+  return noQuota(`HTTP ${reply.status} without ` +
+    'X-RateLimit-Limit and X-RateLimit-Remaining headers');
 }
 
-/** The quota from one call of the hosted API on a chain of the Safe; never invented. */
-export async function readQuota(
-  chain: string | undefined, signal?: AbortSignal,
-): Promise<QuotaRead> {
-  if (chain === undefined) return { quota: null, why: 'the Safe is on no chain' };
+/** The quota from one call of the hosted API on a chain, or why there is none; never invented. */
+export async function readQuota(chain: string, signal?: AbortSignal): Promise<QuotaRead> {
   if (process.env.SAFE_TX_SERVICE_URL) {
-    return { quota: null, why: 'SAFE_TX_SERVICE_URL is set; the quota is of the hosted API' };
-  }
-  if (!apiKey()) {
-    return { quota: null, why: `SAFE_API_KEY is not set, and the config ${configPath()} has ` +
-      'no API key' };
+    return noQuota('SAFE_TX_SERVICE_URL is set; the quota is of the hosted API');
   }
   try {
+    if (!apiKey()) {
+      return noQuota(`SAFE_API_KEY is not set, and the config ${configPath()} has no API key`);
+    }
     return quotaOf(await call(chain, 'GET', ABOUT, undefined, signal));
   } catch (error) {
-    if (error instanceof CliError) return { quota: null, why: error.message };
-    throw error;
+    if (!(error instanceof CliError)) throw error;
+    // Refused on this machine, before any request: a vault that gives no key, or a bad setting.
+    const local = error.code === 'usage' || error.code === 'refused';
+    return noQuota(error.message, local ? error.code : null);
   }
 }
 
@@ -59,7 +67,7 @@ function chainLine(c: Extract<ChainState, { status: 'deployed' }>): string {
 }
 
 export function quotaLine(read: QuotaRead): string {
-  if (read.quota === null) return `Quota: unknown: ${read.why}`;
+  if (read.quota === null) return `Quota: unknown: ${read.quotaError}`;
   const { limit, remaining, resetInSeconds } = read.quota;
   const reset = resetInSeconds === null ? '' : `, resets in ${resetInSeconds} s`;
   return `Quota: ${remaining} of ${limit} requests left${reset}.`;
@@ -77,12 +85,11 @@ async function status(values: Values): Promise<Result> {
   const deployed = chains.filter((c) => c.status === 'deployed');
   const absent = chains.filter((c) => c.status === 'absent').map((c) => c.chain);
   const deployedOn = deployed.map((c) => c.chain);
-  const read = await readQuota(deployedOn[0]);
-  const head = `Safe ${safe}: deployed on ${deployed.length} ` +
-    `of ${chains.length} chains.`;
+  const first = deployedOn.at(0);
+  const read = first === undefined ? noQuota('the Safe is on no chain') : await readQuota(first);
   return {
-    data: { safe, chains, deployedOn, quota: read.quota },
-    text: [head,
+    data: { safe, chains, deployedOn, quota: read.quota, quotaError: read.quotaError },
+    text: [`Safe ${safe}: deployed on ${deployed.length} of ${chains.length} chains.`,
       ...deployed.map(chainLine), ...(absent.length > 0 ? [`Absent: ${absent.join(', ')}`] : []),
       ...errors.map((line) => `Error on ${line}`), quotaLine(read)],
   };

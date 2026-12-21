@@ -210,7 +210,7 @@ test('a Safe on 2 of 3 chains: its state on each, owners in the contract order',
       flavour: 'zksync', owners: [B], threshold: '1', nonce: '0', guard: null, modules: [M1],
       moreModules: true },
     { ...via('gno', 100), status: 'absent' }],
-  deployedOn: ['sep', 'base'], quota: null } });
+  deployedOn: ['sep', 'base'], quota: null, quotaError: NO_KEY } });
   const paths = hits.map((h) => h.path);
   assert.deepEqual(paths.slice(0, 2), [PAGE_1, PAGE_2]);
   assert.ok(!paths.includes('/blocked'));
@@ -376,6 +376,7 @@ test('the quota from one hosted API call; the API key goes nowhere else', async 
   chains[11155111] = DEPLOYED;
   const r = await json(['--safe', SAFE, '--chains', 'gno,sep']);
   assert.deepEqual(r.data.quota, { limit: 5, remaining: 4, resetInSeconds: 1 });
+  assert.equal(r.data.quotaError, null);
   const api = hits.filter((h) => h.path === ABOUT);
   assert.deepEqual(api.map((h) => h.headers.authorization), [`Bearer ${SECRET}`]);
   for (const h of hits.filter((x) => x.path !== ABOUT)) {
@@ -429,7 +430,7 @@ test('node src/cli.ts status --json prints one JSON line and exits 0', async () 
     `"${B}"],"threshold":"1","nonce":"0","guard":null,"modules":[],"moreModules":false},` +
     '{"chain":"gno","chainId":100,"shortName":"short-gno","source":"rpc","rpcHost":' +
     `"${hostOf(100)}","status":"absent"}],"deployedOn":["sep"],` +
-    '"quota":null}}\n');
+    `"quota":null,"quotaError":"${NO_KEY}"}}\n`);
 });
 
 test('readQuota and quotaLine reject unrecognised keys and auth/5xx errors even with rate headers',
@@ -443,7 +444,7 @@ test('readQuota and quotaLine reject unrecognised keys and auth/5xx errors even 
     about = { body: {}, headers: { 'x-ratelimit-limit': '5', 'x-ratelimit-remaining': '4' } };
     const unrec = await readQuota('sep');
     assert.equal(unrec.quota, null);
-    assert.match(unrec.why ?? '', /not recognised/);
+    assert.match(unrec.quotaError ?? '', /not recognised/);
     assert.match(quotaLine(unrec), /^Quota: unknown: /);
 
     // 401 with rate-limit headers must still fail
@@ -451,11 +452,11 @@ test('readQuota and quotaLine reject unrecognised keys and auth/5xx errors even 
       'x-ratelimit-remaining': '4' } };
     const unauth = await readQuota('sep');
     assert.equal(unauth.quota, null);
-    assert.match(unauth.why ?? '', /HTTP 401/);
+    assert.match(unauth.quotaError ?? '', /HTTP 401/);
 
     // SAFE_TX_SERVICE_URL skips hosted quota
     process.env.SAFE_TX_SERVICE_URL = 'https://custom.example';
     const custom = await readQuota('sep');
     assert.equal(custom.quota, null);
-    assert.match(custom.why ?? '', /SAFE_TX_SERVICE_URL/);
+    assert.match(custom.quotaError ?? '', /SAFE_TX_SERVICE_URL/);
   });
