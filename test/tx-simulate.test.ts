@@ -275,24 +275,35 @@ test('refused before the simulation: no contract, VERSION() below 1.3.0, chain I
 
 test('the accessor: the first with code of the flavour of the singleton, or refused', async () => {
   const evm = [SAFE_L2_1_4_1, `0x${'12'.repeat(20)}`, `0x${'0'.repeat(40)}`];
-  const cases: [string, string[], string[]][] = [
-    ...evm.map((s): [string, string[], string[]] => [s, EVM, ZK]),
-    ...ZK_SINGLETONS.map((s): [string, string[], string[]] => [s.toLowerCase(), ZK, EVM])];
-  for (const [singleton, own, other] of cases) {
+  const cases: [string, string, string, string[], string[]][] = [
+    ...evm.map((s): [string, string, string, string[], string[]] => ['sep', '0xaa36a7', s, EVM, ZK]),
+    ...ZK_SINGLETONS.map((s): [string, string, string, string[], string[]] =>
+      ['zksync', '0x144', s.toLowerCase(), ZK, EVM])];
+  for (const [chain, chainId, singleton, own, other] of cases) {
+    world.chainId = chainId;
     world.slot = slot(singleton);
     for (const [i, accessor] of own.entries()) {
       [world.code, hits] = [[SAFE, ...other, accessor], []];
-      assert.equal((await json()).data.accessor, accessor);
+      assert.equal((await json({ chain })).data.accessor, accessor);
       const asked = hits.filter((h) => h.method === 'eth_getCode').map((h) => h.params?.[0]);
       assert.deepEqual(asked, [SAFE, ...own.slice(0, i + 1), EOA]);
       assert.ok(callData(hits.at(-1)).includes(accessor.slice(2).toLowerCase()));
     }
     [world.code, hits] = [[SAFE, ...other], []];
     const flavour = own === ZK ? 'zksync' : 'evm';
-    await fails('refused', `no SimulateTxAccessor for a Safe of the ${flavour} flavour on sep: ` +
-      `no code at ${own.join(', ')}`);
+    const r = await json({ chain });
+    assert.deepEqual([r.exit, r.code], [2, 'refused']);
+    assert.ok(r.message.startsWith(`no SimulateTxAccessor for a Safe of the ${flavour} flavour ` +
+      `on ${chain}: no code at ${own.join(', ')}`), r.message);
     assert.equal(hits.filter(isSimulation).length, 0);
   }
+  // zkSync singleton on Sepolia is refused even when zkSync accessor has bytecode
+  [world.chainId, world.slot, world.code, hits] =
+    ['0xaa36a7', slot(ZK_SINGLETONS[0] ?? ''), [SAFE, ...ZK], []];
+  const crossChain = await json({ chain: 'sep' });
+  assert.deepEqual([crossChain.exit, crossChain.code], [2, 'refused']);
+  assert.ok(crossChain.message.includes('none deployed on chain 11155111'), crossChain.message);
+  assert.equal(hits.filter(isSimulation).length, 0);
 });
 
 test('strict decode: any other answer of simulateAndRevert is a server error', async () => {
@@ -525,6 +536,10 @@ test('pinpointBatch locates reverting inner call, rejects MultiSendCallOnly dele
       operation: 0 }, 'sep'), []);
     assert.deepEqual(await pinpointBatch(ep, SAFE, { to: MSCO_1_5_0 as Address, value: 0n,
       data: '0x1234', operation: 1 }, 'sep'), []);
+    // Official zkSync MultiSendCallOnly is not deployed on Sepolia -> ignored
+    assert.deepEqual(await pinpointBatch(ep, SAFE, {
+      to: '0x0408EF011960d02349d50286D20531229BCef773', value: 0n, data: batchData, operation: 1,
+    }, 'sep'), []);
 
     // MultiSendCallOnly 1.5.0: call 1 succeeds, call 2 (op=1, to=zeroAddress -> SAFE) rejected
     const ctx = await resolveSafeSimContext(ep, SAFE, 'sep');

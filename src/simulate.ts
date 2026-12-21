@@ -3,8 +3,8 @@ import { decodeErrorResult, decodeFunctionResult, encodeFunctionData, getAddress
 import type { Address, Hex } from 'viem';
 import { chainIdOf } from './chains.ts';
 import type { Command, Result, Values } from './cli.ts';
-import { ACCESSORS, BATCH_CONTRACTS, GUARD_SLOT, isZksyncSingleton, readSingleton, slotAddress }
-  from './deployments.ts';
+import { accessorsFor, batchContractAt, BATCH_CONTRACTS, GUARD_SLOT, isZksyncSingleton,
+  readSingleton, slotAddress } from './deployments.ts';
 import { CliError } from './errors.ts';
 import { decodeBatch } from './guard.ts';
 import type { Tx } from './guard.ts';
@@ -135,16 +135,20 @@ async function safeVersion(ep: RpcEndpoint, input: Call, signal?: AbortSignal): 
   return version;
 }
 
-/** The first SimulateTxAccessor with code of the flavour of the Safe's singleton. */
+/** The first SimulateTxAccessor officially deployed on the chain for the singleton flavour. */
 async function findAccessor(ep: RpcEndpoint, input: Call,
   signal?: AbortSignal): Promise<Address> {
   const flavour = isZksyncSingleton(await readSingleton(ep, input.safe, { signal })) ?
     'zksync' : 'evm';
-  for (const accessor of ACCESSORS[flavour]) {
+  const chainId = chainIdOf(input.chain);
+  const candidates = accessorsFor(flavour, chainId);
+  for (const accessor of candidates) {
     if (await codeAt(ep, accessor, signal) !== '0x') return accessor;
   }
+  const why = candidates.length === 0
+    ? `none deployed on chain ${chainId}` : `no code at ${candidates.join(', ')}`;
   throw refused(`no SimulateTxAccessor for a Safe of the ${flavour} flavour on ${input.chain}: ` +
-    `no code at ${ACCESSORS[flavour].join(', ')}`);
+    why);
 }
 
 /** [success word][length word][abi.encode(estimate, success, returnData)], all checked. */
@@ -299,7 +303,7 @@ async function pinpointCall(
 /** Simulates each decoded inner call of a MultiSend batch to pinpoint which call reverts. */
 export async function pinpointBatch(ep: RpcEndpoint, safe: Address, tx: Tx, chain: string,
   options: { signal?: AbortSignal; simCtx?: SafeSimContext } = {}): Promise<BatchPinpoint[]> {
-  const contract = BATCH_CONTRACTS.get(tx.to.toLowerCase());
+  const contract = batchContractAt(tx.to, chainIdOf(chain));
   if (tx.operation !== 1 || contract === undefined) return [];
   const decoded = decodeBatch(tx.data);
   if ('error' in decoded) return [];
