@@ -175,7 +175,12 @@ function enqueue<T>(host: string, deadline: AbortSignal, work: () => Promise<T>)
   void next.finally(() => {
     if (lanes.get(host) === next) lanes.delete(host);
   });
-  return raceAbort(turn, deadline);
+  // raceAbort rejects before an abort can reach the queue, the fetch or the retry wait below it,
+  // so this is the only place that sees the reason of the signal.
+  return raceAbort(turn, deadline).catch((error: unknown) => {
+    if (error !== deadline.reason) throw error;
+    throw new CliError('network_error', `${host} -> aborted: ${describe(error)}`);
+  });
 }
 
 /** One JSON-RPC call: its result or its revert. Retries a rate limit up to MAX_ATTEMPTS times,
