@@ -20,6 +20,7 @@ import {
 import type { Call } from '../src/build.ts';
 import { COMMANDS, main } from '../src/cli.ts';
 import { CliError, EXIT } from '../src/errors.ts';
+import { decodeStrictUtf8 } from '../src/fs-safe.ts';
 import { endpoint } from '../src/rpc.ts';
 import './home.ts';
 
@@ -515,3 +516,11 @@ test('toSafeTx and multiSendData throw plain errors; readSource, findMultiSend, 
     const res = summary(built);
     assert.ok(res.text.some((line) => line.includes('operation 0 (call)')));
   });
+
+test('decodeStrictUtf8 gives null for bytes that are not UTF-8', () => {
+  assert.equal(decodeStrictUtf8(Buffer.from('\ufeffhé 🚀')), 'hé 🚀');
+  assert.equal(decodeStrictUtf8(new Uint8Array()), '');
+  for (const bad of [[0xff], [0xc3], [0xed, 0xa0, 0x80], [0xc0, 0x80]]) {
+    assert.equal(decodeStrictUtf8(new Uint8Array(bad)), null, String(bad));
+  }
+});
