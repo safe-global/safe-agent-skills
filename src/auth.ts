@@ -23,7 +23,7 @@ type AuthStatus = {
 type KeySource = Omit<AuthStatus, 'quotaRemaining' | 'quotaError'>;
 
 /** Where the API key comes from. It never returns the key, and never asks a vault for it. */
-export function currentAuthStatus(): KeySource {
+function currentAuthStatus(): KeySource {
   if (envApiKey() !== undefined) {
     return { configured: true, source: 'env', target: 'SAFE_API_KEY' };
   }
