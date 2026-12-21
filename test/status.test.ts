@@ -365,7 +365,9 @@ test('an invalid or impossible Safe state is an error on both paths', async () =
   const bad: [Reply, string][] = [
     [{ body: { ...good, address: fill('ab') } }, 'no valid address in the answer'],
     [{ body: { ...good, owners: ['0x1234'] } }, 'no valid owners in the answer'],
-    [{ body: { ...good, version: null } }, 'no valid version in the answer'],
+    [{ body: { ...good, version: null } },
+      'Safe has no readable version in the API answer (custom singleton)'],
+    [{ body: { ...good, version: 123 } }, 'no valid version in the answer'],
     [{ body: { ...good, threshold: -1 } }, 'no valid threshold in the answer'],
     [{ body: { ...good, nonce: String(maxUint256 + 1n) } }, 'no valid nonce in the answer'],
     [{ body: { ...good, owners: [A, A] } }, owners],
