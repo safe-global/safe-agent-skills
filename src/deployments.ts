@@ -70,12 +70,14 @@ function versionMap(
   return new Map(entries);
 }
 
-const ZKSYNC_SINGLETONS = new Set(
+const singletonsOf = (flavour: Flavour): ReadonlySet<string> => new Set(
   SINGLETON_VERSIONS.flatMap((version) => [
-    ...addressesOf(getSafeSingletonDeployments({ version }), 'zksync'),
-    ...addressesOf(getSafeL2SingletonDeployments({ version }), 'zksync'),
+    ...addressesOf(getSafeSingletonDeployments({ version }), flavour),
+    ...addressesOf(getSafeL2SingletonDeployments({ version }), flavour),
   ]).map((a) => a.toLowerCase()),
 );
+const EVM_SINGLETONS = singletonsOf('evm');
+const ZKSYNC_SINGLETONS = singletonsOf('zksync');
 
 /** The SimulateTxAccessor deployments of each flavour, in the order of preference. */
 export const ACCESSORS: Record<Flavour, readonly Address[]> = {
@@ -132,6 +134,11 @@ export function batchContractAt(address: string, chainId: number): BatchContract
 /** An EraVM singleton: its Safe cannot delegatecall a contract of the evm flavour. */
 export const isZksyncSingleton = (address: string) =>
   ZKSYNC_SINGLETONS.has(address.toLowerCase());
+
+/** An official Safe or SafeL2, 1.3.0 or later. The address comes from the code (CREATE2), so it
+ * names the same code on every chain. */
+export const isOfficialSingleton = (address: string) =>
+  EVM_SINGLETONS.has(address.toLowerCase()) || isZksyncSingleton(address);
 
 /** Where a storage read runs: tag is a block tag (default latest); signal: as for rpc(). */
 type ReadAt = { signal?: AbortSignal; tag?: string };

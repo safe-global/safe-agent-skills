@@ -11,7 +11,8 @@ import {
   readRegularFileSync, resolveNewOutPath, writeFileAtomicSync, writeFileExclusiveSync,
 } from '../src/fs-safe.ts';
 import {
-  addressArg, cut, fieldText, isObject, loadKey, parseJson, quote, readPrivateKeyFile,
+  addressArg, cut, fieldText, isEntry, isHex, isObject, loadKey, parseJson, quote, readPrivateKeyFile,
+  QUANTITY_RE,
 } from '../src/lib.ts';
 import { readText } from '../src/net.ts';
 
@@ -149,4 +150,20 @@ test('shared lib/net helpers validate objects, parse JSON, bound text, and read 
   assert.equal(await readText(new Response('hello').body, 10), 'hello');
   assert.equal(await readText(new Response('hello world').body, 5), null);
   assert.equal(await readText(null, 5), '');
+});
+
+test('isHex takes whole bytes only, or the form of a given pattern', () => {
+  for (const good of ['0x', '0x00', '0xAbCd']) assert.equal(isHex(good), true, good);
+  for (const bad of ['0x0', '00', '0xzz', '0x00\n', '', 16, null, undefined]) {
+    assert.equal(isHex(bad), false, String(bad));
+  }
+  assert.equal(isHex('0x0', QUANTITY_RE), true);
+  assert.equal(isHex('0x', QUANTITY_RE), false);
+  assert.equal(isHex(`0x${'1'.repeat(65)}`, QUANTITY_RE), false);
+});
+
+test('isEntry is true for the script of the process only', () => {
+  assert.equal(isEntry(import.meta.url), true);
+  assert.equal(isEntry(new URL('../src/lib.ts', import.meta.url).href), false);
+  assert.equal(isEntry(new URL('./no-such-file.ts', import.meta.url).href), false);
 });

@@ -11,6 +11,20 @@ export type RpcEndpoint = { url: string; host: string };
 export type RpcCall = { method: string; params: unknown[] };
 type RpcError = { code: number; message: string; data: unknown };
 export type RpcAnswer = { result: unknown } | { error: RpcError };
+
+/** An error of the node that is not a revert, with its JSON-RPC code and message, so that a
+ * caller does not parse them out of the text. */
+export class JsonRpcError extends CliError {
+  readonly rpcCode: number;
+  readonly rpcMessage: string;
+
+  constructor(line: string, error: { code: number; message: string }) {
+    super('rejected', `${line} -> JSON-RPC error ${error.code}: ${quote(error.message)}`);
+    this.rpcCode = error.code;
+    this.rpcMessage = error.message;
+  }
+}
+
 /** rpc: the public RPC of a chain or why there is none; shortName: its chain prefix, as `eth` in
  * `eth:0x…`. */
 export type ConfigChain = { rpc: RpcEndpoint | string; shortName: string | null };
@@ -116,8 +130,7 @@ function retryReason(status: number, answer: RpcAnswer | null):
 /** The answer; throws for an error that is not a revert, and for a body that is no answer. */
 function settle(line: string, status: number, answer: RpcAnswer | null): RpcAnswer {
   if (answer !== null && 'error' in answer && !isRevert(answer.error)) {
-    const { code, message } = answer.error;
-    throw new CliError('rejected', `${line} -> JSON-RPC error ${code}: ${quote(message)}`);
+    throw new JsonRpcError(line, answer.error);
   }
   if (answer !== null) return answer;
   const code = status >= 300 && status < 500 ? 'rejected' : 'server_error';
