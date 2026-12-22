@@ -15,10 +15,10 @@
   },
   "dependencies": {
     "@safe-global/safe-deployments": "1.37.68",
-    "viem": "2.58.10"
+    "viem": "2.58.13"
   },
   "devDependencies": {
-    "@types/node": "24.19.4",
+    "@types/node": "24.19.5",
     "typescript": "6.0.3"
   }
 }
