@@ -1,4 +1,5 @@
 import { after, before, test } from 'node:test';
+import type { TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -7,7 +8,7 @@ import {
   parseAbi, parseAbiParameters, toHex, zeroAddress,
 } from 'viem';
 import type { Address, Hex } from 'viem';
-import { GUARD_SLOT, SENTINEL } from '../src/deployments.ts';
+import { GUARD_SLOT, SENTINEL, isOfficialSingleton } from '../src/deployments.ts';
 import { endpoint } from '../src/rpc.ts';
 import {
   MAX_SIM_LOGS, MAX_STORAGE_PROBES, buildSimulateRequest, decodeSimLogs,
@@ -193,7 +194,7 @@ type SimMode =
   | 'access-list-err' | 'access-list-overflow' | 'access-list-no-override'
   | 'access-list-reverted' | 'gated-module' | 'sim-module-write'
   | 'balance-cap' | 'balance-at-cap' | 'balance-one-sided' | 'pre-snapshot-err'
-  | 'truncated-with-storage' | 'silent-native' | 'unpinned-zero';
+  | 'truncated-with-storage' | 'silent-native' | 'unpinned-zero' | 'given-logs';
 
 type MockState = {
   owners: Address[]; threshold: bigint; nonce: bigint; modules: Address[]; nextModule: Address;
@@ -204,6 +205,9 @@ type MockState = {
 let rpcUrl = '';
 let simMode: SimMode = 'ok';
 let simBlockNumber: string | undefined = '0x10';
+let givenLogs: unknown;
+let singletonBefore = SINGLETON;
+let refuseAccessList = false;
 const okCall = (returnData: Hex) => ({ status: '0x1', returnData, gasUsed: '0x0', logs: [] });
 const failCall = () => ({ status: '0x0', returnData: '0x', gasUsed: '0x0', logs: [] });
 
@@ -212,7 +216,7 @@ function baseState(): MockState {
     owners: [OTHER], threshold: 2n, nonce: 5n, modules: [], nextModule: SENTINEL,
     native: 2n * 10n ** 18n,
     slots: {
-      [SLOT_SINGLETON]: padAddr(SINGLETON), [SLOT_THRESHOLD]: word(2n), [SLOT_NONCE]: word(5n),
+      [SLOT_SINGLETON]: padAddr(singletonBefore), [SLOT_THRESHOLD]: word(2n), [SLOT_NONCE]: word(5n),
       [GUARD_SLOT.toLowerCase()]: padAddr(zeroAddress),
       [MODULE_GUARD_SLOT]: padAddr(zeroAddress), [FALLBACK_SLOT]: padAddr(zeroAddress),
     },
@@ -289,6 +293,8 @@ function applySimMode(afterSt: MockState): Record<string, unknown> {
   } else if (simMode === 'nft-no-double') {
     afterSt.balances[NFT.toLowerCase()] = 0n;
     res.logs = [mkLog(NFT, 'Transfer(address,address,uint256)', [padAddr(SAFE), padAddr(OTHER), word(9n)], '0x')];
+  } else if (simMode === 'given-logs') {
+    res.logs = givenLogs;
   } else if (simMode === 'silent-nonce') {
     afterSt.slots[SLOT_NONCE] = word(99n);
   } else if (simMode === 'silent-approved-hash') {
@@ -330,7 +336,7 @@ type Overrides = Record<string, { stateDiff?: Record<string, Hex> } | undefined>
 
 /** The list of a node: it depends on the call and on its storage override, as on a real one. */
 function handleAccessList(params: unknown[]): Record<string, unknown> {
-  if (simMode === 'access-list-err') return { error: { code: -32601, message: 'Method not found' } };
+  if (simMode === 'access-list-err' || refuseAccessList) return { error: { code: -32601, message: 'Method not found' } };
   const [call, , overrides] = params as [{ to: string; data: string }, string, Overrides?];
   const injected = overrides?.[SAFE]?.stateDiff?.[SIM_MODULE_SLOT] !== undefined;
   if (simMode === 'access-list-no-override' && overrides !== undefined) {
@@ -685,7 +691,7 @@ test('simulateDiff distinguishes execution errors from unsupported RPC and forma
 
   const lines = formatSimulationDiff({
     supported: true, status: 'reverted', complete: true, gasUsed: '1', logCount: 2,
-    truncatedLogs: false, stateVerified: false,
+    truncatedLogs: false, stateVerified: false, notes: ['a gap'],
     assetDeltas: [{ asset: 'native', delta: '500', transfers: 1 }, { asset: USDC, delta: '0', transfers: 0 }],
     nftTransfers: [{ asset: NFT, from: SAFE, to: OTHER, tokenId: '7' }],
     erc1155Transfers: [{ asset: ERC1155, from: SAFE, to: OTHER, tokenId: '3', amount: '9' }],
@@ -710,4 +716,91 @@ test('simulateDiff distinguishes execution errors from unsupported RPC and forma
   assert.ok(lines.some((l) => l.includes(`SignedMessage ${MSG_HASH}`)));
   assert.ok(lines.some((l) => l.includes(`ChangedStorage ${APPROVED_SLOT}`)));
   assert.ok(lines.some((l) => l.includes('StateUnreadable storage')));
+  assert.equal(lines.at(-1), '  note: a gap');
+});
+
+const MULTISEND_CALL_ONLY = getAddress('0x9641d764fc13c8B624c04430C7356C1C7C8102e2');
+const MULTISEND = getAddress('0x38869bF66a61cF6bDB996A6aE40D5853Fd43B526');
+const ranFor = (event: string, module: Address) => mkLog(SAFE, event, [padAddr(module)], '0x');
+const OWN_RUN = ranFor('ExecutionFromModuleSuccess(address)', SIM_MODULE);
+const CALL = { to: OTHER, value: 0n, data: '0x' as Hex, operation: 0 as const };
+const BATCH = { ...CALL, to: MULTISEND_CALL_ONLY, operation: 1 as const };
+
+/** The result on a node that gives no access list, as the public ones of several chains. */
+async function withoutAccessList(t: TestContext, tx: Parameters<typeof simulateDiff>[2],
+  mode: SimMode, logs: unknown = [], singleton = SINGLETON) {
+  t.after(() => { [refuseAccessList, singletonBefore] = [false, SINGLETON]; });
+  [refuseAccessList, singletonBefore, simMode, givenLogs] = [true, singleton, mode, logs];
+  simBlockNumber = '0x10';
+  const ep = endpoint(rpcUrl);
+  assert.ok(ep !== null);
+  const diff = await simulateDiff(ep, SAFE, tx);
+  assert.ok(diff.supported && diff.status !== 'error');
+  return diff;
+}
+const STORAGE = { kind: 'StateUnreadable', field: 'storage' };
+
+test('without an access list, a call and a batch of calls of an official Safe are verified', async (t) => {
+  // When another Safe runs a transaction, that writes nothing in this one.
+  const elsewhere = { ...OWN_RUN, address: OTHER, topics: [OWN_RUN.topics[0], padAddr(MODULE)] };
+  for (const [tx, logs] of [[CALL, []], [CALL, [elsewhere]], [BATCH, [OWN_RUN]]] as const) {
+    const diff = await withoutAccessList(t, tx, 'given-logs', logs);
+    assert.deepEqual([diff.stateVerified, diff.governanceChanges], [true, []]);
+    // What the diff can still miss is said, but not as a failed verification.
+    const [headline, note, ...rest] = formatSimulationDiff(diff);
+    assert.ok(headline?.endsWith('0 governance change(s)'));
+    assert.match(note ?? '', /^ {2}note: the RPC gives no access list, .*emits no event/);
+    assert.deepEqual(rest, []);
+  }
+  const hash = await withoutAccessList(t, BATCH, 'approve-hash-event');
+  assert.deepEqual([hash.stateVerified, hash.governanceChanges],
+    [true, [{ kind: 'ApprovedHash', owner: OTHER, hash: SAMPLE_HASH }]]);
+});
+
+test('without an access list, storage that other code could write is not verified', async (t) => {
+  const executed = (event: string) => mkLog(SAFE, event, [SAMPLE_HASH], word(0n));
+  const hashes = Array.from({ length: MAX_STORAGE_PROBES + 1 }, (_, i) =>
+    mkLog(SAFE, 'ApproveHash(bytes32,address)', [word(BigInt(i + 1)), padAddr(OTHER)], '0x'));
+  const cases: [string, Parameters<typeof simulateDiff>[2], SimMode, unknown?, Address?][] = [
+    ['a delegatecall to an unknown contract', { ...BATCH, to: OTHER }, 'given-logs', [OWN_RUN]],
+    ['MultiSend, which can delegatecall', { ...BATCH, to: MULTISEND }, 'given-logs', [OWN_RUN]],
+    ['an unknown singleton', CALL, 'given-logs', [], OTHER],
+    ['a changed singleton', CALL, 'silent-gov'],
+    ['a transaction of the Safe', CALL, 'given-logs', [executed('ExecutionSuccess(bytes32,uint256)')]],
+    ['one that fails', CALL, 'given-logs', [executed('ExecutionFailure(bytes32,uint256)')]],
+    ['a module', BATCH, 'given-logs',
+      [ranFor('ExecutionFromModuleSuccess(address)', MODULE), OWN_RUN]],
+    ['one that fails', CALL, 'given-logs', [ranFor('ExecutionFromModuleFailure(address)', MODULE)]],
+    ['a log that does not parse', CALL, 'given-logs', [{ address: SAFE }]],
+    ['no logs in the answer', CALL, 'given-logs', null],
+    ['too many logs', CALL, 'truncated-with-storage'],
+    ['more hashes than probes', CALL, 'given-logs', hashes],
+  ];
+  for (const [name, tx, mode, logs, singleton] of cases) {
+    const diff = await withoutAccessList(t, tx, mode, logs, singleton);
+    assert.equal(diff.stateVerified, false, name);
+    assert.deepEqual(diff.governanceChanges.filter((c) => c.kind === 'StateUnreadable'),
+      [STORAGE], name);
+  }
+});
+
+test('with an access list, the result has no note', async () => {
+  const ep = endpoint(rpcUrl);
+  assert.ok(ep !== null);
+  [simBlockNumber, simMode, givenLogs] = ['0x10', 'given-logs', []];
+  const diff = await simulateDiff(ep, SAFE, CALL);
+  assert.ok(diff.supported && diff.status === 'success' && diff.stateVerified);
+  assert.deepEqual(diff.notes, []);
+});
+
+test('isOfficialSingleton knows each official Safe from 1.3.0, and nothing else', () => {
+  for (const official of [SINGLETON, SINGLETON_NEW, SINGLETON.toLowerCase(),
+    '0xfb1bffC9d739B8D520DaF37dF666da4C687191EA', // GnosisSafeL2 1.3.0, eip155
+    '0x1727c2c531cf966f902e5927b98490fdfb3b2b70']) { // SafeL2 1.3.0 on zkSync
+    assert.equal(isOfficialSingleton(official), true, official);
+  }
+  // GnosisSafe 1.1.1 can change its singleton, and is not supported.
+  for (const other of [SAFE, '0x34CfAC646f301356fAa8B21e94227e3583Fe3F5F', '']) {
+    assert.equal(isOfficialSingleton(other), false, other);
+  }
 });

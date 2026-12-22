@@ -5,7 +5,7 @@ import {
 import type { Address, Hex } from 'viem';
 import { decodeBatch } from './guard.ts';
 import type { Tx } from './guard.ts';
-import { GUARD_SLOT, SENTINEL } from './deployments.ts';
+import { BATCH_CONTRACTS, GUARD_SLOT, SENTINEL, isOfficialSingleton } from './deployments.ts';
 import { CliError } from './errors.ts';
 import { QUANTITY_RE, cut, isHex, isObject } from './lib.ts';
 import { JsonRpcError, rpc } from './rpc.ts';
@@ -40,8 +40,9 @@ type LogEffects = {
   erc1155Transfers: Erc1155Transfer[]; approvals: SimulatedApproval[];
 };
 type DecodedSimLogs = LogEffects | { logCount: number; truncatedLogs: true };
+/** notes: what a verified result can still miss. */
 type StateEffects = {
-  gasUsed: string; governanceChanges: GovernanceChange[]; stateVerified: boolean;
+  gasUsed: string; governanceChanges: GovernanceChange[]; stateVerified: boolean; notes: string[];
 };
 type Failure = { supported: true; status: 'error'; reason: string } |
   { supported: false; reason: string };
@@ -71,6 +72,9 @@ const NATIVE_LOG_ADDRESSES = [
   getAddress('0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee'),
   getAddress('0xfffffffffffffffffffffffffffffffffffffffe'),
 ];
+
+const NO_ACCESS_LIST_NOTE = 'the RPC gives no access list, so this does not show a balance ' +
+  'change in a token that emits no event and that the transaction does not call directly';
 
 const slotWord = (slot: bigint): Hex => pad(toHex(slot), { size: 32 });
 const ZERO_WORD = slotWord(0n);
@@ -106,6 +110,11 @@ const TOPIC = {
   approveHash: topicOf('ApproveHash(bytes32,address)'),
   signMsg: topicOf('SignMsg(bytes32)'),
 };
+/** A Safe logs one of these for each transaction that it runs, also inside another one. */
+const EXECUTION_TOPICS: readonly (Hex | undefined)[] = [
+  topicOf('ExecutionSuccess(bytes32,uint256)'), topicOf('ExecutionFailure(bytes32,uint256)'),
+  topicOf('ExecutionFromModuleSuccess(address)'), topicOf('ExecutionFromModuleFailure(address)'),
+];
 
 type SimCall = Record<string, string>;
 type BlockStateCall = {
@@ -146,13 +155,14 @@ type Pass1 = {
 /** What the first run and the reads before it show; tokens: the balances that they cover. */
 type Found = {
   p1: Pass1; before: SafeSnapshot; changes: GovernanceChange[]; decoded: DecodedSimLogs;
-  tokens: Address[]; balancesOk: boolean;
+  tokens: Address[]; deltas: Map<Asset, bigint>; balancesOk: boolean;
 };
 /** What to compare next. storageOk and balancesOk are false when something is left out. */
 type AuditPlan = {
   events: EventSlots; slots: Hex[]; tokens: Address[]; storageOk: boolean; balancesOk: boolean;
+  notes: string[];
 };
-type Audit = { changes: GovernanceChange[]; deltas: Map<Asset, bigint> };
+type Audit = { changes: GovernanceChange[]; deltas: Map<Asset, bigint>; notes: string[] };
 
 const topicAddress = (topic: Hex): Address => getAddress(`0x${topic.slice(-40)}`);
 /** The first count words of the data; none when it is shorter. */
@@ -614,7 +624,7 @@ async function readBefore(run: Run, p1: Pass1, tokens: readonly Address[]): Prom
 
 /** The storage and the contracts that the simulated call touches. It has to be the same call with
  * the same storage override: a target can tell another call apart and write a slot only in the
- * simulated one. A node that refuses the override gives no list, so nothing is verified. */
+ * simulated one. A node that refuses the override gives no list: see onlySafeCodeWrites. */
 async function fetchAccessList(run: Run, tag: string): Promise<AccessList> {
   const { calls: [call], stateOverrides } = targetBlock(run.safe, run.tx);
   const params = [call, tag, ...(stateOverrides === undefined ? [] : [stateOverrides])];
@@ -701,6 +711,33 @@ const infrastructure = (snapshots: readonly SafeSnapshot[]): (Address | null)[] 
 const nftAssets = (decoded: DecodedSimLogs): Address[] =>
   (decoded.truncatedLogs ? [] : decoded.nftTransfers.map((transfer) => transfer.asset));
 
+const isNestedExecution = (safe: Address, log: ParsedLog): boolean => {
+  const [event, module] = log.topics;
+  return log.address === safe && EXECUTION_TOPICS.includes(event) &&
+    !(module && topicAddress(module) === SIM_MODULE);
+};
+
+/** True when the Safe has the same official singleton before and after the call. */
+function keepsOfficialSingleton(before: SafeSnapshot, after: SafeSnapshot): boolean {
+  const word = before.core.get('singleton');
+  const singleton = addressIn(word);
+  return singleton !== null && isOfficialSingleton(singleton) &&
+    word === after.core.get('singleton');
+}
+
+/** True when no code but that of an official Safe could write to the storage of the Safe. That
+ * code writes the state that the snapshots compare, and hashes that it logs, so the diff shows each
+ * change without an access list. A Safe transaction or a module that runs inside the call can
+ * delegatecall any contract, but the Safe logs that it ran. */
+function onlySafeCodeWrites({ safe, tx }: Run, { p1, before, decoded }: Found): boolean {
+  if (!keepsOfficialSingleton(before, p1.after.snapshot)) return false;
+  const batch = BATCH_CONTRACTS.get(tx.to.toLowerCase());
+  if (tx.operation === 1 && batch?.name !== 'MultiSendCallOnly') return false;
+  // Without all the logs, an execution or a hash could be missing.
+  if (!Array.isArray(p1.target.logs) || decoded.truncatedLogs) return false;
+  return p1.logs.every((log) => log !== null && !isNestedExecution(safe, log));
+}
+
 /** The slots and the tokens that only the finished call reveals: from its logs, unless they are
  * truncated, and from its access list. */
 async function planAudit(run: Run, found: Found): Promise<AuditPlan> {
@@ -718,8 +755,9 @@ async function planAudit(run: Run, found: Found): Promise<AuditPlan> {
   const { targets, capped } = pickTargets(candidates,
     [run.safe, zeroAddress, ...NATIVE_LOG_ADDRESSES, ...tokens, ...nftAssets(decoded)],
     MAX_BALANCE_PROBES - tokens.length);
-  return { events, slots, tokens: targets, storageOk: access.ok && slots.length === touched.length,
-    balancesOk: !capped };
+  const allKnown = access.ok || onlySafeCodeWrites(run, found);
+  return { events, slots, tokens: targets, storageOk: allKnown && slots.length === touched.length,
+    balancesOk: !capped, notes: access.ok || decoded.truncatedLogs ? [] : [NO_ACCESS_LIST_NOTE] };
 }
 
 /** Compares the slots and the balances of the plan, and names what stays unverified. */
@@ -735,15 +773,14 @@ async function audit(run: Run, found: Found): Promise<Audit> {
   const balancesOk = found.balancesOk && plan.balancesOk && balances.ok;
   // A result with truncated logs shows no balances, and says that it is incomplete.
   if (!balancesOk && !found.decoded.truncatedLogs) changes.push(unreadable('balances'));
-  return { changes, deltas: balances.deltas };
+  return { changes: [...found.changes, ...changes], notes: plan.notes,
+    deltas: new Map([...found.deltas, ...balances.deltas]) };
 }
 
-function resultOf(
-  { p1, decoded }: Found, status: 'success' | 'reverted', governanceChanges: GovernanceChange[],
-  measured: Map<Asset, bigint>,
-): SimulationDiff {
+function resultOf({ p1, decoded }: Found, status: 'success' | 'reverted',
+  { changes: governanceChanges, deltas: measured, notes }: Audit): SimulationDiff {
   const state: StateEffects = { gasUsed: BigInt(quantity(p1.target.gasUsed) ?? 0).toString(),
-    governanceChanges, stateVerified: unreadableFields(governanceChanges).length === 0 };
+    governanceChanges, stateVerified: unreadableFields(governanceChanges).length === 0, notes };
   if (decoded.truncatedLogs) {
     return { supported: true, status: 'truncated', complete: false, ...decoded, ...state,
       reason: `${decoded.logCount} logs exceeded limit of ${MAX_SIM_LOGS}; log-based asset ` +
@@ -769,13 +806,13 @@ export async function simulateDiff(
   const changes = diffSafeSnapshots(before, p1.after.snapshot);
   const decoded = decodeSimLogs(safe, Array.isArray(p1.target.logs) ? p1.target.logs : []);
   const { deltas, ok } = balanceChanges(['native', ...tokens], balances, p1.after.balances);
-  const found: Found = { p1, before, changes, decoded, tokens,
+  const found: Found = { p1, before, changes, decoded, tokens, deltas,
     balancesOk: ok && !capped && deltas.has('native') };
   // A reverted call changes nothing, so there is nothing more to look for.
-  if (!callSucceeded(p1.target, tx.operation)) return resultOf(found, 'reverted', changes, deltas);
-  const extra = await audit(run, found);
-  return resultOf(found, 'success', [...changes, ...extra.changes],
-    new Map([...deltas, ...extra.deltas]));
+  if (!callSucceeded(p1.target, tx.operation)) {
+    return resultOf(found, 'reverted', { changes, deltas, notes: [] });
+  }
+  return resultOf(found, 'success', await audit(run, found));
 }
 
 function changeLine(change: GovernanceChange): string {
@@ -811,13 +848,14 @@ export function formatSimulationDiff(diff: SimulationDiff): string[] {
   const partial = diff.stateVerified ? ''
     : ` (partial Safe state verification; NOT VERIFIED: ${missing.join(', ')})`;
   const changes = diff.governanceChanges.map((change) => `  governance ${changeLine(change)}`);
+  const notes = diff.notes.map((note) => `  note: ${note}`);
   if (diff.status === 'truncated') {
-    return [`${title} [INCOMPLETE]: ${diff.reason}${partial}`, ...changes];
+    return [`${title} [INCOMPLETE]: ${diff.reason}${partial}`, ...changes, ...notes];
   }
   return [`${title}${diff.status === 'reverted' ? ' [REVERTED]' : ''}: ` +
     `${diff.assetDeltas.length} asset delta(s), ${diff.approvals.length} approval(s), ` +
     `${changes.length - missing.length} governance change(s)` +
     `${counted(diff.nftTransfers, 'NFT transfer')}` +
     `${counted(diff.erc1155Transfers, 'ERC-1155 transfer')}${partial}`,
-  ...effectLines(diff), ...changes];
+  ...effectLines(diff), ...changes, ...notes];
 }
