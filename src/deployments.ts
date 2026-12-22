@@ -19,6 +19,10 @@ export const SENTINEL: Address = '0x0000000000000000000000000000000000000001';
 export const GUARD_SLOT: Hex =
   '0x4a204f620c8c5ccdca3fd54d003badd85ba500436a431f0cbda4f558c93c34c8';
 
+/** owners[SENTINEL] of OwnerManager, whose owners mapping is at slot 2: the first owner. */
+export const FIRST_OWNER_SLOT: Hex =
+  '0xe90b7bceb6e7df5418fb78d8ee546e97c83a08bbccc01a0644d599ccd2a7c2e0';
+
 const SLOT_ADDRESS_RE = /^0x0{24}[0-9a-fA-F]{40}$/;
 const SINGLETON_VERSIONS = ['1.3.0', '1.4.1', '1.5.0'] as const;
 const ACCESSOR_VERSIONS = ['1.4.1', '1.3.0', '1.5.0'] as const;
@@ -141,7 +145,7 @@ export const isOfficialSingleton = (address: string) =>
   EVM_SINGLETONS.has(address.toLowerCase()) || isZksyncSingleton(address);
 
 /** Where a storage read runs: tag is a block tag (default latest); signal: as for rpc(). */
-type ReadAt = { signal?: AbortSignal; tag?: string };
+export type ReadAt = { signal?: AbortSignal; tag?: string };
 
 /** The address in a storage slot of a contract. */
 export async function slotAddress(ep: RpcEndpoint, at: Address, slot: Hex,

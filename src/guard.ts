@@ -1,5 +1,5 @@
-import { decodeFunctionData, encodeFunctionData, getAddress, parseAbi, toFunctionSelector,
-  zeroAddress } from 'viem';
+import { concat, decodeFunctionData, encodeFunctionData, getAddress, parseAbi, size,
+  toFunctionSelector, toHex, zeroAddress } from 'viem';
 import type { Address, Hex } from 'viem';
 import { BATCH_CONTRACTS } from './deployments.ts';
 
@@ -104,6 +104,15 @@ export function decodeBatch(data: Hex): { calls: BatchCall[] } | Failed {
     at = step.end;
   }
   return { calls };
+}
+
+/** The multiSend(bytes) calldata from which decodeBatch() gives these calls. */
+export function encodeBatch(calls: readonly BatchCall[]): Hex {
+  const packed = calls.map((call) => concat([toHex(call.operation, { size: 1 }), call.to,
+    toHex(call.value, { size: 32 }), toHex(size(call.data), { size: 32 }), call.data]));
+  // Without '0x', concat() gives bytes and not hex for no calls.
+  return encodeFunctionData({ abi: MULTISEND_ABI, functionName: 'multiSend',
+    args: [concat(['0x', ...packed])] }).toLowerCase() as Hex;
 }
 
 /** "<role> <address> of the Safe" when the Safe trusts this address, else null. */

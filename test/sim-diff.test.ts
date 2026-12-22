@@ -8,6 +8,7 @@ import {
   parseAbi, parseAbiParameters, toHex, zeroAddress,
 } from 'viem';
 import type { Address, Hex } from 'viem';
+import { COMMANDS, main } from '../src/cli.ts';
 import { GUARD_SLOT, SENTINEL, isOfficialSingleton } from '../src/deployments.ts';
 import { endpoint } from '../src/rpc.ts';
 import {
@@ -417,7 +418,20 @@ function handleSimulateV1(params: unknown[]): Record<string, unknown> {
   ] };
 }
 
+const simAccessorOk = () =>
+  `0x${[1n, 0x80n, 0xd25n, 1n, 0x60n, 0n].map((n) => n.toString(16).padStart(64, '0')).join('')}`;
+
 function handleRpc(method: string, params: unknown[]): Record<string, unknown> {
+  if (method === 'eth_chainId') return { result: toHex(11155111) };
+  if (method === 'eth_getCode') return { result: '0x60' };
+  if (method === 'eth_getStorageAt') {
+    return { result: `0x${'0'.repeat(24)}${SINGLETON.slice(2).toLowerCase()}` };
+  }
+  if (method === 'eth_call') {
+    return (params[0] as { data: string }).data.startsWith('0xffa1ad74')
+      ? { result: encodeAbiParameters(parseAbiParameters('string'), ['1.4.1']) }
+      : { error: { code: 3, message: 'execution reverted', data: simAccessorOk() } };
+  }
   if (method === 'eth_createAccessList') return handleAccessList(params);
   return method === 'eth_simulateV1' ? handleSimulateV1(params) : { result: '0x' };
 }
@@ -803,4 +817,37 @@ test('isOfficialSingleton knows each official Safe from 1.3.0, and nothing else'
   for (const other of [SAFE, '0x34CfAC646f301356fAa8B21e94227e3583Fe3F5F', '']) {
     assert.equal(isOfficialSingleton(other), false, other);
   }
+});
+
+test('safe tx simulate --diff works with supported and unsupported RPCs', async () => {
+  const runCli = async (argv: string[]) => {
+    let stdout = '';
+    let stderr = '';
+    const io = {
+      out: (t: string) => { stdout += t; },
+      err: (t: string) => { stderr += t; },
+      isTTY: false,
+      confirm: () => Promise.resolve(false),
+    };
+    const code = await main(argv, COMMANDS, io);
+    return { code, stdout, stderr };
+  };
+
+  simMode = 'ok';
+  const rOk = await runCli([
+    'tx', 'simulate', '--chain', 'sep', '--safe', SAFE, '--to', USDC,
+    '--rpc-url', rpcUrl, '--diff', '--json',
+  ]);
+  assert.equal(rOk.code, 0, rOk.stderr);
+  const parsedOk = JSON.parse(rOk.stdout);
+  assert.equal(parsedOk.data.diff.supported, true);
+  assert.equal(parsedOk.data.diff.assetDeltas[0].delta, '-1000000');
+
+  simMode = 'unsupported';
+  const rFb = await runCli([
+    'tx', 'simulate', '--chain', 'sep', '--safe', SAFE, '--to', USDC,
+    '--rpc-url', rpcUrl, '--diff', '--json',
+  ]);
+  assert.equal(rFb.code, 0, rFb.stderr);
+  assert.equal(JSON.parse(rFb.stdout).data.diff.supported, false);
 });
