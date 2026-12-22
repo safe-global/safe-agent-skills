@@ -145,7 +145,7 @@ test('lookup reads deployed Safe 1.4.1 (zkSync, guard, moreModules), 1.0.0, and 
       return Promise.resolve(rpcHandler(String(init?.body ?? '')));
     });
 
-    const [zkRead] = await lookup(SAFE, ['sep'], { api: false });
+    const [zkRead] = await lookup(SAFE, ['sep']);
     assert.ok(zkRead !== undefined && zkRead.status === 'deployed');
     assert.equal(zkRead.rpcHost, 'rpc.sep.test');
     if (zkRead.status === 'deployed') {
@@ -157,7 +157,7 @@ test('lookup reads deployed Safe 1.4.1 (zkSync, guard, moreModules), 1.0.0, and 
     }
 
     rpcHandler = makeRpcHandler({ version: '1.0.0', modules: [MOD1, MOD2] });
-    const [v1] = await lookup(SAFE, ['sep'], { api: false });
+    const [v1] = await lookup(SAFE, ['sep']);
     assert.ok(v1 !== undefined && v1.status === 'deployed');
     if (v1.status === 'deployed') {
       assert.equal(v1.version, '1.0.0');
@@ -167,7 +167,7 @@ test('lookup reads deployed Safe 1.4.1 (zkSync, guard, moreModules), 1.0.0, and 
     }
 
     rpcHandler = makeRpcHandler({ code: '0x' });
-    const [absent] = await lookup(SAFE, ['sep'], { api: false });
+    const [absent] = await lookup(SAFE, ['sep']);
     assert.equal(absent?.status, 'absent');
   });
 
@@ -189,14 +189,14 @@ test('lookup surfaces RPC errors: wrong chain, no VERSION, dirty slot, short bat
 
     for (const [handler, pattern] of cases) {
       current = handler;
-      const [s] = await lookup(SAFE, ['sep'], { api: false });
+      const [s] = await lookup(SAFE, ['sep']);
       assert.ok(s !== undefined && s.status === 'error');
       assert.match(s.error, pattern);
     }
 
     // Chain not listed in Safe Config Service
     t.mock.method(globalThis, 'fetch', () => Promise.resolve(configResp([])));
-    const [unlisted] = await lookup(SAFE, ['sep'], { api: false });
+    const [unlisted] = await lookup(SAFE, ['sep']);
     assert.ok(unlisted !== undefined && unlisted.status === 'error');
     assert.equal(unlisted.error,
       'no public RPC: the chain is not in the chain list of the Safe Config Service');

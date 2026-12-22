@@ -14,7 +14,7 @@ import { VERSION_CALL, checkChainId, codeAt, isDelegatedAccount, resultOf, versi
   versionParts } from './safe-read.ts';
 
 type Where = { chain: string; chainId: number; shortName: string | null };
-export type State = { status: 'deployed'; block: bigint | null; version: string; flavour: Flavour;
+type State = { status: 'deployed'; block: bigint | null; version: string; flavour: Flavour;
   owners: readonly Address[]; threshold: bigint; nonce: bigint; guard: Address | null;
   modules: readonly Address[]; moreModules: boolean } | { status: 'absent' } |
   { status: 'delegated' } | { status: 'error'; error: string };
@@ -26,8 +26,8 @@ export type State = { status: 'deployed'; block: bigint | null; version: string;
  * rpcHost: the RPC that gave the state, null for the API and for an error; shortName: from the
  * Safe Config Service. */
 export type ChainState = Where & { source: 'rpc' | 'api'; rpcHost: string | null } & State;
-/** chainDeadlineMs, lookupDeadlineMs: for tests only. api: false never reads the hosted API. */
-type LookupOptions = { chainDeadlineMs?: number; lookupDeadlineMs?: number; api?: boolean };
+/** chainDeadlineMs, lookupDeadlineMs: for tests only. */
+type LookupOptions = { chainDeadlineMs?: number; lookupDeadlineMs?: number };
 /** tag: the block of every read of the state. */
 type Reader = { ep: RpcEndpoint; safe: Address; signal: AbortSignal; tag: string };
 /** api: the hosted Transaction Service can replace failed RPCs. */
@@ -278,7 +278,7 @@ export async function lookup(address: Address, chains: readonly string[] = Objec
   const lookupMs = opts.lookupDeadlineMs ?? LOOKUP_DEADLINE_MS;
   const run = { lookup: AbortSignal.timeout(lookupMs), lookupMs,
     chainMs: opts.chainDeadlineMs ?? CHAIN_DEADLINE_MS,
-    api: opts.api !== false && !process.env.SAFE_TX_SERVICE_URL && Boolean(apiKey()) };
+    api: !process.env.SAFE_TX_SERVICE_URL && Boolean(apiKey()) };
   const config = await configChains(run.lookup);
   return pool(slugs, ({ chain, chainId }) => {
     const entry = config.get(chainId);
