@@ -10,6 +10,8 @@ const MAX_TEXT_CHARS = 1000;
 const HEX_RE = /^0x(?:[0-9a-fA-F]{2})*$/;
 /** A JSON-RPC quantity of at most 32 bytes. */
 export const QUANTITY_RE = /^0x[0-9a-fA-F]{1,64}$/;
+/** The form of an address, with no check of its checksum. */
+export const ADDRESS_FORM_RE = /^0x[0-9a-fA-F]{40}$/;
 
 export const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);

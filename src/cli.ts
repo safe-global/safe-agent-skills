@@ -7,6 +7,7 @@ import { isEntry } from './lib.ts';
 import { config, configPath } from './config.ts';
 import { CliError, EXIT } from './errors.ts';
 import { escapeLine, escapeUnsafe } from './escape.ts';
+import { INIT } from './init.ts';
 import { OWNER } from './owner.ts';
 import { SIMULATE } from './simulate.ts';
 import { STATUS } from './status.ts';
@@ -324,7 +325,7 @@ export async function main(argv: string[], commands: Command[], io: Io): Promise
   }
 }
 
-export const COMMANDS: Command[] = [STATUS, AUTH_STATUS, SIMULATE, OWNER, {
+export const COMMANDS: Command[] = [INIT, STATUS, AUTH_STATUS, SIMULATE, OWNER, {
   name: 'manifest', writes: false, options: {},
   summary: 'Print the commands, options, exit codes and error codes as JSON.',
   run() {

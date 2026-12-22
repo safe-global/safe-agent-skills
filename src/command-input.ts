@@ -5,6 +5,23 @@ import { addressArg } from './lib.ts';
 import { endpoint } from './rpc.ts';
 import type { RpcEndpoint } from './rpc.ts';
 
+/** The first line of a pipe, read without a wait for its end; null when it ends with no byte.
+ * tooLong: the error of a line of more than maxBytes. */
+export async function readFirstLine(input: AsyncIterable<Buffer>, maxBytes: number,
+  tooLong: string): Promise<string | null> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of input) {
+    const end = chunk.indexOf('\n');
+    const part = end === -1 ? chunk : chunk.subarray(0, end);
+    size += part.length;
+    if (size > maxBytes) throw new CliError('usage', tooLong);
+    chunks.push(part);
+    if (end !== -1) break;
+  }
+  return chunks.length === 0 ? null : Buffer.concat(chunks).toString('utf8').replace(/\r$/, '');
+}
+
 /** A whole number of wei as digits; the caller checks the upper bound. */
 export const WEI_RE = /^[0-9]{1,78}$/;
 
