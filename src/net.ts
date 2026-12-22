@@ -30,3 +30,24 @@ export async function readText(
   }
   return text + decoder.decode();
 }
+
+const codeOrEmpty = (err: Error): string =>
+  ('code' in err && err.code !== undefined && err.code !== '' ? String(err.code) : '');
+
+/** A cause without a message: the messages of its errors (AggregateError), else its code. */
+function causeText(cause: Error): string {
+  if (cause.message) return cause.message;
+  const errors: unknown[] = cause instanceof AggregateError ? cause.errors : [];
+  const messages = errors
+    .map((e) => (e instanceof Error ? (e.message || codeOrEmpty(e)) : String(e)))
+    .filter((m) => m !== '');
+  if (messages.length > 0) return messages.join('; ');
+  return codeOrEmpty(cause) || cause.name;
+}
+
+/** The message of an error of fetch, with its cause: the message of fetch itself says little. */
+export function describe(error: unknown): string {
+  if (!(error instanceof Error)) return String(error);
+  if (!(error.cause instanceof Error)) return error.message;
+  return `${error.message}: ${causeText(error.cause)}`;
+}

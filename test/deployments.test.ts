@@ -6,7 +6,7 @@ import type { AddressInfo } from 'node:net';
 import { getAddress } from 'viem';
 import type { Address } from 'viem';
 import {
-  ACCESSORS, BATCH_CONTRACTS, GUARD_SLOT, MULTISEND_CALL_ONLY, SENTINEL, accessorsFor,
+  BATCH_CONTRACTS, GUARD_SLOT, MULTISEND_CALL_ONLY, SENTINEL, accessorsFor,
   batchContractAt, isZksyncSingleton, multiSendCallOnlyFor, readSingleton, slotAddress,
 } from '../src/deployments.ts';
 import { CliError } from '../src/errors.ts';
@@ -17,16 +17,6 @@ const SINGLETON = getAddress('0x41675C099F32341bf84BFc5382aF534df5C7461a');
 test('deployment constants and isZksyncSingleton identify official Safe contracts', () => {
   assert.equal(SENTINEL, '0x0000000000000000000000000000000000000001');
   assert.equal(GUARD_SLOT, '0x4a204f620c8c5ccdca3fd54d003badd85ba500436a431f0cbda4f558c93c34c8');
-  assert.deepEqual(ACCESSORS.evm, [
-    '0x3d4BA2E0884aa488718476ca2FB8Efc291A46199',
-    '0x59AD6735bCd8152B84860Cb256dD9e96b85F69Da',
-    '0x727a77a074D1E6c4530e814F89E618a3298FC044',
-    '0x07EfA797c55B5DdE3698d876b277aBb6B893654C',
-  ]);
-  assert.deepEqual(ACCESSORS.zksync, [
-    '0xdd35026932273768A3e31F4efF7313B5B7A7199d',
-    '0x4191E2e12E8BC5002424CE0c51f9947b02675a44',
-  ]);
   assert.ok(MULTISEND_CALL_ONLY.evm.has('1.4.1'));
   assert.ok(MULTISEND_CALL_ONLY.evm.has('1.5.0'));
   assert.ok(MULTISEND_CALL_ONLY.zksync.has('1.4.1'));

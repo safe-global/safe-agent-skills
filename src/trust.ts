@@ -6,17 +6,12 @@ declare const UNTRUSTED_BRAND: unique symbol;
 /** Compile-time brand for external API/onchain strings that must never be treated as trusted. */
 export type Untrusted<T> = T & { readonly [UNTRUSTED_BRAND]: true };
 
-export type InjectionScan = {
+type InjectionScan = {
   suspected: boolean;
   truncated: boolean;
   matchedRules: string[];
 };
 export type SecuritySignal = { field: string; rules: string[]; preview: string };
-export type TrustEnvelope<TTrusted, TUntrusted> = {
-  trusted: TTrusted;
-  untrusted: TUntrusted;
-  securitySignals: SecuritySignal[];
-};
 
 const MAX_SCAN_CHARS = 4096;
 const MAX_PREVIEW_CHARS = 160;

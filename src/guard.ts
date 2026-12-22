@@ -148,27 +148,30 @@ export function batchNote(tx: Tx): string | null {
   return `batch of ${n} call${n === 1 ? '' : 's'} through ${contract.name} ${contract.version}`;
 }
 
-/** The approval with no limit that this call gives, or null. */
-function riskOf(to: Address, data: Hex): string | null {
+/** The risk of one call in a table, or null. */
+function riskOf(table: Record<string, Risk>, to: Address, data: Hex): string | null {
   const hex = data.slice(2).toLowerCase();
-  const risk = RISKS[hex.slice(0, 8)];
+  const risk = table[hex.slice(0, 8)];
   if (risk === undefined || hex.length < 2 * risk.bytes) return null;
   return risk.text(to, hex);
 }
 
-/** Warnings that never refuse: each approval with no limit, also in an official batch. */
-export function risks(tx: Tx): string[] {
+/** The risks of the transaction in a table, or of each call of an official batch. */
+function findRisks(table: Record<string, Risk>, tx: Tx): string[] {
   if (tx.operation === 0) {
-    const risk = riskOf(tx.to, tx.data);
+    const risk = riskOf(table, tx.to, tx.data);
     return risk === null ? [] : [`the transaction ${risk}`];
   }
   const decoded = BATCH_CONTRACTS.has(tx.to.toLowerCase()) ? decodeBatch(tx.data) : null;
   if (decoded === null || 'error' in decoded) return [];
   return decoded.calls.flatMap((call, i) => {
-    const risk = call.operation === 0 ? riskOf(call.to, call.data) : null;
+    const risk = call.operation === 0 ? riskOf(table, call.to, call.data) : null;
     return risk === null ? [] : [`call ${i + 1} ${risk}`];
   });
 }
+
+/** Warnings that never refuse: each approval with no limit, also in an official batch. */
+export const risks = (tx: Tx): string[] => findRisks(RISKS, tx);
 
 const wordHex = (hex: string, i: number) => `0x${field(hex, 4 + 32 * i, 32)}`;
 
@@ -188,84 +191,5 @@ const ADMIN_RISKS: Record<string, Risk> = {
     text: (to, hex) => `revokes role ${wordHex(hex, 0)} on ${to} from ${wordAddress(hex, 1)}` },
 };
 
-function adminRiskOf(to: Address, data: Hex): string | null {
-  const hex = data.slice(2).toLowerCase();
-  const risk = ADMIN_RISKS[hex.slice(0, 8)];
-  if (risk === undefined || hex.length < 2 * risk.bytes) return null;
-  return risk.text(to, hex);
-}
-
 /** High-privilege admin/upgrade warnings (proxy upgrades, ownership transfers, role grants). */
-export function adminRisks(tx: Tx): string[] {
-  if (tx.operation === 0) {
-    const risk = adminRiskOf(tx.to, tx.data);
-    return risk === null ? [] : [`the transaction ${risk}`];
-  }
-  const decoded = BATCH_CONTRACTS.has(tx.to.toLowerCase()) ? decodeBatch(tx.data) : null;
-  if (decoded === null || 'error' in decoded) return [];
-  return decoded.calls.flatMap((call, i) => {
-    const risk = call.operation === 0 ? adminRiskOf(call.to, call.data) : null;
-    return risk === null ? [] : [`call ${i + 1} ${risk}`];
-  });
-}
-
-export type Movement =
-  | {
-    kind: 'native' | 'erc20-transfer';
-    asset: Address | 'native';
-    to: Address;
-    amount: string;
-  }
-  | {
-    kind: 'token-transferFrom' | 'token-approve';
-    asset: Address;
-    to: Address;
-    from?: Address;
-    amountOrTokenId: string;
-  };
-
-const SEL_TRANSFER = selector('function transfer(address to, uint256 value)');
-const SEL_TRANSFER_FROM = selector(
-  'function transferFrom(address from, address to, uint256 value)');
-const SEL_APPROVE = selector('function approve(address spender, uint256 value)');
-
-/**
- * Decodes static token call selectors. transfer(address,uint256) is ERC-20 only, whereas
- * transferFrom(address,address,uint256) and approve(address,uint256) share identical 4-byte
- * selectors across ERC-20 (amount) and ERC-721 (tokenId), so they report amountOrTokenId.
- */
-function tokenMovement(to: Address, data: Hex): Movement | null {
-  const hex = data.slice(2).toLowerCase();
-  const sel = hex.slice(0, 8);
-  if (sel === SEL_TRANSFER && hex.length >= 136) {
-    return { kind: 'erc20-transfer', asset: to, to: wordAddress(hex, 0),
-      amount: word(hex, 1).toString() };
-  }
-  if (sel === SEL_TRANSFER_FROM && hex.length >= 200) {
-    return { kind: 'token-transferFrom', asset: to, from: wordAddress(hex, 0),
-      to: wordAddress(hex, 1), amountOrTokenId: word(hex, 2).toString() };
-  }
-  if (sel === SEL_APPROVE && hex.length >= 136) {
-    return { kind: 'token-approve', asset: to, to: wordAddress(hex, 0),
-      amountOrTokenId: word(hex, 1).toString() };
-  }
-  return null;
-}
-
-function callMovements(
-  c: { to: Address; value: bigint; data: Hex; operation: number },
-): Movement[] {
-  if (c.operation !== 0) return [];
-  const out: Movement[] = c.value > 0n
-    ? [{ kind: 'native', asset: 'native', to: c.to, amount: c.value.toString() }] : [];
-  const tok = tokenMovement(c.to, c.data);
-  return tok === null ? out : [...out, tok];
-}
-
-/** Static asset movement summary across top-level call or decoded official MultiSend batch. */
-export function extractMovements(tx: Tx): Movement[] {
-  if (tx.operation === 0) return callMovements(tx);
-  const decoded = BATCH_CONTRACTS.has(tx.to.toLowerCase()) ? decodeBatch(tx.data) : null;
-  if (decoded === null || 'error' in decoded) return [];
-  return decoded.calls.flatMap(callMovements);
-}
+export const adminRisks = (tx: Tx): string[] => findRisks(ADMIN_RISKS, tx);

@@ -6,7 +6,7 @@ import { CliError } from './errors.ts';
 import type { ErrorCode } from './errors.ts';
 import { escapeLine } from './escape.ts';
 import { APP, identity, publicUserAgent } from './identity.ts';
-import { readText, safeFetch } from './net.ts';
+import { describe, readText, safeFetch } from './net.ts';
 import { raceAbort } from './rpc.ts';
 
 export type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
@@ -278,26 +278,6 @@ function nextWait(p: Prepared, outcome: Outcome, attempt: number): Wait | null {
     return { ms, text: (ms / 1000).toFixed(3) };
   }
   return seconds <= MAX_RETRY_AFTER_S ? { ms: seconds * 1000, text: String(seconds) } : null;
-}
-
-function describe(error: unknown): string {
-  if (!(error instanceof Error)) return String(error);
-  if (!(error.cause instanceof Error)) return error.message;
-  return `${error.message}: ${causeText(error.cause)}`;
-}
-
-const codeOrEmpty = (err: Error): string =>
-  ('code' in err && err.code !== undefined && err.code !== '' ? String(err.code) : '');
-
-/** A cause without a message: the messages of its errors (AggregateError), else its code. */
-function causeText(cause: Error): string {
-  if (cause.message) return cause.message;
-  const errors: unknown[] = cause instanceof AggregateError ? cause.errors : [];
-  const messages = errors
-    .map((e) => (e instanceof Error ? (e.message || codeOrEmpty(e)) : String(e)))
-    .filter((m) => m !== '');
-  if (messages.length > 0) return messages.join('; ');
-  return codeOrEmpty(cause) || cause.name;
 }
 
 function parseBody(text: string): unknown {

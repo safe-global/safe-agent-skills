@@ -5,7 +5,7 @@ import {
 } from 'viem';
 import type { Hex } from 'viem';
 import {
-  adminRisks, batchNote, decodeBatch, extractMovements, risks, safeChanges,
+  adminRisks, batchNote, decodeBatch, risks, safeChanges,
 } from '../src/guard.ts';
 import type { BatchCall, Trusted } from '../src/guard.ts';
 
@@ -262,51 +262,4 @@ test('adminRisks detects all six high-privilege selectors at top level and in ba
   assert.equal(found.length, 6);
   assert.match(found[1] ?? '', /init calldata/);
   assert.match(found[5] ?? '', /revokes role/);
-});
-
-test('extractMovements captures native/ERC-20 flows and ignores value on delegatecall', () => {
-  const xfer = encodeFunctionData({
-    abi: erc20Abi, functionName: 'transfer', args: [SPENDER, 100n],
-  });
-  const xferFrom = encodeFunctionData({
-    abi: erc20Abi, functionName: 'transferFrom', args: [SAFE, SPENDER, 200n],
-  });
-  const approve = encodeFunctionData({
-    abi: erc20Abi, functionName: 'approve', args: [SPENDER, 300n],
-  });
-
-  // Top-level native + ERC-20 transfer.
-  assert.deepEqual(extractMovements({ to: TOKEN, value: 5n, data: xfer, operation: 0 }), [
-    { kind: 'native', asset: 'native', to: TOKEN, amount: '5' },
-    { kind: 'erc20-transfer', asset: TOKEN, to: SPENDER, amount: '100' },
-  ]);
-
-  // Top-level delegatecall with non-zero value to non-MultiSend must return [].
-  assert.deepEqual(extractMovements({ to: TARGET, value: 999n, data: '0x', operation: 1 }), []);
-
-  // Batch containing transferFrom, approve, and an inner delegatecall with value > 0n:
-  // inner delegatecall must NOT emit a bogus native ETH transfer movement.
-  const batch = encodeMultiSend([
-    { operation: 0, to: TOKEN, value: 0n, data: xferFrom },
-    { operation: 0, to: TOKEN, value: 0n, data: approve },
-    { operation: 1, to: TARGET, value: 12345n, data: xfer },
-  ]);
-  assert.deepEqual(extractMovements({ to: MULTISEND_141, value: 0n, data: batch, operation: 1 }), [
-    { kind: 'token-transferFrom', asset: TOKEN, from: SAFE, to: SPENDER, amountOrTokenId: '200' },
-    { kind: 'token-approve', asset: TOKEN, to: SPENDER, amountOrTokenId: '300' },
-  ]);
-
-  // ERC-721 transferFrom/approve share identical selectors with ERC-20 and report amountOrTokenId.
-  const nftXfer = encodeFunctionData({
-    abi: erc20Abi, functionName: 'transferFrom', args: [SAFE, SPENDER, 7n],
-  });
-  const nftApprove = encodeFunctionData({
-    abi: erc20Abi, functionName: 'approve', args: [SPENDER, 7n],
-  });
-  assert.deepEqual(extractMovements({ to: TOKEN, value: 0n, data: nftXfer, operation: 0 }), [
-    { kind: 'token-transferFrom', asset: TOKEN, from: SAFE, to: SPENDER, amountOrTokenId: '7' },
-  ]);
-  assert.deepEqual(extractMovements({ to: TOKEN, value: 0n, data: nftApprove, operation: 0 }), [
-    { kind: 'token-approve', asset: TOKEN, to: SPENDER, amountOrTokenId: '7' },
-  ]);
 });
