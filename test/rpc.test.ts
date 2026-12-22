@@ -192,3 +192,84 @@ test('publicRpc and configChains enforce NO_AUTHENTICATION, paginate, and send S
     setMcpContext(false);
   }
 });
+
+test('an abort in the queue, in flight, in a retry wait or before the call is a network_error',
+  async (t) => {
+    const { host } = new URL(BASE);
+    const aborted = (methods: string, why: string) =>
+      ({ code: 'network_error', message: `${host} ${methods} -> aborted: ${why}` });
+    const single = { body: { jsonrpc: '2.0', id: 1, result: '0x1' } };
+    let hits = 0;
+
+    await t.test('in the queue, where the call is never sent', async () => {
+      const methods: string[] = [];
+      const arrived = Promise.withResolvers<undefined>();
+      const release = Promise.withResolvers<Reply>();
+      handler = (req) => {
+        methods.push((JSON.parse(req.body) as { method: string }).method);
+        arrived.resolve(undefined);
+        return release.promise;
+      };
+      const first = rpc(EP, 'eth_blockNumber', [], new AbortController().signal);
+      const controller = new AbortController();
+      const queued = rpc(EP, 'eth_chainId', [], controller.signal);
+      await arrived.promise;
+      controller.abort(new Error('queue timeout'));
+      try {
+        await assert.rejects(queued, aborted('eth_chainId', 'queue timeout'));
+      } finally {
+        release.resolve(single);
+      }
+      assert.deepEqual(await first, { result: '0x1' });
+      await rpc(EP, 'eth_gasPrice', [], new AbortController().signal);
+      assert.deepEqual(methods, ['eth_blockNumber', 'eth_gasPrice']);
+    });
+
+    for (const [name, methods, call] of [
+      ['rpc', 'eth_call', (signal: AbortSignal) => rpc(EP, 'eth_call', [], signal)],
+      // A batch names each of its methods once.
+      ['rpcBatch', 'eth_call, eth_chainId', (signal: AbortSignal) => rpcBatch(EP,
+        ['eth_call', 'eth_chainId', 'eth_call'].map((method) => ({ method, params: [] })), signal)],
+    ] as const) {
+      await t.test(`${name} in flight`, async () => {
+        const controller = new AbortController();
+        hits = 0;
+        handler = () => {
+          hits += 1;
+          controller.abort(new Error('flight timeout'));
+          return single;
+        };
+        await assert.rejects(call(controller.signal), aborted(methods, 'flight timeout'));
+        assert.equal(hits, 1, 'no other request after the abort');
+      });
+    }
+
+    await t.test('in the wait before a retry', async () => {
+      const controller = new AbortController();
+      hits = 0;
+      handler = () => {
+        hits += 1;
+        setTimeout(() => { controller.abort(new Error('sleep timeout')); }, 100);
+        return { status: 429, headers: { 'Retry-After': '5' }, body: {} };
+      };
+      const start = performance.now();
+      await assert.rejects(rpc(EP, 'eth_call', [], controller.signal),
+        aborted('eth_call', 'sleep timeout'));
+      assert.ok(performance.now() - start < 4_000, 'the abort ends the wait of 5 s');
+      assert.equal(hits, 1);
+    });
+
+    await t.test('before the call', async () => {
+      hits = 0;
+      handler = () => { hits += 1; return single; };
+      await assert.rejects(rpc(EP, 'eth_call', [], AbortSignal.abort(new Error('too late'))),
+        aborted('eth_call', 'too late'));
+      assert.equal(hits, 0);
+    });
+  });
+
+test('with a deadline that does not abort, an error of the call keeps its own code', async () => {
+  handler = () => ({ status: 404, body: 'not found' });
+  await assert.rejects(rpc(EP, 'eth_call', [], new AbortController().signal),
+    { code: 'rejected', message: /HTTP 404: not a JSON-RPC answer/ });
+});

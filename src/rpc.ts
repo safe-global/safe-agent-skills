@@ -178,7 +178,9 @@ export function raceAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<
 
 const lanes = new Map<string, Promise<unknown>>();
 
-function enqueue<T>(host: string, deadline: AbortSignal, work: () => Promise<T>): Promise<T> {
+/** Runs work when the calls before it on the host are done; methods names it in the error. */
+function enqueue<T>(host: string, methods: string, deadline: AbortSignal,
+  work: () => Promise<T>): Promise<T> {
   const turn = (lanes.get(host) ?? Promise.resolve()).then(() => {
     deadline.throwIfAborted();
     return work();
@@ -188,7 +190,12 @@ function enqueue<T>(host: string, deadline: AbortSignal, work: () => Promise<T>)
   void next.finally(() => {
     if (lanes.get(host) === next) lanes.delete(host);
   });
-  return raceAbort(turn, deadline);
+  // raceAbort rejects before an abort can reach the queue, the fetch or the retry wait below it,
+  // so this is the only place that sees the reason of the signal.
+  return raceAbort(turn, deadline).catch((error: unknown) => {
+    if (error !== deadline.reason) throw error;
+    throw new CliError('network_error', `${host} ${methods} -> aborted: ${describe(error)}`);
+  });
 }
 
 /** One JSON-RPC call: its result or its revert. Retries a rate limit up to MAX_ATTEMPTS times,
@@ -199,7 +206,7 @@ function enqueue<T>(host: string, deadline: AbortSignal, work: () => Promise<T>)
 export function rpc(ep: RpcEndpoint, method: string, params: unknown[],
   deadline?: AbortSignal): Promise<RpcAnswer> {
   if (deadline === undefined) return attempts(ep, method, params);
-  return enqueue(ep.host, deadline, () => attempts(ep, method, params, deadline));
+  return enqueue(ep.host, method, deadline, () => attempts(ep, method, params, deadline));
 }
 
 function parseBatchItem(item: unknown): [number, RpcAnswer] | null {
@@ -246,9 +253,10 @@ export async function rpcBatch(
   if (calls.length === 1) {
     return [await rpc(ep, calls[0].method, calls[0].params, deadline)];
   }
+  const methods = [...new Set(calls.map((call) => call.method))].join(', ');
   const batch = deadline === undefined
     ? await tryBatch(ep, calls)
-    : await enqueue(ep.host, deadline, () => tryBatch(ep, calls, deadline));
+    : await enqueue(ep.host, methods, deadline, () => tryBatch(ep, calls, deadline));
   if (batch !== null) return batch;
   const out: RpcAnswer[] = [];
   for (const call of calls) {
