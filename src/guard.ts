@@ -15,6 +15,7 @@ type Risk = { bytes: number; text: (to: Address, hex: string) => string | null }
 const BATCH_CALLS_MAX = 1000;
 /** operation 1 byte | to 20 bytes | value 32 bytes | data length 32 bytes */
 const CALL_HEAD_BYTES = 85;
+/** Batches are encoded by tx build and decoded here with this one ABI. */
 const MULTISEND_ABI = parseAbi(['function multiSend(bytes transactions) payable']);
 const SELECTOR = toFunctionSelector(MULTISEND_ABI[0]);
 const NOT_EXACT = 'the calldata is not the exact ABI encoding of multiSend(bytes)';

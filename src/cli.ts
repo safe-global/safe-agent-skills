@@ -3,6 +3,7 @@ import { Writable } from 'node:stream';
 import { inspect, parseArgs } from 'node:util';
 import type { ParseArgsOptionsConfig } from 'node:util';
 import { AUTH_STATUS } from './auth.ts';
+import { BUILD } from './build.ts';
 import { isEntry } from './lib.ts';
 import { config, configPath } from './config.ts';
 import { CliError, EXIT } from './errors.ts';
@@ -325,7 +326,7 @@ export async function main(argv: string[], commands: Command[], io: Io): Promise
   }
 }
 
-export const COMMANDS: Command[] = [INIT, STATUS, AUTH_STATUS, SIMULATE, OWNER, {
+export const COMMANDS: Command[] = [INIT, STATUS, AUTH_STATUS, BUILD, SIMULATE, OWNER, {
   name: 'manifest', writes: false, options: {},
   summary: 'Print the commands, options, exit codes and error codes as JSON.',
   run() {

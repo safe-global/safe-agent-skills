@@ -1,6 +1,8 @@
 import { decodeFunctionResult, encodeFunctionData, parseAbi } from 'viem';
 import type { Address, Hex } from 'viem';
-import type { ReadAt } from './deployments.ts';
+import { isZksyncSingleton, readSingleton } from './deployments.ts';
+import type { Flavour, ReadAt } from './deployments.ts';
+import { chainIdOf } from './chains.ts';
 import { CliError } from './errors.ts';
 import { QUANTITY_RE, isHex, quote } from './lib.ts';
 import { JsonRpcError, publicRpc, rpc } from './rpc.ts';
@@ -113,4 +115,20 @@ export async function supportedVersion(ep: RpcEndpoint, at: SafeRef, floor: stri
   if (version !== null && isFrom130(version)) return version;
   const shown = version === null ? 'no readable VERSION()' : `Safe version ${quote(version)}`;
   throw refused(`${at.safe} on ${at.chain} has ${shown}: ${floor}`);
+}
+
+/** The first official deployment with code on the chain, for the singleton flavour of the Safe.
+ * what: the contract and the kind of Safe that needs it, for the refusal. */
+export async function findDeployment(ep: RpcEndpoint, { safe, chain }: SafeRef, what: string,
+  addressesFor: (flavour: Flavour, chainId: number) => readonly Address[],
+  signal?: AbortSignal): Promise<{ address: Address; flavour: Flavour }> {
+  const flavour = isZksyncSingleton(await readSingleton(ep, safe, { signal })) ? 'zksync' : 'evm';
+  const chainId = chainIdOf(chain);
+  const candidates = addressesFor(flavour, chainId);
+  for (const address of candidates) {
+    if (await codeAt(ep, address, { signal }) !== '0x') return { address, flavour };
+  }
+  const why = candidates.length === 0
+    ? `none deployed on chain ${chainId}` : `no code at ${candidates.join(', ')}`;
+  throw refused(`no ${what} of the ${flavour} flavour on ${chain}: ${why}`);
 }
