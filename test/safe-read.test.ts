@@ -8,7 +8,7 @@ import type { Hex } from 'viem';
 import { endpoint } from '../src/rpc.ts';
 import type { RpcEndpoint } from '../src/rpc.ts';
 import {
-  callSafe, checkChainId, connect, isDelegatedAccount, supportedVersion, versionParts,
+  callSafe, checkChainId, connect, isDelegatedAccount, latestBlock, supportedVersion, versionParts,
 } from '../src/safe-read.ts';
 
 type Call = { method: string; params: unknown[] };
@@ -72,6 +72,16 @@ test('callSafe refuses a revert and an EVM error, and keeps other errors', async
   }
   answer = () => ({ error: { code: -32603, message: 'internal error' } });
   await assert.rejects(callSafe(EP, AT, call), { code: 'rejected' });
+});
+
+test('latestBlock gives the number and the tag to read at that block', async () => {
+  answer = () => ({ result: '0x00aB' });
+  assert.deepEqual(await latestBlock(EP), { block: 171n, tag: '0xab' });
+  for (const result of ['0x', 'latest', null]) {
+    answer = () => ({ result });
+    await assert.rejects(latestBlock(EP), { code: 'server_error',
+      message: `${EP.host} eth_blockNumber: not hex` });
+  }
 });
 
 test('connect and checkChainId refuse the RPC of another chain', async () => {

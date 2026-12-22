@@ -6,17 +6,19 @@ import { createServer } from 'node:http';
 import type { IncomingHttpHeaders, IncomingMessage, ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { fileURLToPath } from 'node:url';
-import { concat, encodeAbiParameters, encodeFunctionData, parseAbi, parseAbiParameters, size,
-  toHex, zeroAddress } from 'viem';
+import { concat, decodeFunctionData, encodeAbiParameters, encodeFunctionData, keccak256, parseAbi,
+  parseAbiParameters, size, toHex, zeroAddress } from 'viem';
 import type { Address, Hex } from 'viem';
 import { COMMANDS, main } from '../src/cli.ts';
 import { rpcOption } from '../src/command-input.ts';
+import { FIRST_OWNER_SLOT, SENTINEL } from '../src/deployments.ts';
 import { CliError, EXIT } from '../src/errors.ts';
 import type { ErrorCode } from '../src/errors.ts';
+import { decodeBatch, encodeBatch } from '../src/guard.ts';
 import { endpoint, rpc } from '../src/rpc.ts';
 import { codeAt, resultOf, versionOf } from '../src/safe-read.ts';
 import {
-  checkGuard, pinpointBatch, resolveSafeSimContext, simulate, simulateWithContext,
+  checkGuard, firstFailure, pinpointBatch, resolveSafeSimContext, simulate, simulateWithContext,
 } from '../src/simulate.ts';
 import { VERSION } from '../src/version.ts';
 import './home.ts';
@@ -44,6 +46,8 @@ const MULTISENDS = ['0xA238CBeb142c10Ef7Ad8442C6D1f9E89e07e7761',
   '0x309D0B190FeCCa8e1D5D8309a16F7e3CB133E885', '0x9641d764fc13c8B624c04430C7356C1C7C8102e2',
   '0x0408EF011960d02349d50286D20531229BCef773', '0x8D29bE29923b68abfDD21e541b9374737B49cdAD'];
 const MSCO_1_5_0 = '0xA83c336B20401Af773B6219BA5027174338D1836';
+const MSCO_1_4_1 = '0x9641d764fc13c8B624c04430C7356C1C7C8102e2';
+const WETH = '0xfFf9976782d46CC05630D1f6eBAb18b2324d6B14';
 const UA = `safe-cli/${VERSION} (+https://github.com/safe-global/safe-agent-skills; test)`;
 const PUBLIC_UA = `safe-cli/${VERSION} (+https://github.com/safe-global/safe-agent-skills)`;
 const SECRET = 'not-a-real-secret';
@@ -74,7 +78,7 @@ const S1_CALLDATA = `0xb4faba09${word(BigInt(ACCESSORS[0] ?? ''))}${word(0x40n)}
 const slot = (address: string) => `0x${'0'.repeat(24)}${address.slice(2)}`;
 
 let world: { chainId: unknown; slot: unknown; code: string[]; version: Reply; simulation: Reply;
-  codeError?: string; delegated?: string };
+  codeError?: string; delegated?: string; block?: string; simulate?: (hit: Hit) => Reply };
 let queue: Reply[] = [];
 let hits: Hit[] = [];
 let configs: Record<string, Reply> = {};
@@ -112,6 +116,7 @@ const METHODS = new Map<string, (first: unknown) => Reply>([
   ['eth_chainId', () => ok(world.chainId)],
   ['eth_getStorageAt', () => ok(world.slot)],
   ['eth_getCode', getCode],
+  ['eth_blockNumber', () => ok(world.block)],
 ]);
 
 function rpcReply(hit: Hit): Reply {
@@ -120,7 +125,8 @@ function rpcReply(hit: Hit): Reply {
   const [first] = hit.params ?? [];
   const reply = METHODS.get(hit.method ?? '');
   if (reply !== undefined) return reply(first);
-  return JSON.stringify(first).includes('0xffa1ad74') ? world.version : world.simulation;
+  if (JSON.stringify(first).includes('0xffa1ad74')) return world.version;
+  return world.simulate === undefined ? world.simulation : world.simulate(hit);
 }
 
 function route(hit: Hit): Reply {
@@ -229,16 +235,21 @@ test('a revert gives its reason, a panic code, raw data or no reason, with exit 
 });
 
 test('a target with no code: data or a delegatecall warns, a transfer does not', async () => {
-  const warning = `WARNING the target ${EOA} has no code on sep: the call does nothing.`;
+  const warning = (what: string) =>
+    `WARNING the target ${EOA} has no code on sep: the call ${what}.`;
+  const nothing = warning('does nothing');
   const data = '0xa9059cbb';
-  const cases: [Flags, string[], boolean][] = [[{ data }, [], true],
-    [{ delegatecall: true }, [], true], [{}, [], false], [{ data: '0x' }, [], false],
-    [{ data }, [EOA], false], [{ delegatecall: true }, [EOA], false]];
+  // A delegatecall never sends its value.
+  const cases: [Flags, string[], string | null][] = [[{ data }, [], nothing],
+    [{ data, value: '7' }, [], warning('runs no code and only sends 7 wei')],
+    [{ delegatecall: true }, [], nothing], [{ delegatecall: true, value: '7' }, [], nothing],
+    [{}, [], null], [{ data: '0x', value: '7' }, [], null], [{ data }, [EOA], null],
+    [{ data, value: '7' }, [EOA], null], [{ delegatecall: true }, [EOA], null]];
   for (const [flags, code, warns] of cases) {
     world.code = [SAFE, ...ACCESSORS, ...code];
     assert.equal((await json(flags)).data.targetHasCode, code.length > 0);
     const r = await sim(flags);
-    assert.deepEqual(r.lines.slice(1, -3), ['Result: would succeed', ...(warns ? [warning] : [])]);
+    assert.deepEqual(r.lines.slice(1, -3), ['Result: would succeed', ...(warns ? [warns] : [])]);
   }
   [world.codeError, hits] = [EOA, []];
   await fails('rejected', `${host} eth_getCode -> JSON-RPC error -32602: "bad"`, { data });
@@ -469,83 +480,80 @@ test('exported helpers: rpcOption, resultOf, codeAt, versionOf, resolveSafeSimCo
     assert.equal((await simulateWithContext(ep, tx, ctx)).success, true);
   });
 
-test('checkGuard handles no guard, codeless guard, allowed, reason, panic, custom error, and fallback',
-  async () => {
-    const ep = endpoint(`${origin}/rpc`);
-    assert.ok(ep !== null);
-    const GUARD: Address = '0x4444444444444444444444444444444444444444';
-    const tx = { to: EOA as Address, value: 0n, data: '0x' as Hex, operation: 0 as const };
+const GUARD: Address = '0x4444444444444444444444444444444444444444';
+const OWNER: Address = '0x5555555555555555555555555555555555555555';
+const GUARD_CHECK = parseAbi(['function checkTransaction(address to, uint256 value, bytes data, ' +
+  'uint8 operation, uint256 safeTxGas, uint256 baseGas, uint256 gasPrice, address gasToken, ' +
+  'address refundReceiver, bytes signatures, address msgSender)']);
+/** The answers of checkGuard() when a guard with code is installed. */
+const guardAnswers = (reply: Reply) => [ok(slot(GUARD)), ok('0x60'), ok(slot(OWNER)), reply];
 
-    queue = [ok(slot(zeroAddress))];
+test('checkGuard: no guard, no code, a guard that allows and one that reverts', async () => {
+  const ep = endpoint(`${origin}/rpc`);
+  assert.ok(ep !== null);
+  const tx = { to: EOA as Address, value: 3n, data: '0x12' as Hex, operation: 0 as const };
+  queue = [ok(slot(zeroAddress))];
+  assert.deepEqual(await checkGuard(ep, SAFE, tx),
+    { guard: null, allowed: true, executor: null, revertText: null });
+  queue = [ok(slot(GUARD)), ok('0x')];
+  assert.deepEqual(await checkGuard(ep, SAFE, tx), { guard: GUARD, allowed: false,
+    executor: null, revertText: `guard ${GUARD} has no contract code` });
+
+  [queue, hits] = [guardAnswers(ok('0x')), []];
+  assert.deepEqual(await checkGuard(ep, SAFE, tx),
+    { guard: GUARD, allowed: true, executor: OWNER, revertText: null });
+  // The first owner is owners[SENTINEL] of the mapping at slot 2, and the guard sees it as the
+  // sender of the transaction.
+  assert.equal(FIRST_OWNER_SLOT, keccak256(encodeAbiParameters(
+    [{ type: 'address' }, { type: 'uint256' }], [SENTINEL, 2n])));
+  assert.deepEqual(hits[2]?.params, [SAFE, FIRST_OWNER_SLOT, 'latest']);
+  assert.deepEqual(decodeFunctionData({ abi: GUARD_CHECK, data: callData(hits[3]) as Hex }).args,
+    [EOA, 3n, '0x12', 0, 0n, 0n, 0n, zeroAddress, zeroAddress, '0x', OWNER]);
+
+  // A revert is no denial: real signatures or another owner can pass.
+  const reverts: [Reply, string][] = [
+    [reverted(errorString('blocked by guard')), '"blocked by guard"'],
+    [reverted(concat(['0x4e487b71', toHex(0x11n, { size: 32 })])), 'panic 0x11'],
+    [reverted('0xdeadbeef'), 'revert data 0xdeadbeef'],
+    [fail(3, 'guard denied', '0x'), '"guard denied"']];
+  for (const [reply, revertText] of reverts) {
+    queue = guardAnswers(reply);
     assert.deepEqual(await checkGuard(ep, SAFE, tx),
-      { guard: null, allowed: true, revertText: null });
-
-    queue = [ok(slot(GUARD)), ok('0x')];
-    assert.deepEqual(await checkGuard(ep, SAFE, tx),
-      { guard: GUARD, allowed: false, revertText: `guard ${GUARD} has no contract code` });
-
-    queue = [ok(slot(GUARD)), ok('0x60'), ok('0x')];
-    assert.deepEqual(await checkGuard(ep, SAFE, tx),
-      { guard: GUARD, allowed: true, revertText: null });
-
-    queue = [ok(slot(GUARD)), ok('0x60'), reverted(errorString('blocked by guard'))];
-    assert.deepEqual(await checkGuard(ep, SAFE, tx),
-      { guard: GUARD, allowed: false, revertText: '"blocked by guard"' });
-
-    const panic = concat(['0x4e487b71', toHex(0x11n, { size: 32 })]);
-    queue = [ok(slot(GUARD)), ok('0x60'), reverted(panic)];
-    assert.deepEqual(await checkGuard(ep, SAFE, tx),
-      { guard: GUARD, allowed: false, revertText: 'panic 0x11' });
-
-    queue = [ok(slot(GUARD)), ok('0x60'), reverted('0xdeadbeef')];
-    assert.deepEqual(await checkGuard(ep, SAFE, tx),
-      { guard: GUARD, allowed: false, revertText: 'revert data 0xdeadbeef' });
-
-    queue = [ok(slot(GUARD)), ok('0x60'), fail(3, 'guard denied', '0x')];
-    assert.deepEqual(await checkGuard(ep, SAFE, tx),
-      { guard: GUARD, allowed: false, revertText: '"guard denied"' });
-
-    // CLI --check-guard output for no guard, allowed, and reverted
-    world.slot = slot(SAFE_L2_1_4_1);
-    queue = [ok('0xaa36a7'), ok('0x60'), version('1.4.1'), ok(slot(SAFE_L2_1_4_1)), ok('0x60'),
-      ok('0x'), reverted(S1), ok(slot(zeroAddress))];
-    const noGuardCli = await sim({ 'check-guard': true });
-    assert.ok(noGuardCli.lines.includes('Guard: none installed.'));
-
-    queue = [ok('0xaa36a7'), ok('0x60'), version('1.4.1'), ok(slot(SAFE_L2_1_4_1)), ok('0x60'),
-      ok('0x'), reverted(S1), ok(slot(GUARD)), ok('0x60'), ok('0x')];
-    const allowCli = await sim({ 'check-guard': true });
-    assert.ok(allowCli.lines.includes(`Guard ${GUARD}: checkTransaction allows it with ` +
-      'empty signatures; checkAfterExecution did not run.'));
-
-    queue = [ok('0xaa36a7'), ok('0x60'), version('1.4.1'), ok(slot(SAFE_L2_1_4_1)), ok('0x60'),
-      ok('0x'), reverted(S1), ok(slot(GUARD)), ok('0x60'), reverted('0xdeadbeef')];
-    const revCli = await sim({ 'check-guard': true });
-    assert.ok(revCli.lines.includes(`Guard ${GUARD}: checkTransaction with empty signatures ` +
-      'REVERTED (revert data 0xdeadbeef).'));
-  });
-
-test('a guard that denies the transaction decides the result', async () => {
-  const guard = '0x4444444444444444444444444444444444444444';
-  const denied = 'Result: would revert at the guard: "blocked by guard"';
-  const answers = (simulation: Hex, guardReply: Reply) => [ok('0xaa36a7'), ok('0x60'),
-    version('1.4.1'), ok(slot(SAFE_L2_1_4_1)), ok('0x60'), ok('0x'), reverted(simulation),
-    ok(slot(guard)), ok('0x60'), guardReply];
-  const deny = reverted(errorString('blocked by guard'));
-  const cases: [Hex, string][] = [[S1, 'succeeds'], [S2, `reverts: "${REASON}"`]];
-  for (const [simulation, inner] of cases) {
-    queue = answers(simulation, deny);
-    const { code, lines } = await sim({ 'check-guard': true });
-    assert.equal(code, 0);
-    assert.deepEqual(lines.slice(1, 3), [denied, `Inner call without the guard: ${inner}`]);
-    assert.ok(!lines.join('\n').includes('would succeed'));
+      { guard: GUARD, allowed: null, executor: OWNER, revertText });
   }
-  const states: [Hex, Reply, boolean, boolean][] = [[S1, deny, false, true],
-    [S1, ok('0x'), true, true], [S2, ok('0x'), false, false]];
-  for (const [simulation, guardReply, executable, success] of states) {
-    queue = answers(simulation, guardReply);
+});
+
+test('--check-guard: the result says what the guard lets the simulation know', async () => {
+  const start = (simulation: Hex) => [ok('0xaa36a7'), ok('0x60'), version('1.4.1'),
+    ok(slot(SAFE_L2_1_4_1)), ok('0x60'), ok('0x'), reverted(simulation)];
+  const deny = reverted(errorString('blocked by guard'));
+  const check = `Guard ${GUARD}: checkTransaction for the owner ${OWNER} with empty signatures`;
+  const allows = `${check} allows it; checkAfterExecution did not run.`;
+  const reverts = `${check} REVERTED ("blocked by guard"); with real signatures or another owner ` +
+    'it may pass.';
+  const stopped = `Result: would revert at the guard: guard ${GUARD} has no contract code`;
+  const each = `Guard ${GUARD}: each transaction reverts.`;
+  const cases: [Hex, Reply[], boolean | null, string[], string][] = [
+    [S1, [ok(slot(zeroAddress))], true, ['Result: would succeed'], 'Guard: none installed.'],
+    [S1, guardAnswers(ok('0x')), null, ['Result: would succeed'], allows],
+    [S1, guardAnswers(deny), null, ['Result: unknown: the inner call would succeed, but the ' +
+      'guard reverted in this check.'], reverts],
+    [S1, [ok(slot(GUARD)), ok('0x')], false, [stopped, 'Inner call without the guard: succeeds'],
+      each],
+    [S2, [ok(slot(zeroAddress))], false, [`Result: would revert: "${REASON}"`],
+      'Guard: none installed.'],
+    [S2, guardAnswers(ok('0x')), false, [`Result: would revert: "${REASON}"`], allows],
+    [S2, guardAnswers(deny), false, [`Result: would revert: "${REASON}"`], reverts],
+    [S2, [ok(slot(GUARD)), ok('0x')], false,
+      [stopped, `Inner call without the guard: reverts: "${REASON}"`], each]];
+  for (const [simulation, guardReplies, executable, result, line] of cases) {
+    queue = [...start(simulation), ...guardReplies];
+    const { code, lines } = await sim({ 'check-guard': true });
+    assert.deepEqual([code, lines.slice(1, 1 + result.length)], [0, result]);
+    assert.ok(lines.includes(line), lines.join('\n'));
+    queue = [...start(simulation), ...guardReplies];
     const { exit, data } = await json({ 'check-guard': true });
-    assert.deepEqual([exit, data.executable, data.success], [0, executable, success]);
+    assert.deepEqual([exit, data.executable, data.success], [0, executable, simulation === S1]);
   }
 });
 
@@ -554,30 +562,90 @@ const pack = (op: 0 | 1, to: Address, value: bigint, data: Hex) =>
   concat([toHex(op, { size: 1 }), to, toHex(value, { size: 32 }),
     toHex(size(data), { size: 32 }), data]);
 const batchOf = (calls: Hex[]) => encodeFunctionData({ abi: MS_ABI, functionName: 'multiSend',
-  args: [concat(calls)] });
+  args: [concat(['0x', ...calls])] });
 
-test('--pinpoint-batch names the calls past PINPOINT_MAX that it did not simulate', async () => {
-  const answers = () => [ok('0xaa36a7'), ok('0x60'), version('1.4.1'), ok(slot(SAFE_L2_1_4_1)),
-    ok('0x60'), ok('0x60'), reverted(S6)]; // Then world.simulation: each call alone succeeds.
-  const cases: [number, string[]][] = [[25, []],
-    [26, ['  call 26 was not simulated (PINPOINT_MAX = 25)']],
-    [30, ['  calls 26 to 30 were not simulated (PINPOINT_MAX = 25)']]];
-  for (const [callCount, cut] of cases) {
-    // Only call 30 is the failing one, so nothing that was simulated shows a revert.
-    const flags: Flags = { to: MSCO_1_5_0, delegatecall: true, 'pinpoint-batch': true,
-      data: batchOf(Array.from({ length: callCount }, (_, i) =>
-        pack(0, EOA, 0n, i === 29 ? '0xdeadbeef' : '0x'))) };
-    [queue, hits] = [answers(), []];
-    const { code, lines } = await sim(flags);
-    assert.equal(code, 0);
-    assert.equal(hits.filter(isSimulation).length, 26);
-    assert.equal(lines.filter((l) => /^  call \d+ \(.*: ok /.test(l)).length, 25);
-    assert.deepEqual(lines.filter((l) => l.includes('not simulated')), cut);
-    assert.ok(lines.some((l) => l.includes('Each call is simulated alone on the current state')));
-    queue = answers();
-    const { batchPinpoint } = (await json(flags)).data;
-    assert.deepEqual([batchPinpoint.status, batchPinpoint.callCount, batchPinpoint.simulatedCount,
-      batchPinpoint.steps.length], ['simulated', callCount, 25, 25]);
+/** A node that runs a batch in order on a Safe that holds some WETH: a call with a value wraps it,
+ * one with data sends that amount. Before the block of the batch, the Safe holds nothing. */
+const BLOCK = '0x10';
+const SIMULATE = parseAbi([
+  'function simulateAndRevert(address targetContract, bytes calldataPayload)',
+  'function simulate(address to, uint256 value, bytes data, uint8 operation)']);
+const send = (amount: bigint) => pack(0, WETH, 0n, toHex(amount, { size: 32 }));
+const wrap = (amount: bigint) => pack(0, WETH, amount, '0x');
+function runInOrder(held: bigint,
+  calls: { value: bigint; data: Hex; operation: number }[]): boolean {
+  let balance = held;
+  for (const { value, data, operation } of calls) {
+    balance += value - (data === '0x' ? 0n : BigInt(data));
+    if (balance < 0n || operation === 1) return false;
+  }
+  return true;
+}
+function batchNode(held: bigint, returnsReason: boolean) {
+  return ({ params }: Hit): Reply => {
+    const outer = decodeFunctionData({ abi: SIMULATE, data: callData({ params } as Hit) as Hex });
+    const inner = decodeFunctionData({ abi: SIMULATE, data: outer.args[1] as Hex });
+    const [, value, data, operation] = inner.args as [Address, bigint, Hex, number];
+    const batch = operation === 1 ? decodeBatch(data) : { calls: [{ value, data, operation }] };
+    assert.ok('calls' in batch);
+    if (runInOrder(params?.[1] === BLOCK ? held : 0n, batch.calls)) return reverted(S1);
+    return reverted(failed(operation === 1 && !returnsReason ? '0x' : errorString(REASON)));
+  };
+}
+
+test('encodeBatch gives the calldata from which decodeBatch reads the same calls', () => {
+  const calls = [{ operation: 0, to: WETH as Address, value: 5n, data: '0x' as Hex },
+    { operation: 1, to: zeroAddress, value: 0n, data: '0x1234abcd' as Hex }];
+  const packed = [pack(0, WETH, 5n, '0x'), pack(1, zeroAddress, 0n, '0x1234abcd')];
+  for (const count of [0, 1, 2]) {
+    const data = encodeBatch(calls.slice(0, count));
+    assert.equal(data, batchOf(packed.slice(0, count)).toLowerCase());
+    assert.deepEqual(decodeBatch(data), { calls: calls.slice(0, count) });
+  }
+});
+
+test('--pinpoint-batch finds the first call that fails when the calls run in order', async () => {
+  const at = `(${WETH}) is the first that reverts when the calls run in order, at block 16`;
+  const silent = `${at}; the MultiSend does not return the reason.`;
+  const label = 'Batch call breakdown: call';
+  // [held, calls, index, whether that call alone succeeds]
+  const cases: [bigint, Hex[], number, boolean][] = [
+    [5n, [wrap(5n), send(10n), send(5n)], 3, true], // Alone, call 2 fails and call 3 passes.
+    [2n, [send(2n), send(2n), send(2n)], 2, true], // Alone, no call fails.
+    [0n, [send(1n), wrap(9n), send(1n)], 1, false], [0n, [send(1n)], 1, false],
+    [0n, [wrap(1n), wrap(1n), wrap(1n), send(4n), wrap(9n)], 4, false]];
+  world.code = [...world.code, MSCO_1_5_0, MSCO_1_4_1];
+  world.block = BLOCK;
+  for (const [held, calls, index, alone] of cases) {
+    const flags: Flags = { delegatecall: true, 'pinpoint-batch': true, data: batchOf(calls) };
+    world.simulate = batchNode(held, true);
+    let r = await sim({ ...flags, to: MSCO_1_5_0 });
+    assert.ok(r.lines.includes(`${label} ${index} of ${calls.length} ${at}: "${REASON}"`),
+      r.lines.join('\n'));
+    world.simulate = batchNode(held, false);
+    r = await sim({ ...flags, to: MSCO_1_4_1 });
+    const line = r.lines.indexOf(`${label} ${index} of ${calls.length} ${silent}`);
+    assert.equal(r.lines[line + 1], `  Alone at that block, call ${index} ${alone
+      ? 'succeeds: the calls before it make it revert.' : `reverts: "${REASON}"`}`);
+    const { data } = await json({ ...flags, to: MSCO_1_4_1 });
+    assert.deepEqual(data.batchPinpoint, { status: 'found', callCount: calls.length, block: '16',
+      index, to: WETH, revertText: null,
+      alone: { success: alone, revertText: alone ? null : `"${REASON}"` } });
+  }
+});
+
+test('firstFailure finds each failing call with a logarithmic number of runs', async () => {
+  for (let callCount = 0; callCount <= 33; callCount++) {
+    assert.equal(await firstFailure(callCount, () => Promise.resolve({ success: true })), null);
+    for (let first = 1; first <= callCount; first++) {
+      const counts: number[] = [];
+      const found = await firstFailure(callCount, (count) => {
+        counts.push(count);
+        return Promise.resolve({ success: count < first, count });
+      });
+      assert.deepEqual(found, { index: first, failed: { success: false, count: first } });
+      assert.ok(counts.length <= 1 + Math.ceil(Math.log2(callCount)), `${counts}`);
+    }
   }
 });
 
@@ -604,47 +672,32 @@ test('an extra that was asked for and did not run says why, in text and JSON', a
   }
 });
 
-test('pinpointBatch locates reverting inner call, rejects MultiSendCallOnly delegatecall, reuses ctx',
+test('pinpointBatch: other chains, an inner delegatecall, and a batch that succeeds by now',
   async () => {
     const ep = endpoint(`${origin}/rpc`);
     assert.ok(ep !== null);
-    const batchData = batchOf([pack(0, EOA, 0n, '0x'), pack(1, zeroAddress, 0n, '0x1234')]);
-
+    const data = batchOf([pack(0, EOA, 0n, '0x'), pack(1, zeroAddress, 0n, '0x1234')]);
+    const tx = { to: MSCO_1_5_0 as Address, value: 0n, data, operation: 1 as const };
     const ctx = await resolveSafeSimContext(ep, SAFE, 'sep');
 
     // An official zkSync MultiSendCallOnly that is not deployed on Sepolia is no batch there.
     const zkOnly = '0x0408EF011960d02349d50286D20531229BCef773';
-    assert.deepEqual(await pinpointBatch(ep, { to: zkOnly, value: 0n, data: batchData,
-      operation: 1 }, ctx),
-    { status: 'skipped', reason: `${zkOnly} is not an official MultiSend on sep` });
+    assert.deepEqual(await pinpointBatch(ep, { ...tx, to: zkOnly }, ctx),
+      { status: 'skipped', reason: `${zkOnly} is not an official MultiSend on sep` });
 
-    // MultiSendCallOnly 1.5.0: call 1 succeeds, call 2 (op=1, to=zeroAddress -> SAFE) rejected
-    hits = [];
-    const pinpoint = await pinpointBatch(ep, {
-      to: MSCO_1_5_0 as Address, value: 0n, data: batchData, operation: 1,
-    }, ctx);
-    assert.ok(pinpoint.status === 'simulated');
-    const { steps, callCount, simulatedCount } = pinpoint;
-    assert.deepEqual([steps.length, callCount, simulatedCount], [2, 2, 2]);
-    assert.equal(steps[0]?.success, true);
-    assert.equal(steps[1]?.to, SAFE);
-    assert.equal(steps[1]?.success, false);
-    assert.ok(steps[1]?.revertText?.includes('MultiSendCallOnly rejects inner delegatecall'));
-    // Reused ctx: no VERSION() or eth_getStorageAt calls during pinpointBatch
-    assert.equal(hits.filter((h) => h.method === 'eth_getStorageAt').length, 0);
+    // MultiSend 1.5.0 sends a call to the zero address to the Safe.
+    [hits, world.block, world.simulate] = [[], BLOCK, batchNode(0n, false)];
+    assert.deepEqual(await pinpointBatch(ep, tx, ctx), { status: 'found', callCount: 2, block: '16',
+      index: 2, to: SAFE, alone: null,
+      revertText: 'MultiSendCallOnly rejects an inner delegatecall (operation 1)' });
+    // The context is reused, and each simulation reads the same block.
+    assert.deepEqual(hits.map((h) => h.method), ['eth_blockNumber', 'eth_call', 'eth_call']);
+    assert.ok(hits.slice(1).every((h) => h.params?.[1] === BLOCK));
 
-    // CLI --pinpoint-batch on reverted batch renders breakdown lines
-    const batchOkThenFail = batchOf([pack(0, EOA, 0n, '0x'), pack(0, EOA, 1n, '0x')]);
-    queue = [
-      ok('0xaa36a7'), ok('0x60'), version('1.4.1'), ok(slot(SAFE_L2_1_4_1)), ok('0x60'),
-      ok('0x60'), reverted(S6),
-      ok('0x'), reverted(S1),
-      ok('0x'), reverted(S2),
-    ];
-    const r = await sim({ to: MSCO_1_5_0, data: batchOkThenFail, delegatecall: true,
-      'pinpoint-batch': true });
-    assert.equal(r.code, 0);
-    assert.ok(r.lines.includes('Batch call breakdown:'));
-    assert.ok(r.lines.some((l) => l.includes('call 1') && l.includes('ok (3365 gas)')));
-    assert.ok(r.lines.some((l) => l.includes('call 2') && l.includes(`REVERT: "${REASON}"`)));
+    world.simulate = undefined;
+    assert.deepEqual(await pinpointBatch(ep, tx, ctx),
+      { status: 'skipped', reason: 'the batch succeeds at block 16' });
+    world.simulation = reverted(failed('0x'));
+    assert.deepEqual(await pinpointBatch(ep, { ...tx, data: batchOf([]) }, ctx),
+      { status: 'skipped', reason: 'the batch has no calls' });
   });

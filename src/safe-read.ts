@@ -46,6 +46,14 @@ export async function checkChainId(ep: RpcEndpoint, { chain, chainId }: Chain,
   throw refused(`the RPC ${ep.host} serves chain ${id}, not ${chain} (${chainId})`);
 }
 
+/** The number of the latest block, and the tag to read at that block. */
+export async function latestBlock(ep: RpcEndpoint,
+  signal?: AbortSignal): Promise<{ block: bigint; tag: Hex }> {
+  const block = BigInt(resultOf(ep, 'eth_blockNumber',
+    await rpc(ep, 'eth_blockNumber', [], signal), QUANTITY_RE));
+  return { block, tag: `0x${block.toString(16)}` };
+}
+
 /** The endpoint, or the public RPC of the chain, after a check of its chain ID. */
 export async function connect(ep: RpcEndpoint | null, on: Chain, configUrl: string,
   signal?: AbortSignal): Promise<RpcEndpoint> {

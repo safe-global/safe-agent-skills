@@ -4,15 +4,16 @@ import type { Address, Hex } from 'viem';
 import { chainIdOf } from './chains.ts';
 import type { Command, Result, Values } from './cli.ts';
 import { WEI_RE, addressOption, option, requiredOption, rpcOption } from './command-input.ts';
-import { accessorsFor, batchContractAt, BATCH_CONTRACTS, GUARD_SLOT, isZksyncSingleton,
-  readSingleton, slotAddress } from './deployments.ts';
+import { accessorsFor, batchContractAt, BATCH_CONTRACTS, FIRST_OWNER_SLOT, GUARD_SLOT,
+  isZksyncSingleton, readSingleton, slotAddress } from './deployments.ts';
+import type { ReadAt } from './deployments.ts';
 import { CliError } from './errors.ts';
-import { decodeBatch } from './guard.ts';
-import type { Tx } from './guard.ts';
+import { decodeBatch, encodeBatch } from './guard.ts';
+import type { BatchCall, Tx } from './guard.ts';
 import { cut, isHex, quote } from './lib.ts';
 import { CONFIG_URL, rpc } from './rpc.ts';
 import type { RpcEndpoint } from './rpc.ts';
-import { codeAt, connect, supportedVersion } from './safe-read.ts';
+import { codeAt, connect, latestBlock, supportedVersion } from './safe-read.ts';
 import { formatSimulationDiff, simulateDiff } from './sim-diff.ts';
 import type { SimulationDiff } from './sim-diff.ts';
 
@@ -35,6 +36,8 @@ const ABI = parseAbi([
 const HEAD_HEX_CHARS = 128;
 const MIN_PAYLOAD_BYTES = 128n;
 const FROM_1_3_0 = 'simulateAndRevert exists from Safe 1.3.0';
+const NO_REASON = 'the call reverted without a reason';
+const CALL_ONLY_REVERT = 'MultiSendCallOnly rejects an inner delegatecall (operation 1)';
 const BATCH_NOTE = 'a call in the batch reverted; MultiSend 1.1.1, 1.3.0 and 1.4.1 do not return ' +
   'its reason';
 
@@ -99,12 +102,12 @@ function decodeSimulation(raw: Hex): Simulated {
 }
 
 async function run(ep: RpcEndpoint, tx: Tx, { safe, accessor }: SafeSimContext,
-  signal?: AbortSignal): Promise<Simulated> {
+  { tag = 'latest', signal }: ReadAt = {}): Promise<Simulated> {
   const payload = encodeFunctionData({ abi: ABI, functionName: 'simulate',
     args: [tx.to, tx.value, tx.data, tx.operation] });
   const data = encodeFunctionData({ abi: ABI, functionName: 'simulateAndRevert',
     args: [accessor, payload] });
-  const answer = await rpc(ep, 'eth_call', [{ to: safe, data }, 'latest'], signal);
+  const answer = await rpc(ep, 'eth_call', [{ to: safe, data }, tag], signal);
   if (!('error' in answer)) throw unexpected('the call did not revert');
   if (!isHex(answer.error.data)) throw unexpected('no hex revert data in error.data');
   return decodeSimulation(answer.error.data);
@@ -132,9 +135,10 @@ function revertText(revert: Revert, noData: string): string {
 
 function innerRevertText(revert: Revert, tx: Tx): string {
   const batch = tx.operation === 1 && NO_REVERT_DATA.has(tx.to.toLowerCase());
-  return revertText(revert,
-    `the call reverted without a reason${batch ? `; ${BATCH_NOTE}` : ''}`);
+  return revertText(revert, `${NO_REASON}${batch ? `; ${BATCH_NOTE}` : ''}`);
 }
+
+const callRevertText = (returnData: Hex) => revertText(revertOf(returnData), NO_REASON);
 
 type SafeSimContext = { safe: Address; chain: string; version: string; accessor: Address };
 
@@ -152,7 +156,7 @@ export async function simulateWithContext(
   ep: RpcEndpoint, tx: Tx, simCtx: SafeSimContext, signal?: AbortSignal,
 ): Promise<Simulation> {
   const targetHasCode = await codeAt(ep, tx.to, { signal }) !== '0x';
-  const sim = await run(ep, tx, simCtx, signal);
+  const sim = await run(ep, tx, simCtx, { signal });
   const revert = sim.success ? null : revertOf(sim.returnData);
   return {
     version: simCtx.version, accessor: simCtx.accessor, targetHasCode,
@@ -161,19 +165,23 @@ export async function simulateWithContext(
   };
 }
 
-/** allowed: checkTransaction does not revert with empty signatures; checkAfterExecution does not
- * run, so the guard can still stop the transaction. */
-type GuardCheck = { guard: Address | null; allowed: true; revertText: null }
-  | { guard: Address; allowed: false; revertText: string };
-type BatchPinpoint = { index: number; to: Address; success: boolean;
-  estimate: bigint; revertText: string | null };
+/** The answer of checkTransaction to an owner (executor) with empty signatures. allowed is null
+ * when it reverts: with real signatures or another owner it may pass. Only a guard without code
+ * stops each transaction. checkAfterExecution does not run. */
+type GuardCheck = { guard: null; allowed: true; executor: null; revertText: null }
+  | { guard: Address; allowed: true; executor: Address; revertText: null }
+  | { guard: Address; allowed: null; executor: Address; revertText: string }
+  | { guard: Address; allowed: false; executor: null; revertText: string };
 /** An extra that the user asked for and that did not run. */
 type Skipped = { status: 'skipped'; reason: string };
-/** callCount: all calls of the batch; steps holds the first simulatedCount of them. */
-type PinpointResult = Skipped
-  | { status: 'simulated'; callCount: number; simulatedCount: number; steps: BatchPinpoint[] };
+/** The first call (index, from 1) that reverts after the calls before it ran, at one block.
+ * revertText: null when the MultiSend does not return the reason; then alone is the result of
+ * this call without the ones before it. */
+type BatchPinpoint = { status: 'found'; callCount: number; block: string; index: number;
+  to: Address; revertText: string | null; alone: { success: boolean; revertText: string | null } |
+    null };
+type PinpointResult = Skipped | BatchPinpoint;
 
-const PINPOINT_MAX = 25;
 const GUARD_CHECK_ABI = [{
   type: 'function', name: 'checkTransaction', stateMutability: 'nonpayable', outputs: [],
   inputs: [
@@ -186,67 +194,94 @@ const GUARD_CHECK_ABI = [{
   ],
 }] as const;
 
-/** Runs checkTransaction of the installed transaction guard, if any, with empty signatures. */
+/** Calls checkTransaction of the installed transaction guard, if any, as execTransaction does when
+ * the first owner sends it, but with empty signatures. */
 export async function checkGuard(ep: RpcEndpoint, safe: Address, tx: Tx,
   signal?: AbortSignal): Promise<GuardCheck> {
   const guard = await slotAddress(ep, safe, GUARD_SLOT, { signal });
-  if (guard === zeroAddress) return { guard: null, allowed: true, revertText: null };
-  if (await codeAt(ep, guard, { signal }) === '0x') {
-    return { guard, allowed: false, revertText: `guard ${guard} has no contract code` };
+  if (guard === zeroAddress) {
+    return { guard: null, allowed: true, executor: null, revertText: null };
   }
+  if (await codeAt(ep, guard, { signal }) === '0x') {
+    return { guard, allowed: false, executor: null,
+      revertText: `guard ${guard} has no contract code` };
+  }
+  const executor = await slotAddress(ep, safe, FIRST_OWNER_SLOT, { signal });
   const data = encodeFunctionData({
     abi: GUARD_CHECK_ABI, functionName: 'checkTransaction',
     args: [tx.to, tx.value, tx.data, tx.operation, 0n, 0n, 0n, zeroAddress,
-      zeroAddress, '0x', safe],
+      zeroAddress, '0x', executor],
   });
   const answer = await rpc(ep, 'eth_call', [{ from: safe, to: guard, data }, 'latest'], signal);
-  if (!('error' in answer)) return { guard, allowed: true, revertText: null };
+  if (!('error' in answer)) return { guard, allowed: true, executor, revertText: null };
   const revert = revertOf(isHex(answer.error.data) ? answer.error.data : '0x');
-  return { guard, allowed: false, revertText: revertText(revert, quote(answer.error.message)) };
+  return { guard, allowed: null, executor,
+    revertText: revertText(revert, quote(answer.error.message)) };
 }
 
 const innerTarget = (to: Address, safe: Address, replaceZero: boolean): Address =>
   (replaceZero && to === zeroAddress ? safe : to);
 
-type BatchInner = { to: Address; value: bigint; data: Hex; operation: number };
-
-async function pinpointCall(
-  ep: RpcEndpoint, index: number, inner: BatchInner,
-  meta: { simCtx: SafeSimContext; callOnly: boolean; replaceZero: boolean },
-  signal?: AbortSignal,
-): Promise<BatchPinpoint> {
-  const to = innerTarget(inner.to, meta.simCtx.safe, meta.replaceZero);
-  if (meta.callOnly && inner.operation === 1) {
-    return { index, to, success: false, estimate: 0n,
-      revertText: 'MultiSendCallOnly rejects inner delegatecall (operation 1)' };
-  }
-  const innerTx: Tx = { to, value: inner.value, data: inner.data,
-    operation: inner.operation === 1 ? 1 : 0 };
-  const sim = await simulateWithContext(ep, innerTx, meta.simCtx, signal);
-  return { index, to, success: sim.success, estimate: sim.estimate, revertText: sim.revertText };
-}
-
 const skipped = (reason: string): Skipped => ({ status: 'skipped', reason });
 
-/** Simulates the first PINPOINT_MAX calls of an official MultiSend batch, each one alone on the
- * current state, to find the one that reverts. */
-export async function pinpointBatch(ep: RpcEndpoint, tx: Tx, simCtx: SafeSimContext,
-  signal?: AbortSignal): Promise<PinpointResult> {
-  if (tx.operation !== 1) return skipped('the transaction is not a delegatecall to a MultiSend');
-  const contract = batchContractAt(tx.to, chainIdOf(simCtx.chain));
-  if (contract === undefined) {
-    return skipped(`${tx.to} is not an official MultiSend on ${simCtx.chain}`);
+/** The first call that fails and the result of the batch that ends with it, or null when all calls
+ * succeed. A batch stops at its first failing call, so its first n calls succeed for each n below
+ * that call only: that allows a binary search. */
+export async function firstFailure<T extends { success: boolean }>(callCount: number,
+  runFirst: (count: number) => Promise<T>): Promise<{ index: number; failed: T } | null> {
+  let failed = await runFirst(callCount);
+  if (failed.success) return null;
+  let [passing, index] = [0, callCount];
+  while (index - passing > 1) {
+    const middle = Math.floor((passing + index) / 2);
+    const result = await runFirst(middle);
+    if (result.success) passing = middle;
+    else [index, failed] = [middle, result];
   }
+  return { index, failed };
+}
+
+/** The calls of a batch and its contract, or why the transaction is no official batch. */
+function readBatch(tx: Tx, chain: string) {
+  if (tx.operation !== 1) return skipped('the transaction is not a delegatecall to a MultiSend');
+  const contract = batchContractAt(tx.to, chainIdOf(chain));
+  if (contract === undefined) return skipped(`${tx.to} is not an official MultiSend on ${chain}`);
   const decoded = decodeBatch(tx.data);
   if ('error' in decoded) return skipped(`the batch does not decode: ${decoded.error}`);
-  const meta = { simCtx, callOnly: contract.name === 'MultiSendCallOnly',
-    replaceZero: contract.version === '1.5.0' };
-  const steps: BatchPinpoint[] = [];
-  for (const [i, inner] of decoded.calls.slice(0, PINPOINT_MAX).entries()) {
-    steps.push(await pinpointCall(ep, i + 1, inner, meta, signal));
+  return { contract, calls: decoded.calls };
+}
+
+/** Why a call of a batch reverts: the data that the batch returned, else the call alone. */
+async function reasonInBatch(contract: { name: string }, call: BatchCall, returnData: Hex,
+  runAlone: () => Promise<Simulated>): Promise<Pick<BatchPinpoint, 'revertText' | 'alone'>> {
+  if (returnData !== '0x') return { revertText: callRevertText(returnData), alone: null };
+  if (contract.name === 'MultiSendCallOnly' && call.operation === 1) {
+    return { revertText: CALL_ONLY_REVERT, alone: null };
   }
-  return { status: 'simulated', callCount: decoded.calls.length, simulatedCount: steps.length,
-    steps };
+  const { success, returnData: aloneData } = await runAlone();
+  return { revertText: null,
+    alone: { success, revertText: success ? null : callRevertText(aloneData) } };
+}
+
+/** Finds the call of an official MultiSend batch that makes it revert. All simulations read the
+ * same block, so a state that changes meanwhile cannot give a wrong call. */
+export async function pinpointBatch(ep: RpcEndpoint, tx: Tx, simCtx: SafeSimContext,
+  signal?: AbortSignal): Promise<PinpointResult> {
+  const batch = readBatch(tx, simCtx.chain);
+  if ('status' in batch) return batch;
+  const { contract, calls } = batch;
+  const { block, tag } = await latestBlock(ep, signal);
+  const at = { tag, signal };
+  const found = await firstFailure(calls.length, (count) =>
+    run(ep, { ...tx, data: encodeBatch(calls.slice(0, count)) }, simCtx, at));
+  if (found === null) return skipped(`the batch succeeds at block ${block}`);
+  const call = calls[found.index - 1];
+  if (call === undefined) return skipped('the batch has no calls');
+  const to = innerTarget(call.to, simCtx.safe, contract.version === '1.5.0');
+  const reason = await reasonInBatch(contract, call, found.failed.returnData, () =>
+    run(ep, { ...call, to, operation: call.operation === 1 ? 1 : 0 }, simCtx, at));
+  return { status: 'found', callCount: calls.length, block: String(block), index: found.index,
+    to, ...reason };
 }
 
 /** The Safe calls the guard before the inner call, so a denial decides the result. */
@@ -256,36 +291,39 @@ function resultLines(sim: Simulation, guardCheck: GuardCheck | undefined): strin
       `Inner call without the guard: ${
         sim.revertText === null ? 'succeeds' : `reverts: ${sim.revertText}`}`];
   }
-  return [sim.revertText === null ? 'Result: would succeed'
-    : `Result: would revert: ${sim.revertText}`];
+  if (sim.revertText !== null) return [`Result: would revert: ${sim.revertText}`];
+  return [guardCheck?.allowed === null
+    ? 'Result: unknown: the inner call would succeed, but the guard reverted in this check.'
+    : 'Result: would succeed'];
+}
+
+/** Whether owners can execute the transaction, or null when this simulation cannot tell. With a
+ * guard it never is true, as checkAfterExecution of the guard did not run. */
+function executableOf(success: boolean, guardCheck: GuardCheck | undefined): boolean | null {
+  if (!success || guardCheck?.allowed === false) return false;
+  return guardCheck?.guard === null ? true : null;
 }
 
 function guardLine(g: GuardCheck | undefined): string {
   if (g === undefined) return 'Guards do not run in a simulation.';
   if (g.guard === null) return 'Guard: none installed.';
-  return g.allowed
-    ? `Guard ${g.guard}: checkTransaction allows it with empty signatures; checkAfterExecution ` +
-      'did not run.'
-    : `Guard ${g.guard}: checkTransaction with empty signatures REVERTED (${g.revertText}).`;
-}
-
-/** Says which calls have no result, so that a cut list does not read as 'no call fails'. */
-function unsimulatedLine(callCount: number, simulatedCount: number): string[] {
-  if (simulatedCount >= callCount) return [];
-  const first = simulatedCount + 1;
-  const which = first === callCount ? `call ${first} was` : `calls ${first} to ${callCount} were`;
-  return [`  ${which} not simulated (PINPOINT_MAX = ${PINPOINT_MAX})`];
+  if (g.allowed === false) return `Guard ${g.guard}: each transaction reverts.`;
+  const check = `Guard ${g.guard}: checkTransaction for the owner ${g.executor} with empty ` +
+    'signatures';
+  return g.allowed ? `${check} allows it; checkAfterExecution did not run.`
+    : `${check} REVERTED (${g.revertText}); with real signatures or another owner it may pass.`;
 }
 
 function pinpointLines(pinpoint: PinpointResult | undefined): string[] {
   if (pinpoint === undefined) return [];
   if (pinpoint.status === 'skipped') return [`Batch call breakdown: skipped: ${pinpoint.reason}.`];
-  return ['Batch call breakdown:',
-    '  Each call is simulated alone on the current state: a call that needs an earlier one can ' +
-    'fail here only, and a call that an earlier one breaks can pass here.',
-    ...pinpoint.steps.map((s) => `  call ${s.index} (${s.to}): ${
-      s.revertText === null ? `ok (${s.estimate} gas)` : `REVERT: ${s.revertText}`}`),
-    ...unsimulatedLine(pinpoint.callCount, pinpoint.simulatedCount)];
+  const { index, alone } = pinpoint;
+  const found = `Batch call breakdown: call ${index} of ${pinpoint.callCount} (${pinpoint.to}) ` +
+    `is the first that reverts when the calls run in order, at block ${pinpoint.block}`;
+  if (alone === null) return [`${found}: ${pinpoint.revertText}`];
+  return [`${found}; the MultiSend does not return the reason.`,
+    `  Alone at that block, call ${index} ${alone.success
+      ? 'succeeds: the calls before it make it revert.' : `reverts: ${alone.revertText}`}`];
 }
 
 function diffLines(diff: SimulationDiff | Skipped | undefined): string[] {
@@ -295,9 +333,10 @@ function diffLines(diff: SimulationDiff | Skipped | undefined): string[] {
 }
 
 function noCodeWarning(input: Input, targetHasCode: boolean): string[] {
-  const warns = !targetHasCode && (input.data !== '0x' || input.operation === 1);
-  return warns
-    ? [`WARNING the target ${input.to} has no code on ${input.chain}: the call does nothing.`] : [];
+  if (targetHasCode || (input.data === '0x' && input.operation === 0)) return [];
+  const sends = input.operation === 0 && input.value > 0n;
+  return [`WARNING the target ${input.to} has no code on ${input.chain}: the call ${
+    sends ? `runs no code and only sends ${input.value} wei` : 'does nothing'}.`];
 }
 
 /** An extra is undefined only when the user did not ask for it. */
@@ -311,8 +350,7 @@ function formatSimulateResult(
   input: Input, ep: RpcEndpoint, sim: Simulation, extras: SimulateExtras,
 ): Result {
   const { guardCheck, batchPinpoint, diff } = extras;
-  // null is unknown: without --check-guard, a guard of the Safe can still deny the transaction.
-  const executable = sim.success ? guardCheck?.allowed ?? null : false;
+  const executable = executableOf(sim.success, guardCheck);
   return {
     data: { chain: input.chain, chainId: input.chainId, safe: input.safe, version: sim.version,
       rpcHost: ep.host, accessor: sim.accessor, targetHasCode: sim.targetHasCode,
@@ -365,8 +403,8 @@ export const SIMULATE: Command = {
     'check-guard': { type: 'boolean',
       description: 'Also call guard.checkTransaction(...) if a transaction guard is installed.' },
     'pinpoint-batch': { type: 'boolean',
-      description: 'When a MultiSend batch reverts, simulate each of its first ' +
-        `${PINPOINT_MAX} calls alone to locate the failing one.` },
+      description: 'When a MultiSend batch reverts, find its first call that fails, with the ' +
+        'calls before it.' },
     diff: { type: 'boolean',
       description: 'When the call succeeds, also run eth_simulateV1 to decode asset deltas, ' +
         'approvals, and Safe governance events (falls back gracefully when unsupported).' },
