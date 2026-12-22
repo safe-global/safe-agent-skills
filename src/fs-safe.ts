@@ -11,8 +11,6 @@ const OPEN_TO_OTHERS = 0o077;
 const DEFAULT_DIR_MODE = 0o700;
 const DEFAULT_FILE_MODE = 0o600;
 const DEFAULT_OUT_EXISTS = 'never overwrites an existing file';
-const UTF8 = new TextDecoder('utf-8', { fatal: true });
-export const NOT_UTF8 = 'not valid UTF-8';
 
 type ReadRegularOptions = {
   maxBytes: number;
@@ -62,6 +60,9 @@ function checkStat(stat: Stats, opts: ReadRegularOptions): ReadRegularFailure | 
   }
   return null;
 }
+
+const UTF8 = new TextDecoder('utf-8', { fatal: true });
+export const NOT_UTF8 = 'not valid UTF-8';
 
 /** The text of UTF-8 bytes without a byte order mark, or null for other bytes. */
 export function decodeStrictUtf8(bytes: Uint8Array): string | null {

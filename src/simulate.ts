@@ -5,7 +5,7 @@ import { chainIdOf } from './chains.ts';
 import type { Command, Result, Values } from './cli.ts';
 import { WEI_RE, addressOption, option, requiredOption, rpcOption } from './command-input.ts';
 import { accessorsFor, batchContractAt, BATCH_CONTRACTS, FIRST_OWNER_SLOT, GUARD_SLOT,
-  isZksyncSingleton, readSingleton, slotAddress } from './deployments.ts';
+  slotAddress } from './deployments.ts';
 import type { ReadAt } from './deployments.ts';
 import { CliError } from './errors.ts';
 import { decodeBatch, encodeBatch } from './guard.ts';
@@ -13,7 +13,7 @@ import type { BatchCall, Tx } from './guard.ts';
 import { cut, isHex, quote } from './lib.ts';
 import { CONFIG_URL, rpc } from './rpc.ts';
 import type { RpcEndpoint } from './rpc.ts';
-import { codeAt, connect, latestBlock, supportedVersion } from './safe-read.ts';
+import { codeAt, connect, findDeployment, latestBlock, supportedVersion } from './safe-read.ts';
 import { formatSimulationDiff, simulateDiff } from './sim-diff.ts';
 import type { SimulationDiff } from './sim-diff.ts';
 
@@ -42,7 +42,6 @@ const BATCH_NOTE = 'a call in the batch reverted; MultiSend 1.1.1, 1.3.0 and 1.4
   'its reason';
 
 const usage = (message: string) => new CliError('usage', message);
-const refused = (message: string) => new CliError('refused', message);
 const unexpected = (why: string) =>
   new CliError('server_error', `unexpected answer from simulateAndRevert: ${why}`);
 function wei(values: Values): bigint {
@@ -62,21 +61,6 @@ function readInput(values: Values): Input {
   return { chain, chainId: chainIdOf(chain), safe: addressOption(values, 'safe'),
     to: addressOption(values, 'to'), value: wei(values), data: calldata(values),
     operation: values.delegatecall === true ? 1 : 0, ep: rpcOption(values) };
-}
-
-/** The first SimulateTxAccessor officially deployed on the chain for the singleton flavour. */
-async function findAccessor(ep: RpcEndpoint, safe: Address, chain: string,
-  signal?: AbortSignal): Promise<Address> {
-  const flavour = isZksyncSingleton(await readSingleton(ep, safe, { signal })) ? 'zksync' : 'evm';
-  const chainId = chainIdOf(chain);
-  const candidates = accessorsFor(flavour, chainId);
-  for (const accessor of candidates) {
-    if (await codeAt(ep, accessor, { signal }) !== '0x') return accessor;
-  }
-  const why = candidates.length === 0
-    ? `none deployed on chain ${chainId}` : `no code at ${candidates.join(', ')}`;
-  throw refused(`no SimulateTxAccessor for a Safe of the ${flavour} flavour on ${chain}: ` +
-    why);
 }
 
 /** [success word][length word][abi.encode(estimate, success, returnData)], all checked. */
@@ -147,7 +131,8 @@ export async function resolveSafeSimContext(
   ep: RpcEndpoint, safe: Address, chain: string, signal?: AbortSignal,
 ): Promise<SafeSimContext> {
   const version = await supportedVersion(ep, { safe, chain }, FROM_1_3_0, { signal });
-  const accessor = await findAccessor(ep, safe, chain, signal);
+  const { address: accessor } = await findDeployment(ep, { safe, chain },
+    'SimulateTxAccessor for a Safe', accessorsFor, signal);
   return { safe, chain, version, accessor };
 }
 

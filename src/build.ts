@@ -4,7 +4,7 @@ import type { Abi, Address, Hex } from 'viem';
 import { chainIdOf } from './chains.ts';
 import type { Command, Io, Result, Values } from './cli.ts';
 import { WEI_RE, addressOption, requiredOption, rpcOption } from './command-input.ts';
-import { isZksyncSingleton, multiSendCallOnlyFor, readSingleton } from './deployments.ts';
+import { multiSendCallOnlyFor } from './deployments.ts';
 import type { Flavour } from './deployments.ts';
 import { CliError } from './errors.ts';
 import { NOT_UTF8, decodeStrictUtf8, readRegularFileSync } from './fs-safe.ts';
@@ -12,7 +12,7 @@ import { MULTISEND_ABI } from './guard.ts';
 import { ADDRESS_FORM_RE, isHex, isObject, parseJson, quote } from './lib.ts';
 import { CONFIG_URL } from './rpc.ts';
 import type { RpcEndpoint } from './rpc.ts';
-import { codeAt, connect, supportedVersion } from './safe-read.ts';
+import { connect, findDeployment, supportedVersion } from './safe-read.ts';
 
 type Param = { name: string; type: string; components?: Param[] };
 type Method = { name: string; inputs: Param[]; payable: boolean };
@@ -399,21 +399,15 @@ type Built = { chain: string; chainId: number; safe: Address; calls: Call[];
 /** find: the MultiSendCallOnly of the Safe on the chain, asked only for several calls. */
 type On = { chain: string; chainId: number; safe: Address; find: () => Promise<Msco> };
 
-/** The MultiSendCallOnly of the Safe's VERSION() and singleton flavour: the first with code, on
- * the chain of ep, which connect() checked.
- * signal: as for rpc(). */
-export async function findMultiSend(ep: RpcEndpoint, chain: string, chainId: number,
-  safe: Address, signal?: AbortSignal): Promise<Msco> {
+/** The MultiSendCallOnly of the Safe's VERSION() and singleton flavour, on the chain of ep, which
+ * connect() checked. signal: as for rpc(). */
+export async function findMultiSend(ep: RpcEndpoint, chain: string, safe: Address,
+  signal?: AbortSignal): Promise<Msco> {
   const version = await supportedVersion(ep, { safe, chain }, FROM_1_3_0, { signal });
-  const flavour = isZksyncSingleton(await readSingleton(ep, safe, { signal })) ? 'zksync' : 'evm';
-  const candidates = multiSendCallOnlyFor(flavour, version, chainId);
-  for (const candidate of candidates) {
-    if (await codeAt(ep, candidate, { signal }) !== '0x') return { address: candidate, version, flavour };
-  }
-  const why = candidates.length === 0
-    ? `none deployed on chain ${chainId}` : `no code at ${candidates.join(', ')}`;
-  throw refused(`no MultiSendCallOnly for a Safe ${quote(version)} of the ${flavour} flavour ` +
-    `on ${chain}: ${why}`);
+  const found = await findDeployment(ep, { safe, chain },
+    `MultiSendCallOnly for a Safe ${quote(version)}`,
+    (flavour, chainId) => multiSendCallOnlyFor(flavour, version, chainId), signal);
+  return { ...found, version };
 }
 
 function callText(call: Call): string {
@@ -455,7 +449,7 @@ export async function build(values: Values, io: Io, configUrl = CONFIG_URL): Pro
   const ep = rpcOption(values);
   const batch = parseBatch(await readSource(requiredOption(values, 'from-file')));
   const find = async () =>
-    findMultiSend(await connect(ep, { chain, chainId }, configUrl), chain, chainId, safe);
+    findMultiSend(await connect(ep, { chain, chainId }, configUrl), chain, safe);
   return summary(await buildOn(batch, { chain, chainId, safe, find }, io));
 }
 

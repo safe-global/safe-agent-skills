@@ -343,16 +343,16 @@ test('MultiSendCallOnly: by the flavour of the singleton and the Safe version', 
   const all = [...MULTISENDS];
   const ep = endpoint(`${origin}/rpc`);
   assert.ok(ep !== null);
-  const cases: [string, number, string, string, string, string[], string, string, string[]][] = [
-    ['sep', 11155111, '0xaa36a7', S141, '1.4.1', all, M141, '1.4.1, evm', [M141]],
-    ['sep', 11155111, '0xaa36a7', S130, '1.3.0', all, M130, '1.3.0, evm', [M130]],
-    ['sep', 11155111, '0xaa36a7', S130, '1.3.0', [M130E], M130E, '1.3.0, evm', [M130, M130E]],
-    ['zksync', 324, '0x144', Z130, '1.3.0', all, M130Z, '1.3.0, zksync', [M130Z]],
-    ['zksync', 324, '0x144', Z141L2, '1.4.1', all, M141Z, '1.4.1, zksync', [M141Z]],
-    ['sep', 11155111, '0xaa36a7', S150, '1.5.0', all, M150, '1.5.0, evm', [M150]]];
-  for (const [chain, chainId, hexId, singleton, version, code, msco, label, asked] of cases) {
+  const cases: [string, string, string, string, string[], string, string, string[]][] = [
+    ['sep', '0xaa36a7', S141, '1.4.1', all, M141, '1.4.1, evm', [M141]],
+    ['sep', '0xaa36a7', S130, '1.3.0', all, M130, '1.3.0, evm', [M130]],
+    ['sep', '0xaa36a7', S130, '1.3.0', [M130E], M130E, '1.3.0, evm', [M130, M130E]],
+    ['zksync', '0x144', Z130, '1.3.0', all, M130Z, '1.3.0, zksync', [M130Z]],
+    ['zksync', '0x144', Z141L2, '1.4.1', all, M141Z, '1.4.1, zksync', [M141Z]],
+    ['sep', '0xaa36a7', S150, '1.5.0', all, M150, '1.5.0, evm', [M150]]];
+  for (const [chain, hexId, singleton, version, code, msco, label, asked] of cases) {
     [world, hits] = [{ ...world, chainId: hexId, singleton, version, code }, []];
-    const got = await findMultiSend(ep, chain, chainId, SAFE);
+    const got = await findMultiSend(ep, chain, SAFE);
     assert.deepEqual([got.address, `${got.version}, ${got.flavour}`], [msco, label]);
     assert.deepEqual(codeReads(), [SAFE, ...asked]);
   }
@@ -504,7 +504,7 @@ test('toSafeTx and multiSendData throw plain errors; readSource, findMultiSend, 
 
     const ep = endpoint(`${origin}/rpc`);
     assert.ok(ep !== null);
-    const msco = await findMultiSend(ep, 'sep', 11155111, SAFE);
+    const msco = await findMultiSend(ep, 'sep', SAFE);
     assert.equal(msco.address, MULTISENDS[0]);
 
     const built = await buildOn(

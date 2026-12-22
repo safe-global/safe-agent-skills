@@ -8,7 +8,8 @@ import type { Hex } from 'viem';
 import { endpoint } from '../src/rpc.ts';
 import type { RpcEndpoint } from '../src/rpc.ts';
 import {
-  callSafe, checkChainId, connect, isDelegatedAccount, latestBlock, supportedVersion, versionParts,
+  callSafe, checkChainId, connect, findDeployment, isDelegatedAccount, latestBlock, supportedVersion,
+  versionParts,
 } from '../src/safe-read.ts';
 
 type Call = { method: string; params: unknown[] };
@@ -92,4 +93,23 @@ test('connect and checkChainId refuse the RPC of another chain', async () => {
     message: `the RPC ${EP.host} serves chain 8453, not sep (11155111)` });
   answer = () => ({ result: 'nope' });
   await assert.rejects(checkChainId(EP, SEP), { code: 'server_error' });
+});
+
+test('findDeployment gives the first address with code, and names what is missing', async () => {
+  const [first, second] = [`0x${'11'.repeat(20)}`, `0x${'22'.repeat(20)}`] as const;
+  const asked: [string, number][] = [];
+  const both = (flavour: string, chainId: number) => {
+    asked.push([flavour, chainId]);
+    return [first, second];
+  };
+  const withCode = (address: string | null) => ({ method, params }: Call) => ({ result:
+    method === 'eth_getStorageAt' ? `0x${'0'.repeat(64)}` : params[0] === address ? '0x60' : '0x' });
+  answer = withCode(second);
+  assert.deepEqual(await findDeployment(EP, AT, 'Tool', both), { address: second, flavour: 'evm' });
+  assert.deepEqual(asked, [['evm', 11155111]]);
+  answer = withCode(null);
+  await assert.rejects(findDeployment(EP, AT, 'Tool', both), { code: 'refused',
+    message: `no Tool of the evm flavour on sep: no code at ${first}, ${second}` });
+  await assert.rejects(findDeployment(EP, AT, 'Tool', () => []), { code: 'refused',
+    message: 'no Tool of the evm flavour on sep: none deployed on chain 11155111' });
 });
