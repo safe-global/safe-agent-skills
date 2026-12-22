@@ -1,11 +1,12 @@
-import { lstatSync, rmSync } from 'node:fs';
+import { rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { getAddress, isAddress } from 'viem';
 import type { Address } from 'viem';
 import { TOKEN_RE, configForInit, configPath, saveConfig } from './config.ts';
 import { CliError } from './errors.ts';
 import type { ErrorCode } from './errors.ts';
-import { readRegularFileSync, writeFileAtomicSync } from './fs-safe.ts';
+import { isSameRegularFile, readRegularFileSync, writeFileAtomicSync } from './fs-safe.ts';
+import type { FileMeta } from './fs-safe.ts';
 import { APP, identity } from './identity.ts';
 import {
   defaultExec, execOnePasswordCreate, execOnePasswordRead, parseOnePasswordSpec,
@@ -43,13 +44,12 @@ const DIGITS_RE = /^[0-9]{1,15}$/;
 const SOURCE_MAX_BYTES = 4096;
 const DIR_MODE = 0o700;
 const FILE_MODE = 0o600;
-const OPEN_TO_OTHERS = 0o077;
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
 const BACKENDS = new Set<ApiKeyBackend>(['keychain', 'onepassword', 'config']);
 
 let cachedKey:
   {
-    path: string; mtimeMs: number; ino: number; size: number;
+    path: string; meta: FileMeta;
     platform: string; exec: ExecRunner; opBin: string | undefined; expiresAt: number; key: string;
   }
   | undefined;
@@ -141,7 +141,7 @@ function parseSource(path: string, raw: string): ApiKeySource {
   throw usage(`${path}: unsupported auth pointer entry`);
 }
 
-function readApiKeySource(): { source: ApiKeySource; path: string; mtimeMs: number } | null {
+function readApiKeySource(): { source: ApiKeySource; path: string; meta: FileMeta } | null {
   const path = authPointerPath();
   const read = readRegularFileSync(path, {
     maxBytes: SOURCE_MAX_BYTES,
@@ -158,7 +158,7 @@ function readApiKeySource(): { source: ApiKeySource; path: string; mtimeMs: numb
     }
     throw usage(`cannot read ${path}: ${read.error.message}`);
   }
-  return { source: parseSource(path, read.value.text), path, mtimeMs: read.value.mtimeMs };
+  return { source: parseSource(path, read.value.text), path, meta: read.value.meta };
 }
 
 function loadKeyFromSource(
@@ -178,16 +178,6 @@ function loadKeyFromSource(
   return key;
 }
 
-function isCacheFileValid(path: string, mtimeMs: number, ino: number, size: number): boolean {
-  try {
-    const st = lstatSync(path);
-    return !st.isSymbolicLink() && st.isFile() && (st.mode & OPEN_TO_OTHERS) === 0
-      && st.mtimeMs === mtimeMs && st.ino === ino && st.size === size;
-  } catch {
-    return false;
-  }
-}
-
 function cachedApiKeyHit(
   exec: ExecRunner, platform: string, opBin: string | undefined,
 ): string | undefined {
@@ -196,8 +186,7 @@ function cachedApiKeyHit(
   if (cachedKey.exec !== exec || cachedKey.platform !== platform || cachedKey.opBin !== opBin) {
     return undefined;
   }
-  return isCacheFileValid(cachedKey.path, cachedKey.mtimeMs, cachedKey.ino, cachedKey.size)
-    ? cachedKey.key : undefined;
+  return isSameRegularFile(cachedKey.path, cachedKey.meta) ? cachedKey.key : undefined;
 }
 
 /** Reads the Safe API key from auth.json (Keychain or 1Password) when configured. */
@@ -210,15 +199,14 @@ export function readStoredApiKey(
   const entry = readApiKeySource();
   if (entry === null) return undefined;
   const key = loadKeyFromSource(entry.source, exec, platform, opBin);
-  try {
-    const st = lstatSync(entry.path);
-    if (!st.isSymbolicLink() && st.isFile() && st.mtimeMs === entry.mtimeMs) {
-      cachedKey = {
-        path: entry.path, mtimeMs: entry.mtimeMs, ino: st.ino, size: st.size,
-        platform, exec, opBin, expiresAt: Date.now() + KEY_CACHE_TTL_MS, key,
-      };
-    }
-  } catch { /* skip caching if pointer disappeared mid-read */ }
+  // The vault can wait for the user for a long time: cache only when auth.json is still the file
+  // that named this key, and is still closed to other users.
+  if (isSameRegularFile(entry.path, entry.meta)) {
+    cachedKey = {
+      path: entry.path, meta: entry.meta,
+      platform, exec, opBin, expiresAt: Date.now() + KEY_CACHE_TTL_MS, key,
+    };
+  }
   return key;
 }
 

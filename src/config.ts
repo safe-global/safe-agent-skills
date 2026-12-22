@@ -1,11 +1,10 @@
-import { statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { getAddress, isAddress } from 'viem';
 import type { Address } from 'viem';
 import { CliError } from './errors.ts';
-import { readRegularFileSync, writeFileAtomicSync } from './fs-safe.ts';
-import type { ReadRegularFailure } from './fs-safe.ts';
+import { isSameRegularFile, readRegularFileSync, writeFileAtomicSync } from './fs-safe.ts';
+import type { FileMeta, ReadRegularFailure } from './fs-safe.ts';
 
 /** The saved settings. Never a chain: a Safe can have the same address on several chains. */
 export type Config = { apiKey?: string; safe?: Address };
@@ -16,7 +15,7 @@ const DIR_MODE = 0o700;
 const FILE_MODE = 0o600;
 const OPEN_TO_OTHERS = 0o077;
 
-let loaded: { path: string; mtimeMs: number; config: Config } | undefined;
+let loaded: { path: string; meta: FileMeta; config: Config } | undefined;
 
 /** $XDG_CONFIG_HOME/safe-cli/config.json; ~/.config when XDG_CONFIG_HOME is unset or relative. */
 export function configPath(): string {
@@ -81,7 +80,7 @@ function failRead(path: string, err: ReadRegularFailure): never {
 /** The file and its mode; {} when it does not exist. strict: refuses a file open to others. */
 function readFile(
   path: string, strict: boolean,
-): { config: Config; mode?: number; mtimeMs?: number } {
+): { config: Config; mode?: number; meta?: FileMeta } {
   const read = readRegularFileSync(path, {
     maxBytes: CONFIG_MAX_BYTES,
     noFollow: true,
@@ -94,34 +93,19 @@ function readFile(
   return {
     config: parse(path, read.value.text),
     mode: read.value.mode,
-    mtimeMs: read.value.mtimeMs,
+    meta: read.value.meta,
   };
 }
 
-function currentMtime(path: string): number | null {
-  try {
-    return statSync(path).mtimeMs;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
-    return -1;
-  }
-}
-
-/** The config of this process, refreshed automatically when path or mtime changes. */
+/** The config of this process; {} without a file. Read again when the path, or the identity or
+ * the mode of the file, changed, so that a file now open to others is refused. */
 export function config(): Config {
   const path = configPath();
-  const mtimeMs = currentMtime(path);
-  if (mtimeMs === null) {
-    loaded = undefined;
-    return {};
-  }
-  if (loaded?.path === path && mtimeMs >= 0 && loaded.mtimeMs === mtimeMs) {
-    return loaded.config;
-  }
-  const read = readFile(path, true);
-  loaded = read.mtimeMs !== undefined
-    ? { path, mtimeMs: read.mtimeMs, config: read.config } : undefined;
-  return read.config;
+  if (loaded?.path === path && isSameRegularFile(path, loaded.meta)) return loaded.config;
+  loaded = undefined;
+  const { config: fields, meta } = readFile(path, true);
+  if (meta !== undefined) loaded = { path, meta, config: fields };
+  return fields;
 }
 
 /** The config for safe init. open: the mode of a file that others can open; init keeps its
