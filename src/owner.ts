@@ -19,7 +19,7 @@ export type OwnerChange = { swap: [Address, Address] } | { add: Address; thresho
 type Args = Record<string, Address | number>;
 type Plan = { data: Hex; method: string; args: Args; prevOwner: Address | null;
   owners: Address[]; threshold: number; notes: string[] };
-export type Built = { data: Hex; summary: string[]; prevOwner: Address | null;
+type Built = { data: Hex; summary: string[]; prevOwner: Address | null;
   change: { method: string; args: Args; ownersAfter: Address[]; thresholdAfter: number } };
 type At = { safe: Address; chain: string; tag: Hex; signal?: AbortSignal };
 
