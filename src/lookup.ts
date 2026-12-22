@@ -26,8 +26,9 @@ type State = { status: 'deployed'; block: bigint | null; version: string; flavou
  * rpcHost: the RPC that gave the state, null for the API and for an error; shortName: from the
  * Safe Config Service. */
 export type ChainState = Where & { source: 'rpc' | 'api'; rpcHost: string | null } & State;
-/** chainDeadlineMs, lookupDeadlineMs: for tests only. */
-type LookupOptions = { chainDeadlineMs?: number; lookupDeadlineMs?: number };
+/** signal: ends the lookup, as its deadline does. chainDeadlineMs: for tests only. */
+type LookupOptions = { chainDeadlineMs?: number; lookupDeadlineMs?: number;
+  signal?: AbortSignal };
 /** tag: the block of every read of the state. */
 type Reader = { ep: RpcEndpoint; safe: Address; signal: AbortSignal; tag: string };
 /** api: the hosted Transaction Service can replace failed RPCs. */
@@ -274,7 +275,9 @@ export async function lookup(address: Address, chains: readonly string[] = Objec
   const safe = getAddress(address);
   const slugs = chains.map((chain) => ({ chain, chainId: chainIdOf(chain) }));
   const lookupMs = opts.lookupDeadlineMs ?? LOOKUP_DEADLINE_MS;
-  const run = { lookup: AbortSignal.timeout(lookupMs), lookupMs,
+  const deadline = AbortSignal.timeout(lookupMs);
+  const run = { lookupMs,
+    lookup: opts.signal === undefined ? deadline : AbortSignal.any([opts.signal, deadline]),
     chainMs: opts.chainDeadlineMs ?? CHAIN_DEADLINE_MS,
     api: !process.env.SAFE_TX_SERVICE_URL && Boolean(apiKey()) };
   const config = await configChains(run.lookup);

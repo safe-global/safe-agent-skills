@@ -1,7 +1,7 @@
 import { hasAuthenticatedHeaders, parseQuota } from './auth-store.ts';
 import type { AuthQuota } from './auth-store.ts';
 import { parseChainSlugs } from './chains.ts';
-import type { Command, Result, Values } from './cli.ts';
+import type { Command, Context, Result, Values } from './cli.ts';
 import { addressOption } from './command-input.ts';
 import { configPath } from './config.ts';
 import { CliError } from './errors.ts';
@@ -18,6 +18,8 @@ type QuotaRead = { quota: AuthQuota; quotaError: null; keyError: null } |
   { quota: null; quotaError: string; keyError: ErrorCode | null };
 
 const ABOUT = '/api/v1/about/';
+const SHORT_LOOKUP_MS = 40_000;
+const QUOTA_MS = 10_000;
 
 const noQuota = (quotaError: string, keyError: ErrorCode | null = null): QuotaRead =>
   ({ quota: null, quotaError, keyError });
@@ -78,10 +80,12 @@ const listed = (label: string, slugs: string[], note = '') =>
   (slugs.length > 0 ? [`${label} ${slugs.join(', ')}${note}`] : []);
 
 /** Runs the command. Exit 5 only when every chain fails. */
-async function status(values: Values): Promise<Result> {
+async function status(values: Values, { signal }: Pick<Context, 'signal'>): Promise<Result> {
   const safe = addressOption(values, 'safe');
   const slugs = typeof values.chains === 'string' ? parseChainSlugs(values.chains) : undefined;
-  const chains = await lookup(safe, slugs);
+  // A caller with a signal waits for a limited time: a chain that is late is an error of its own.
+  const chains = await lookup(safe, slugs,
+    { signal, lookupDeadlineMs: signal === undefined ? undefined : SHORT_LOOKUP_MS });
   const errors = chains.flatMap((c) => (c.status === 'error' ? [`${c.chain}: ${c.error}`] : []));
   if (errors.length === chains.length) {
     throw new CliError('network_error', ['no chain answered:', ...errors]);
@@ -94,7 +98,8 @@ async function status(values: Values): Promise<Result> {
   // Without a chain of the Safe there is no quota, and a chain that failed can still have it.
   const none = errors.length === 0 ? 'the Safe is on none of the checked chains' :
     `no chain is known to have the Safe, and ${errors.length} failed to answer`;
-  const read = first === undefined ? noQuota(none) : await readQuota(first);
+  const read = first === undefined ? noQuota(none)
+    : await readQuota(first, signal && AbortSignal.any([signal, AbortSignal.timeout(QUOTA_MS)]));
   const failed = errors.length > 0 ? ` (${errors.length} failed)` : '';
   return {
     data: { safe, chains, deployedOn, quota: read.quota, quotaError: read.quotaError },
@@ -106,7 +111,7 @@ async function status(values: Values): Promise<Result> {
 }
 
 export const STATUS: Command = {
-  name: 'status', writes: false,
+  name: 'status', writes: false, agent: true,
   summary: 'Show the chains where a Safe is deployed, its state on each, and the API quota.',
   options: {
     safe: { type: 'string', required: true, description: 'The Safe address.' },
