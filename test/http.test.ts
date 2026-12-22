@@ -262,6 +262,7 @@ test('failure maps each status to a code and a hint', (t) => {
     [403, 'rejected', key],
     [404, 'rejected', /\. Not found: unknown address, chain slug or selector\.$/],
     [422, 'rejected', /^HTTP 422 after 2 attempt\(s\)\. Rejected: the response body says why\.$/],
+    [451, 'rejected', /^HTTP 451 after 2 attempt\(s\)\. Unavailable for legal reasons/],
     [500, 'server_error', /^HTTP 500 after 2 attempt\(s\)\. Server error\.$/],
     [504, 'server_error', /^HTTP 504 after 2 attempt\(s\)\. Server error\.$/],
   ];

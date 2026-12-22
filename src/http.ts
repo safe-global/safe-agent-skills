@@ -102,11 +102,15 @@ function checkRequest(chain: string, method: Method, path: string, body: unknown
   if (method === 'GET' && body !== undefined) throw usage('GET takes no body');
 }
 
+function isValidServiceUrl(value: string, url: URL | null): url is URL {
+  if (!url || !url.host || url.username || url.password) return false;
+  return SERVICE_URL_RE.test(value) && !TRIPLE_SLASH_RE.test(value) && !EMPTY_USERINFO_RE.test(value);
+}
+
 /** The base URL without its trailing /: the path is appended, so it must stay a path. */
 function serviceUrl(name: string, value: string): string {
   const url = URL.parse(value);
-  if (!SERVICE_URL_RE.test(value) || TRIPLE_SLASH_RE.test(value) || EMPTY_USERINFO_RE.test(value) ||
-      !url?.host || url.username || url.password) {
+  if (!isValidServiceUrl(value, url)) {
     throw usage(`${name} must be an http(s):// URL with a host and no user name, password, ` +
       'query, fragment, spaces or control characters');
   }
@@ -401,6 +405,8 @@ const BY_STATUS: Partial<Record<number, Rule>> = {
   401: KEY_OR_CHAIN,
   403: KEY_OR_CHAIN,
   404: { code: 'rejected', hint: 'Not found: unknown address, chain slug or selector.' },
+  451: { code: 'rejected',
+    hint: 'Unavailable for legal reasons (the Safe is blocked by the service).' },
 };
 const BY_CLASS: Partial<Record<number, Rule>> = {
   3: { code: 'rejected', hint: 'Redirected: check the trailing slash (Transaction Service ' +
