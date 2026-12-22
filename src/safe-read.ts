@@ -7,9 +7,9 @@ import { JsonRpcError, publicRpc, rpc } from './rpc.ts';
 import type { RpcAnswer, RpcEndpoint } from './rpc.ts';
 
 /** A chain by its slug, which messages show, and its ID. */
-export type Chain = { chain: string; chainId: number };
+type Chain = { chain: string; chainId: number };
 /** A Safe on the chain of an endpoint; chain names the chain in messages. */
-export type SafeRef = { safe: Address; chain: string };
+type SafeRef = { safe: Address; chain: string };
 
 const ABI = parseAbi(['function VERSION() view returns (string)']);
 export const VERSION_CALL = encodeFunctionData({ abi: ABI, functionName: 'VERSION' });

@@ -22,7 +22,7 @@ type Simulated = { estimate: bigint; success: boolean; returnData: Hex };
 type Revert = { reason: string } | { panic: string } | { raw: Hex };
 /** success: the inner call alone, without guards and signatures; it does not say that
  * execTransaction would succeed. revertText: the revert on one line, null on success. */
-export type Simulation = { version: string; accessor: Address; targetHasCode: boolean;
+type Simulation = { version: string; accessor: Address; targetHasCode: boolean;
   success: boolean; estimate: bigint; revert: Revert | null; revertText: string | null };
 
 // MultiSend 1.1.1, 1.3.0 and 1.4.1 and MultiSendCallOnly 1.3.0 and 1.4.1 revert with no data;
@@ -136,7 +136,7 @@ function innerRevertText(revert: Revert, tx: Tx): string {
     `the call reverted without a reason${batch ? `; ${BATCH_NOTE}` : ''}`);
 }
 
-export type SafeSimContext = { safe: Address; chain: string; version: string; accessor: Address };
+type SafeSimContext = { safe: Address; chain: string; version: string; accessor: Address };
 
 /** Resolves a Safe's version and SimulateTxAccessor once for reuse across multiple simulations. */
 export async function resolveSafeSimContext(
@@ -163,14 +163,14 @@ export async function simulateWithContext(
 
 /** allowed: checkTransaction does not revert with empty signatures; checkAfterExecution does not
  * run, so the guard can still stop the transaction. */
-export type GuardCheck = { guard: Address | null; allowed: true; revertText: null }
+type GuardCheck = { guard: Address | null; allowed: true; revertText: null }
   | { guard: Address; allowed: false; revertText: string };
-export type BatchPinpoint = { index: number; to: Address; success: boolean;
+type BatchPinpoint = { index: number; to: Address; success: boolean;
   estimate: bigint; revertText: string | null };
 /** An extra that the user asked for and that did not run. */
 type Skipped = { status: 'skipped'; reason: string };
 /** callCount: all calls of the batch; steps holds the first simulatedCount of them. */
-export type PinpointResult = Skipped
+type PinpointResult = Skipped
   | { status: 'simulated'; callCount: number; simulatedCount: number; steps: BatchPinpoint[] };
 
 const PINPOINT_MAX = 25;
