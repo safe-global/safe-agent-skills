@@ -7,7 +7,7 @@ import { gzipSync } from 'node:zlib';
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const SHIPPED = ['LICENSE', 'README.md', 'package-lock.json', 'package.json', 'scripts/lib.ts',
   'scripts/propose.ts', 'scripts/safe-api.sh', 'scripts/sign-delegate.ts', 'src/delegate.ts',
-  'src/errors.ts', 'src/fs-safe.ts', 'src/lib.ts', 'src/proposal.ts'];
+  'src/errors.ts', 'src/escape.ts', 'src/fs-safe.ts', 'src/lib.ts', 'src/proposal.ts'];
 const MTIME = Date.UTC(2026, 0, 1) / 1000;
 const OUT = process.argv[2] ?? join(ROOT, 'dist');
 const { version } = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as
@@ -54,7 +54,7 @@ for (const file of readdirSync(join(ROOT, 'skills')).sort()) {
     url: `${RELEASE}/${name}.tar.gz`,
     digest: `sha256:${createHash('sha256').update(gz).digest('hex')}`,
   });
-  console.log(`${name} ${skills.at(-1)!.digest}`);
+  console.log(`${name} ${skills.at(-1)?.digest}`);
 }
 // The discovery index of this version. It is a release asset next to the archives it lists.
 writeFileSync(join(OUT, 'index.json'), `${JSON.stringify({

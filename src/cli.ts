@@ -279,6 +279,30 @@ function upgradePostWriteError(raw: CliError): CliError {
   });
 }
 
+function normalizePostWriteError(raw: CliError): CliError {
+  if (EXIT[raw.code] === 2) return upgradePostWriteError(raw);
+  if (raw.retryable !== true) return raw;
+  return new CliError(raw.code, raw.lines, {
+    data: raw.data,
+    retryable: false,
+    fixCommand: raw.fixCommand,
+  });
+}
+
+function writeCliError(error: unknown, written: boolean, json: boolean, io: Io): number {
+  const raw = asCliError(error);
+  const e = written ? normalizePostWriteError(raw) : raw;
+  const errObj = {
+    code: e.code,
+    message: e.message,
+    ...(e.retryable === undefined ? {} : { retryable: e.retryable }),
+    ...(e.fixCommand === undefined ? {} : { fixCommand: e.fixCommand }),
+  };
+  if (json) io.out(`${stringify({ ok: false, error: errObj, data: e.data })}\n`);
+  else io.err(`safe: ${e.lines.map(escapeLine).join('\n')}\n`);
+  return e.exit;
+}
+
 /**
  * Runs one command line and returns the exit code. With --json, stdout gets exactly one
  * JSON object, success or failure; without it, errors go to stderr.
@@ -292,18 +316,7 @@ export async function main(argv: string[], commands: Command[], io: Io): Promise
     else if (result.text.length > 0) io.out(`${result.text.map(escapeLine).join('\n')}\n`);
     return 0;
   } catch (error) {
-    const raw = asCliError(error);
-    const e = written && EXIT[raw.code] === 2 ? upgradePostWriteError(raw) : raw;
-    const errObj = {
-      code: e.code,
-      message: e.message,
-      ...(e.retryable === undefined ? {} : { retryable: e.retryable }),
-      ...(e.fixCommand === undefined ? {} : { fixCommand: e.fixCommand }),
-    };
-    const failed = { ok: false, error: errObj, data: e.data };
-    if (json) io.out(`${stringify(failed)}\n`);
-    else io.err(`safe: ${e.lines.map(escapeLine).join('\n')}\n`);
-    return e.exit;
+    return writeCliError(error, written, json, io);
   }
 }
 

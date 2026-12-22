@@ -7,7 +7,8 @@ import {
   checkDelegateSignature, deadlineOf, delegateTypedData, normaliseV, totpAt,
 } from '../src/delegate.ts';
 import type { DelegateAction, Scope, SignatureCheck } from '../src/delegate.ts';
-import { addressArg, api, chainIdOf, isEntry, loadKey } from './lib.ts';
+import { escapeLine, escapeUnsafe } from '../src/escape.ts';
+import { addressArg, api, chainIdOf, isEntry, isObject, loadKey } from './lib.ts';
 import type { ApiResult } from './lib.ts';
 
 export { checkDelegateSignature, deadlineOf, delegateTypedData, normaliseV, totpAt };
@@ -26,8 +27,9 @@ const USAGE = `usage:
 
 const iso = (seconds: number) => new Date(seconds * 1000).toISOString().replace('.000Z', 'Z');
 
+/** The message can quote the service, so its control characters are escaped. */
 function die(message: string, code = 2): never {
-  process.stderr.write(`sign-delegate: ${message}\n`);
+  process.stderr.write(`sign-delegate: ${escapeUnsafe(message, false)}\n`);
   process.exit(code);
 }
 
@@ -105,13 +107,13 @@ const same = (a: string | null, b: string) => a !== null && a.toLowerCase() === 
 /** The rows of this delegate for this Safe and chain; none, with a note, when the read fails. */
 function rowsOf(chain: string, query: string, chainId: number): DelegateRow[] {
   const r = api(chain, 'GET', query);
-  if (r.exit !== 0) {
+  if (r.exit !== 0 || !isObject(r.body) || !Array.isArray(r.body.results)) {
     process.stderr.write('sign-delegate: could not read the registration back. Check with:\n' +
       `  scripts/safe-api.sh ${chain} GET '${query}'\n`);
     return [];
   }
-  const rows = (r.body as { results?: DelegateRow[] } | null)?.results ?? [];
-  return rows.filter((row) => row.chainId === null || row.chainId === String(chainId));
+  return r.body.results.filter((row): row is DelegateRow =>
+    isObject(row) && (row.chainId === null || row.chainId === String(chainId)));
 }
 
 /** Only a 4xx is a refusal: after a 5xx or a network error the outcome is unknown. */
@@ -134,9 +136,11 @@ function refuseNonOwner(chain: string, safe: Address, delegator: Address) {
   if (r.exit !== 0) process.exit(r.exit);
   const owners = (r.body as { owners?: string[] } | null)?.owners ?? [];
   if (owners.some((owner) => same(owner, delegator))) return;
-  die(`${delegator} is not an owner of ${safe} on ${chain} (owners: ${owners.join(', ')}). ` +
-    'Nothing was sent. Sign with one of these owners.');
+  die(`${delegator} is not an owner of ${safe} on ${chain} (owners: ` +
+    `${escapeLine(owners.join(', '))}). Nothing was sent. Sign with one of these owners.`);
 }
+
+let postWriteError: ((message: string) => string) | null = null;
 
 async function submit(o: Options) {
   const { chain, safe, delegate, label } = submitOptions(o);
@@ -147,8 +151,11 @@ async function submit(o: Options) {
     delegator, now);
   refuseNonOwner(chain, safe, delegator);
   const body = { delegate, delegator, signature, label, chainId: scope.chainId, safe };
-  const posted = api(chain, 'POST', DELEGATES, body);
   const query = `${DELEGATES}?delegate=${delegate}&safe=${safe}`;
+  postWriteError = (message) => 'the outcome is unknown: the service may have stored the ' +
+    `registration; do not register again (${message}). Check with:\n` +
+    `  scripts/safe-api.sh ${chain} GET '${query}'`;
+  const posted = api(chain, 'POST', DELEGATES, body);
   if (posted.status === 409) {
     // The service already holds this registration: the outcome of an earlier run.
     console.log(JSON.stringify(rowsOf(chain, query, scope.chainId)));
@@ -171,6 +178,8 @@ async function remove(o: Options) {
     'delete');
   const signature = await delegate.signTypedData(data);
   const body = { delegate: delegate.address, delegator, signature, chainId, safe };
+  postWriteError = (message) =>
+    `the outcome is unknown: the service may have removed the registration (${message}).`;
   const r = api(o.chain, 'DELETE', DELEGATES, body);
   if (r.exit === 5) {
     die('the outcome is unknown: the service may have removed the registration.', 5);
@@ -186,6 +195,7 @@ async function remove(o: Options) {
 }
 
 async function main(argv: string[]) {
+  postWriteError = null;
   const [command, ...rest] = argv;
   const options = {
     out: { type: 'string' }, chain: { type: 'string' }, safe: { type: 'string' },
@@ -202,6 +212,12 @@ async function main(argv: string[]) {
   die(USAGE);
 }
 
+function handleUncaught(error: unknown): never {
+  const message = error instanceof Error ? error.message : String(error);
+  if (postWriteError !== null) die(postWriteError(escapeLine(message)), 5);
+  die(message, 2);
+}
+
 if (isEntry(import.meta.url)) {
-  await main(process.argv.slice(2)).catch((error: Error) => die(error.message));
+  await main(process.argv.slice(2)).catch(handleUncaught);
 }

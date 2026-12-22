@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-export { addressArg, isEntry, loadKey } from '../src/lib.ts';
+export { addressArg, isEntry, isObject, loadKey } from '../src/lib.ts';
 
 const SAFE_API = fileURLToPath(new URL('./safe-api.sh', import.meta.url));
 

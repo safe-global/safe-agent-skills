@@ -62,10 +62,11 @@ test('submit registers the delegate for one Safe on one chain, with no expiry', 
 });
 
 test('submit by a key that does not own the Safe is refused before the POST', async () => {
+  routes.set(`GET /api/v1/safes/${SAFE}/`, { status: 200, body: { owners: ['a\nb\u202ec'] } });
   const r = await run('sign-delegate.ts', [...SUBMIT, '--owner-key-env', 'TEST_OWNER_KEY'],
     { TEST_OWNER_KEY: generatePrivateKey() });
   assert.equal(r.code, 2);
-  assert.match(r.stderr, /is not an owner of .* Nothing was sent/);
+  assert.match(r.stderr, /is not an owner of .*\(owners: a\\nb\\u202ec\)\. Nothing was sent/);
   assert.equal(posts().length, 0);
 });
 
@@ -134,6 +135,9 @@ test('remove sends a delete signed by the delegate key for this Safe and chain',
   assert.ok((await signersOf(body.signature, 'delete')).includes(DELEGATE));
 });
 
+const UNKNOWN_REMOVAL =
+  /the outcome is unknown: the service may have removed the registration\.$/m;
+
 test('every outcome of the removal DELETE', async (t) => {
   const cases: [string, Route, number, RegExp][] = [
     ['204', { status: 204 }, 0, /Removed: /],
@@ -147,8 +151,13 @@ test('every outcome of the removal DELETE', async (t) => {
     ['400', { status: 400, body: { detail: 'bad' } }, 4, /removal refused: /],
     ['403', { status: 403, body: {} }, 4, /Check SAFE_API_KEY[^]*removal refused/],
     ['429', { status: 429, headers: { 'retry-after': '120' }, body: {} }, 3, /rate limited/],
-    ['500', { status: 500, body: {} }, 5, /outcome is unknown/],
-    ['dropped connection', { status: 0 }, 5, /outcome is unknown/],
+    ['422, control characters', { status: 422, body: { detail: 'a\u202eb\u009bc' } }, 4,
+      /removal refused: \{"detail":"a\\u202eb\\x9bc"\}/],
+    ['500', { status: 500, body: {} }, 5, UNKNOWN_REMOVAL],
+    ['dropped connection', { status: 0 }, 5, UNKNOWN_REMOVAL],
+    // More output than api() accepts from the child: it throws after the DELETE was sent.
+    ['200 with an oversized body', { status: 200, body: 'x'.repeat(1_200_000) }, 5,
+      /outcome is unknown: the service may have removed the registration \(.*ENOBUFS\)\.$/m],
   ];
   for (const [name, reply, code, message] of cases) {
     await t.test(name, async () => {
@@ -200,4 +209,26 @@ test('submit sends no signature from an old hour or from the next hour', async (
     assert.match(r.stderr, message);
   }
   assert.equal(posts().length, 0);
+});
+
+test('submit handles malformed read-back and uncaught post-write errors safely', async () => {
+  routes.set(`GET ${DELEGATES}`, { status: 200, body: { results: 'not-an-array' } });
+  const badList = await run('sign-delegate.ts', [...SUBMIT, '--owner-key-env', 'TEST_OWNER_KEY'],
+    AS_OWNER);
+  assert.equal(badList.code, 0, badList.stderr);
+  assert.equal(badList.stdout.trim(), '[]');
+  assert.match(badList.stderr, /could not read the registration back/);
+
+  routes.set(`GET ${DELEGATES}`, { status: 200, body: { results: [null] } });
+  const nullRow = await run('sign-delegate.ts', [...SUBMIT, '--owner-key-env', 'TEST_OWNER_KEY'],
+    AS_OWNER);
+  assert.equal(nullRow.code, 0, nullRow.stderr);
+  assert.equal(nullRow.stdout.trim(), '[]');
+
+  routes.set(`GET ${DELEGATES}`, { status: 200, body: { pad: 'x'.repeat(1_200_000) } });
+  const boom = await run('sign-delegate.ts', [...SUBMIT, '--owner-key-env', 'TEST_OWNER_KEY'],
+    AS_OWNER);
+  assert.equal(boom.code, 5, boom.stderr);
+  assert.match(boom.stderr,
+    /the outcome is unknown: the service may have stored the registration; do not register again/);
 });
