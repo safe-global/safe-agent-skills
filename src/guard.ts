@@ -16,7 +16,7 @@ const BATCH_CALLS_MAX = 1000;
 /** operation 1 byte | to 20 bytes | value 32 bytes | data length 32 bytes */
 const CALL_HEAD_BYTES = 85;
 /** Batches are encoded by tx build and decoded here with this one ABI. */
-export const MULTISEND_ABI = parseAbi(['function multiSend(bytes transactions) payable']);
+const MULTISEND_ABI = parseAbi(['function multiSend(bytes transactions) payable']);
 const SELECTOR = toFunctionSelector(MULTISEND_ABI[0]);
 const NOT_EXACT = 'the calldata is not the exact ABI encoding of multiSend(bytes)';
 /** Half the range or more counts as unlimited: 2^255 of uint256, 2^159 of uint160 (Permit2). */

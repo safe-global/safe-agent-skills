@@ -1,5 +1,4 @@
-import { concat, encodeFunctionData, getAddress, isAddress, maxUint256, size, toHex,
-  zeroAddress } from 'viem';
+import { encodeFunctionData, getAddress, isAddress, maxUint256, size, zeroAddress } from 'viem';
 import type { Abi, Address, Hex } from 'viem';
 import { chainIdOf } from './chains.ts';
 import type { Command, Io, Result, Values } from './cli.ts';
@@ -8,7 +7,7 @@ import { multiSendCallOnlyFor } from './deployments.ts';
 import type { Flavour } from './deployments.ts';
 import { CliError } from './errors.ts';
 import { NOT_UTF8, decodeStrictUtf8, readRegularFileSync } from './fs-safe.ts';
-import { MULTISEND_ABI } from './guard.ts';
+import { encodeBatch } from './guard.ts';
 import { ADDRESS_FORM_RE, isHex, isObject, parseJson, quote } from './lib.ts';
 import { CONFIG_URL } from './rpc.ts';
 import type { RpcEndpoint } from './rpc.ts';
@@ -30,7 +29,6 @@ const MAX_CALLS = 100;
 const MAX_FILE_BYTES = 1024 * 1024;
 const MAX_NESTING = 16;
 const FROM_1_3_0 = 'MultiSendCallOnly exists from Safe 1.3.0';
-const OPERATION_CALL = '0x00';
 const OPERATIONS = ['call', 'delegatecall'] as const;
 // The Transaction Builder sends no calldata for these two.
 const NO_CALLDATA = new Set(['receive', 'fallback']);
@@ -319,19 +317,15 @@ export function encodeCall(tx: BatchTx): Call {
   return { to, value, data: lowerHex(data), method: name, args };
 }
 
-/** multiSend(bytes) of the calls, each packed as operation 0 | to | value | data size | data.
- * MultiSend 1.5.0 sends a call to the zero address to the Safe itself: parseBatch refuses one,
- * so here it is a bug of the caller. */
+/** multiSend(bytes) of the calls, each with operation 0. MultiSend 1.5.0 sends a call to the zero
+ * address to the Safe itself: parseBatch refuses one, so here it is a bug of the caller. */
 export function multiSendData(calls: Call[]): Hex {
   for (const [i, c] of calls.entries()) {
     if (c.to === zeroAddress) {
       throw new Error(`calls[${i}].to is the zero address, which parseBatch refuses`);
     }
   }
-  const packed = calls.map((c) => concat([OPERATION_CALL, c.to, toHex(c.value, { size: 32 }),
-    toHex(size(c.data), { size: 32 }), c.data]));
-  return lowerHex(encodeFunctionData({ abi: MULTISEND_ABI, functionName: 'multiSend',
-    args: [concat(packed)] }));
+  return encodeBatch(calls.map(({ to, value, data }) => ({ operation: 0, to, value, data })));
 }
 
 /** One call as it is; several as a delegatecall to multiSend (MultiSendCallOnly). */
