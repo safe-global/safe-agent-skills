@@ -17,12 +17,12 @@ import { codeAt, connect, supportedVersion } from './safe-read.ts';
 type Param = { name: string; type: string; components?: Param[] };
 type Method = { name: string; inputs: Param[]; payable: boolean };
 type Body = { data: Hex } | { method: Method; values: Map<string, string> };
-export type BatchTx = { index: number; to: Address; value: bigint } & Body;
-export type Batch = { chainId: string; createdFromSafe: unknown; transactions: BatchTx[] };
+type BatchTx = { index: number; to: Address; value: bigint } & Body;
+type Batch = { chainId: string; createdFromSafe: unknown; transactions: BatchTx[] };
 type Arg = { name: string; type: string; value: unknown };
 export type Call = { to: Address; value: bigint; data: Hex; method: string | null;
   args: Arg[] | null };
-export type SafeTx = { to: Address; value: bigint; data: Hex; operation: 0 | 1 };
+type SafeTx = { to: Address; value: bigint; data: Hex; operation: 0 | 1 };
 /** path: the place of a value in the file, for messages; json: the value comes from JSON. */
 type At = { path: string; json: boolean };
 
@@ -391,10 +391,10 @@ function warnSafe(created: unknown, safe: Address, io: Io): void {
     `not --safe ${safe}\n`);
 }
 
-export type Msco = { address: Address; version: string; flavour: Flavour };
+type Msco = { address: Address; version: string; flavour: Flavour };
 /** A batch file for one Safe on one chain: its calls, the MultiSendCallOnly of several calls,
  * and the Safe transaction. */
-export type Built = { chain: string; chainId: number; safe: Address; calls: Call[];
+type Built = { chain: string; chainId: number; safe: Address; calls: Call[];
   msco: Msco | null; safeTx: SafeTx };
 /** find: the MultiSendCallOnly of the Safe on the chain, asked only for several calls. */
 type On = { chain: string; chainId: number; safe: Address; find: () => Promise<Msco> };
