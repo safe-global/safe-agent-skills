@@ -1,16 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import {
   chmodSync, closeSync, constants, fchmodSync, fstatSync, fsyncSync, lstatSync, mkdirSync,
-  openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync,
+  openSync, readFileSync, renameSync, rmSync, writeFileSync,
 } from 'node:fs';
 import type { Stats } from 'node:fs';
-import { basename, dirname, join, resolve } from 'node:path';
-import { CliError } from './errors.ts';
+import { basename, dirname, join } from 'node:path';
 
 const OPEN_TO_OTHERS = 0o077;
 const DEFAULT_DIR_MODE = 0o700;
 const DEFAULT_FILE_MODE = 0o600;
-const DEFAULT_OUT_EXISTS = 'never overwrites an existing file';
 
 type ReadRegularOptions = {
   maxBytes: number;
@@ -141,31 +139,4 @@ export function writeFileAtomicSync(
     rmSync(tmp, { force: true });
     throw error;
   }
-}
-
-function checkOutDirectory(path: string, existsReason: string): string | null {
-  if (lstatSync(path, { throwIfNoEntry: false }) !== undefined) {
-    throw new CliError('refused', `--out: ${path} exists; ${existsReason}`);
-  }
-  return statSync(dirname(path), { throwIfNoEntry: false })?.isDirectory() === true ? path : null;
-}
-
-/** Validates an optional --out path: must not exist and its parent must be a directory. */
-export function resolveNewOutPath(
-  raw: string | undefined, existsReason = DEFAULT_OUT_EXISTS,
-): string | null {
-  if (raw === undefined) return null;
-  const path = resolve(raw);
-  let checked: string | null;
-  try {
-    checked = checkOutDirectory(path, existsReason);
-  } catch (error) {
-    if (error instanceof CliError) throw error;
-    const msg = error instanceof Error ? error.message : String(error);
-    throw new CliError('usage', `--out: cannot use ${path}: ${msg}`);
-  }
-  if (checked === null) {
-    throw new CliError('usage', `--out: ${dirname(path)} is not a directory`);
-  }
-  return checked;
 }
