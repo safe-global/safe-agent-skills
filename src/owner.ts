@@ -5,10 +5,10 @@ import type { Command, Result, Values } from './cli.ts';
 import { addressOption, option, requiredOption, rpcOption } from './command-input.ts';
 import { SENTINEL } from './deployments.ts';
 import { CliError } from './errors.ts';
-import { QUANTITY_RE, addressArg } from './lib.ts';
-import { CONFIG_URL, publicRpc, rpc } from './rpc.ts';
+import { addressArg } from './lib.ts';
+import { CONFIG_URL } from './rpc.ts';
 import type { RpcEndpoint } from './rpc.ts';
-import { callSafe, checkChainId, resultOf, supportedVersion } from './safe-read.ts';
+import { callSafe, connect, latestBlock, resultOf, supportedVersion } from './safe-read.ts';
 
 /** A Safe on one chain at one block: its owners in the order of getOwners() and its threshold. */
 export type OwnerState = { safe: Address; block: bigint; version: string; owners: Address[];
@@ -19,7 +19,8 @@ export type OwnerChange = { swap: [Address, Address] } | { add: Address; thresho
 type Args = Record<string, Address | number>;
 type Plan = { data: Hex; method: string; args: Args; prevOwner: Address | null;
   owners: Address[]; threshold: number; notes: string[] };
-type Built = { data: Hex; summary: string[]; prevOwner: Address | null;
+/** warnings: what weakens the Safe and is easy to miss. */
+type Built = { data: Hex; summary: string[]; warnings: string[]; prevOwner: Address | null;
   change: { method: string; args: Args; ownersAfter: Address[]; thresholdAfter: number } };
 type At = { safe: Address; chain: string; tag: Hex; signal?: AbortSignal };
 
@@ -85,16 +86,14 @@ function checkState(
   return Number(threshold);
 }
 
-/** The owners and the threshold of a Safe, after a check of the chain ID of the RPC. The code,
- * VERSION() (1.3.0 or later), getOwners() and getThreshold() read the same block: the latest one
- * when the read starts. A revert or an EVM error of these calls, and an account with an EIP-7702
- * delegation, are refused. */
+/** The owners and the threshold of a Safe; ep is from connect(), which checked its chain ID. The
+ * code, VERSION() (1.3.0 or later), getOwners() and getThreshold() read the same block: the latest
+ * one when the read starts. A revert or an EVM error of these calls, and an account with an
+ * EIP-7702 delegation, are refused. */
 export async function readOwners(ep: RpcEndpoint, chain: string, safe: Address,
   signal?: AbortSignal): Promise<OwnerState> {
-  await checkChainId(ep, { chain, chainId: chainIdOf(chain) }, signal);
-  const block = BigInt(resultOf(ep, 'eth_blockNumber',
-    await rpc(ep, 'eth_blockNumber', [], signal), QUANTITY_RE));
-  const at: At = { safe, chain, tag: `0x${block.toString(16)}`, signal };
+  const { block, tag } = await latestBlock(ep, signal);
+  const at: At = { safe, chain, tag, signal };
   const version = await supportedVersion(ep, at, FROM_1_3_0, at);
   const owners = await view(ep, at, 'getOwners');
   const got = decode(ep, owners, await view(ep, at, 'getThreshold'));
@@ -154,13 +153,10 @@ function removePlan(state: OwnerState, owner: Address, wanted?: number): Plan {
   const owners = state.owners.toSpliced(i, 1);
   const threshold = wanted ?? Math.min(state.threshold, owners.length);
   checkThreshold(threshold, owners.length);
-  const lowered = threshold < state.threshold && wanted === undefined ?
-    [`The threshold goes down from ${state.threshold} to ${threshold}: it cannot be above the ` +
-      `${owners.length} owner(s) left.`] : [];
   const data = encodeFunctionData({ abi: ABI, functionName: 'removeOwner',
     args: [prevOwner, owner, BigInt(threshold)] });
   return { data, method: 'removeOwner', args: { prevOwner, owner, _threshold: threshold },
-    prevOwner, owners, threshold, notes: [prevLine(prevOwner, owner), ...lowered] };
+    prevOwner, owners, threshold, notes: [prevLine(prevOwner, owner)] };
 }
 
 function thresholdPlan(state: OwnerState, threshold: number): Plan {
@@ -191,8 +187,11 @@ export function ownerChange(state: OwnerState, change: OwnerChange): Built {
     owners: state.owners.map((owner) => getAddress(owner)) };
   const plan = planOf(current, change);
   const args = Object.entries(plan.args).map(([name, value]) => `${name} ${value}`).join(', ');
+  const warnings = plan.threshold < current.threshold
+    ? [`the threshold goes down from ${current.threshold} to ${plan.threshold}: a transaction ` +
+      `then needs the approval of only ${plan.threshold} of ${plan.owners.length} owner(s)`] : [];
   return {
-    data: plan.data, prevOwner: plan.prevOwner,
+    data: plan.data, prevOwner: plan.prevOwner, warnings,
     change: { method: plan.method, args: plan.args, ownersAfter: plan.owners,
       thresholdAfter: plan.threshold },
     summary: [`Change: ${plan.method}(${args})`,
@@ -236,16 +235,18 @@ export async function ownerTx(values: Values, configUrl = CONFIG_URL): Promise<R
   const chainId = chainIdOf(chain);
   const safe = addressOption(values, 'safe');
   const change = readChange(values);
-  const ep = rpcOption(values) ?? await publicRpc(chainId, configUrl);
+  const ep = await connect(rpcOption(values), { chain, chainId }, configUrl);
   const state = await readOwners(ep, chain, safe);
   const built = ownerChange(state, change);
   const safeTx = { to: safe, value: '0', data: built.data, operation: 0 };
   return {
     data: { chain, chainId, safe, block: String(state.block), version: state.version,
       owners: state.owners, threshold: state.threshold, change: built.change,
+      warnings: built.warnings,
       prevOwner: built.prevOwner, safeTx },
     text: [`Safe ${safe} ${state.version} on ${chain} (${chainId}) at block ${state.block}, ` +
       `RPC ${ep.host}`,
+    ...built.warnings.map((warning) => `WARNING ${warning}.`),
     ...built.summary, `Safe transaction: to ${safe}, value 0 wei, operation 0 (call)`,
     `Data: ${built.data}`],
   };

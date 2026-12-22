@@ -148,6 +148,10 @@ test('swapOwner: prevOwner is the sentinel for the first owner, else the owner b
     `prevOwner: ${SENTINEL} (the sentinel: ${A} is the first owner)`);
 });
 
+const down = (from: number, to: number, count: number) =>
+  `the threshold goes down from ${from} to ${to}: a transaction then needs the approval of only ` +
+  `${to} of ${count} owner(s)`;
+
 test('removeOwner: prevOwner by position; the threshold is kept, given or lowered', () => {
   const s = state([A, B, C], 2);
   const cases: [Address, Address, Address[]][] = [[A, SENTINEL, [B, C]], [B, A, [A, C]],
@@ -160,6 +164,7 @@ test('removeOwner: prevOwner by position; the threshold is kept, given or lowere
         args: { prevOwner: prev, owner: old, _threshold: threshold }, ownersAfter: after,
         thresholdAfter: threshold }]);
       assert.equal(built.summary.length, 5);
+      assert.deepEqual(built.warnings, threshold === 1 ? [down(2, 1, 2)] : []);
     }
   }
   assert.deepEqual(s, state([A, B, C], 2));
@@ -167,9 +172,11 @@ test('removeOwner: prevOwner by position; the threshold is kept, given or lowere
   const lowered = ownerChange(full, { remove: C });
   assert.equal(lowered.data, removeData(B, C, 2));
   assert.deepEqual(lowered.summary.slice(1), [`Owners before (3): ${A}, ${B}, ${C}`,
-    `Owners after (2): ${A}, ${B}`, 'Threshold: 3 -> 2', `prevOwner: ${B} (the owner before ${C})`,
-    'The threshold goes down from 3 to 2: it cannot be above the 2 owner(s) left.']);
-  assert.equal(ownerChange(state([A, B], 2), { remove: A }).data, removeData(SENTINEL, A, 1));
+    `Owners after (2): ${A}, ${B}`, 'Threshold: 3 -> 2',
+    `prevOwner: ${B} (the owner before ${C})`]);
+  assert.deepEqual(lowered.warnings, [down(3, 2, 2)]);
+  const last = ownerChange(state([A, B], 2), { remove: A });
+  assert.deepEqual([last.data, last.warnings], [removeData(SENTINEL, A, 1), [down(2, 1, 1)]]);
   const given = ownerChange(full, { remove: C, threshold: 1 });
   assert.deepEqual([given.data, given.summary.length], [removeData(B, C, 1), 5]);
 });
@@ -200,6 +207,7 @@ test('changeThreshold: from 1 to the owner count', () => {
     assert.equal(built.data, thresholdData(threshold));
     assert.deepEqual([built.prevOwner, built.change], [null, { method: 'changeThreshold',
       args: { _threshold: threshold }, ownersAfter: [A, B, C], thresholdAfter: threshold }]);
+    assert.deepEqual(built.warnings, threshold === 1 ? [down(2, 1, 3)] : []);
   }
   assert.deepEqual(ownerChange(s, { threshold: 3 }).summary, ['Change: changeThreshold(' +
     '_threshold 3)', `Owners before (3): ${A}, ${B}, ${C}`, `Owners after (3): ${A}, ${B}, ${C}`,
@@ -249,32 +257,34 @@ test('ownerChange compares the addresses checksummed, whatever their case', () =
     [removeData(A, B, 2), A, [A, C], `Owners before (3): ${A}, ${B}, ${C}`]);
 });
 
-test('readOwners: chain ID, then the code, VERSION() and the owners at one block', async () => {
+test('readOwners: the code, VERSION() and the owners at one block', async () => {
   assert.deepEqual(await readOwners(ep, 'sep', SAFE), state([A, B, C], 2));
   const call = (data: string) => ['eth_call', [{ to: SAFE, data }, '0x8a3c41']];
-  assert.deepEqual(hits.map((h) => [h.method, h.params]), [['eth_chainId', []],
-    ['eth_blockNumber', []], ['eth_getCode', [SAFE, '0x8a3c41']], call('0xffa1ad74'),
-    call('0xa0e67e2b'), call('0xe75235b8')]);
+  assert.deepEqual(hits.map((h) => [h.method, h.params]), [['eth_blockNumber', []],
+    ['eth_getCode', [SAFE, '0x8a3c41']], call('0xffa1ad74'), call('0xa0e67e2b'),
+    call('0xe75235b8')]);
   for (const v of ['1.3.0', '1.5.0', '2.0.0']) {
     world.version = version(v);
     assert.equal((await readOwners(ep, 'sep', SAFE)).version, v);
   }
 });
 
-test('readOwners refuses a wrong chain, no contract and a version below 1.3.0', async () => {
+test('tx owner refuses an RPC of another chain before it reads the Safe', async () => {
   world.chainId = '0x2105';
-  await assert.rejects(readOwners(ep, 'sep', SAFE), { code: 'refused', message: `the RPC ${host} ` +
-    'serves chain 8453, not sep (11155111)' });
-  assert.equal(hits.length, 1);
+  await fails('refused', `the RPC ${host} serves chain 8453, not sep (11155111)`, { add: D });
+  assert.deepEqual(hits.map((h) => h.method), ['eth_chainId']);
+});
+
+test('readOwners refuses no contract and a version below 1.3.0', async () => {
   [world, hits] = [{ ...fresh(), code: '0x' }, []];
   await assert.rejects(readOwners(ep, 'sep', SAFE),
     { code: 'refused', message: `no contract at ${SAFE} on sep` });
-  assert.equal(hits.length, 3);
+  assert.equal(hits.length, 2);
   for (const prefix of ['0xef0100', '0xEF0100']) {
     [world, hits] = [{ ...fresh(), code: `${prefix}${'ab'.repeat(20)}` }, []];
     await assert.rejects(readOwners(ep, 'sep', SAFE), { code: 'refused', message: `${SAFE} on ` +
       'sep is an account with an EIP-7702 delegation, not a Safe proxy: its key can act alone' });
-    assert.equal(hits.length, 3);
+    assert.equal(hits.length, 2);
   }
   const unreadable = `${SAFE} on sep has no readable VERSION(): ${FLOOR}`;
   const cases: [Reply, string][] = [[ok('0x'), unreadable],
@@ -283,7 +293,7 @@ test('readOwners refuses a wrong chain, no contract and a version below 1.3.0', 
   for (const [reply, message] of cases) {
     [world, hits] = [{ ...fresh(), version: reply }, []];
     await assert.rejects(readOwners(ep, 'sep', SAFE), { code: 'refused', message });
-    assert.equal(hits.length, 4);
+    assert.equal(hits.length, 3);
   }
 });
 
@@ -344,12 +354,21 @@ test('tx owner prints the summary and the Safe transaction; --json gives the dat
     chainId: 11155111, safe: SAFE, block: '9059393', version: '1.4.1', owners: [A, B, C],
     threshold: 2,
     change: { method: 'addOwnerWithThreshold', args: { owner: D, _threshold: 3 },
-      ownersAfter: [D, A, B, C], thresholdAfter: 3 }, prevOwner: null,
+      ownersAfter: [D, A, B, C], thresholdAfter: 3 }, warnings: [], prevOwner: null,
     safeTx: { to: SAFE, value: '0', data: `0x0d582f13${word(D)}${word('0x3')}`,
       operation: 0 } } }]);
   await fails('refused', 'the threshold is already 2: nothing to change', { threshold: '2' });
   [world.owners, world.threshold] = [ownerList([A]), thresholdOf(1n)];
   await fails('refused', `${A} is the last owner: a Safe needs at least one owner`, { remove: A });
+});
+
+test('a removal from a 2-of-2 Safe to a 1-of-1 Safe warns in text and JSON', async () => {
+  [world.owners, world.threshold] = [ownerList([A, B]), thresholdOf(2n)];
+  const { stdout } = await owner({ remove: B });
+  assert.equal(stdout.split('\n')[1], `WARNING ${down(2, 1, 1)}.`);
+  const { data } = JSON.parse((await owner({ remove: B, json: true })).stdout);
+  assert.deepEqual([data.threshold, data.change.thresholdAfter, data.warnings],
+    [2, 1, [down(2, 1, 1)]]);
 });
 
 test('bad input is a usage error, and nothing is sent', async () => {
@@ -395,7 +414,8 @@ test('node src/cli.ts tx owner --json prints one JSON line', async () => {
     `"block":"9059393","version":"1.4.1","owners":["${A}","${B}","${C}"],"threshold":2,` +
     '"change":{"method":' +
     `"swapOwner","args":{"prevOwner":"${SENTINEL}","oldOwner":"${A}","newOwner":"${D}"},` +
-    `"ownersAfter":["${D}","${B}","${C}"],"thresholdAfter":2},"prevOwner":"${SENTINEL}",` +
+    `"ownersAfter":["${D}","${B}","${C}"],"thresholdAfter":2},"warnings":[],` +
+    `"prevOwner":"${SENTINEL}",` +
     `"safeTx":{"to":"${SAFE}","value":"0","data":"${data}","operation":0}}}\n`);
 });
 
