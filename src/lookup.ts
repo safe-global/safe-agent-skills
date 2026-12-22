@@ -7,10 +7,10 @@ import type { Flavour } from './deployments.ts';
 import { CliError } from './errors.ts';
 import { apiKey, call, failure } from './http.ts';
 import { brokenOwnerRule } from './owner.ts';
-import { QUANTITY_RE, isHex, isObject, quote } from './lib.ts';
+import { isHex, isObject, quote } from './lib.ts';
 import { configChains, rpc, rpcBatch } from './rpc.ts';
 import type { RpcAnswer, RpcEndpoint } from './rpc.ts';
-import { VERSION_CALL, checkChainId, codeAt, isDelegatedAccount, resultOf, versionOf,
+import { VERSION_CALL, checkChainId, codeAt, isDelegatedAccount, latestBlock, resultOf, versionOf,
   versionParts } from './safe-read.ts';
 
 type Where = { chain: string; chainId: number; shortName: string | null };
@@ -125,9 +125,7 @@ function checked(state: Extract<State, { status: 'deployed' }>, safe: Address): 
 async function readChain(ep: RpcEndpoint, safe: Address, where: Where,
   signal: AbortSignal): Promise<State> {
   await checkChainId(ep, where, signal);
-  const block = BigInt(resultOf(ep, 'eth_blockNumber',
-    await rpc(ep, 'eth_blockNumber', [], signal), QUANTITY_RE));
-  const tag = `0x${block.toString(16)}`;
+  const { block, tag } = await latestBlock(ep, signal);
   const code = await codeAt(ep, safe, { tag, signal });
   if (code === '0x') return { status: 'absent' };
   if (isDelegatedAccount(code)) return { status: 'delegated' };
