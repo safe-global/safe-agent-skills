@@ -4,7 +4,7 @@ import type { ErrorCode } from './errors.ts';
 import { escapeLine } from './escape.ts';
 import { APP, identity, publicUserAgent } from './identity.ts';
 import { isObject, parseJson, quote } from './lib.ts';
-import { readText, safeFetch } from './net.ts';
+import { describe, readText, safeFetch } from './net.ts';
 
 /** url: what fetch gets; host: the only part of it that a message prints. */
 export type RpcEndpoint = { url: string; host: string };
@@ -49,14 +49,6 @@ export function endpoint(value: string): RpcEndpoint | null {
 /** A reverted call, as opposed to an error of the node (a rate limit, a bad request). */
 const isRevert = (error: RpcError) => error.code === 3 ||
   (typeof error.data === 'string' && HEX_DATA_RE.test(error.data)) || REVERT_RE.test(error.message);
-
-function describe(error: unknown): string {
-  if (!(error instanceof Error)) return String(error);
-  if (!(error.cause instanceof Error)) return error.message;
-  const errors: unknown[] = error.cause instanceof AggregateError ? error.cause.errors : [];
-  return `${error.message}: ${error.cause.message || errors.map(String).join('; ') ||
-    error.cause.name}`;
-}
 
 /** A GET, or a POST of a JSON body; never sends a key. The body is undefined when not JSON.
  * sendClientIdentity is true only for Safe-operated services so third-party RPC hosts never learn

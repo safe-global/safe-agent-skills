@@ -11,7 +11,7 @@ import type { RpcEndpoint } from './rpc.ts';
 
 /** zksync: an EraVM build of safe-deployments; evm: any other. */
 export type Flavour = 'evm' | 'zksync';
-export type BatchContract = { name: 'MultiSend' | 'MultiSendCallOnly'; version: string };
+type BatchContract = { name: 'MultiSend' | 'MultiSendCallOnly'; version: string };
 
 /** Linked-list sentinel address used by Safe owners and modules storage. */
 export const SENTINEL: Address = '0x0000000000000000000000000000000000000001';
@@ -49,14 +49,15 @@ function addressesOf(d: SingletonDeploymentV2 | undefined, flavour: Flavour): Ad
   return uniqueAddresses([d.deployments.canonical?.address, d.deployments.eip155?.address]);
 }
 
+/** The addresses of a deployment on a chain, in lower case. */
+const addressesOn = (d: SingletonDeploymentV2 | undefined, chainId: number): string[] =>
+  [d?.networkAddresses[String(chainId)] ?? []].flat().map((a) => a.toLowerCase());
+
 function chainAddressesOf(
   d: SingletonDeploymentV2 | undefined, flavour: Flavour, chainId: number,
 ): Address[] {
-  if (d === undefined) return [];
-  const raw = d.networkAddresses[String(chainId)];
-  if (raw === undefined) return [];
-  const onChain = new Set((Array.isArray(raw) ? raw : [raw]).map((a) => a.toLowerCase()));
-  return addressesOf(d, flavour).filter((addr) => onChain.has(addr.toLowerCase()));
+  const onChain = addressesOn(d, chainId);
+  return addressesOf(d, flavour).filter((addr) => onChain.includes(addr.toLowerCase()));
 }
 
 function versionMap(
@@ -76,14 +77,6 @@ const ZKSYNC_SINGLETONS = new Set(
     ...addressesOf(getSafeL2SingletonDeployments({ version }), 'zksync'),
   ]).map((a) => a.toLowerCase()),
 );
-
-/** The SimulateTxAccessor deployments of each flavour, in the order of preference. */
-export const ACCESSORS: Record<Flavour, readonly Address[]> = {
-  evm: uniqueAddresses(ACCESSOR_VERSIONS.flatMap((version) =>
-    addressesOf(getSimulateTxAccessorDeployments({ version }), 'evm'))),
-  zksync: uniqueAddresses(ACCESSOR_VERSIONS.flatMap((version) =>
-    addressesOf(getSimulateTxAccessorDeployments({ version }), 'zksync'))),
-};
 
 const MULTISEND: Record<Flavour, ReadonlyMap<string, readonly Address[]>> = {
   evm: versionMap(MULTISEND_VERSIONS, getMultiSendDeployments, 'evm'),
@@ -122,11 +115,7 @@ export function batchContractAt(address: string, chainId: number): BatchContract
   const hit = BATCH_CONTRACTS.get(lower);
   if (hit === undefined) return undefined;
   const load = hit.name === 'MultiSend' ? getMultiSendDeployments : getMultiSendCallOnlyDeployments;
-  const d = load({ version: hit.version });
-  const raw = d?.networkAddresses[String(chainId)];
-  if (raw === undefined) return undefined;
-  const list = Array.isArray(raw) ? raw : [raw];
-  return list.some((a) => a.toLowerCase() === lower) ? hit : undefined;
+  return addressesOn(load({ version: hit.version }), chainId).includes(lower) ? hit : undefined;
 }
 
 /** An EraVM singleton: its Safe cannot delegatecall a contract of the evm flavour. */

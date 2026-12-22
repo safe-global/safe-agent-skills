@@ -1,9 +1,8 @@
-import { AsyncLocalStorage } from 'node:async_hooks';
 import { VERSION } from './version.ts';
 
 export type App = 'cli' | 'skill';
-export type McpClient = 'claude' | 'codex' | 'cursor' | 'antigravity' | 'windsurf' | 'other';
-export type Identity = { userAgent: string; originName: string; originUrl: string;
+type McpClient = 'claude' | 'codex' | 'cursor' | 'antigravity' | 'windsurf' | 'other';
+type Identity = { userAgent: string; originName: string; originUrl: string;
   declared: { channel: 'CLI'; appName: string; appUrl: string } };
 
 /** Replaced by the bundle build (esbuild define); a run from source has none. */
@@ -21,15 +20,8 @@ const MCP_CLIENT_PATTERNS: readonly [RegExp, McpClient][] = [
   [/antigravity|gemini/i, 'antigravity'],
   [/windsurf|codeium/i, 'windsurf'],
 ];
-// Safe counts the runs of a command by this comment of the User-Agent, as `export`.
-const runCommentStore = new AsyncLocalStorage<'export' | null>();
 let mcpActive = false;
 let mcpClient: McpClient | null = null;
-
-/** Runs fn with a User-Agent comment scoped to its async call tree (safe for concurrent MCP). */
-export function withRunComment<T>(comment: 'export' | null, fn: () => T): T {
-  return runCommentStore.run(comment, fn);
-}
 
 /** Maps an MCP initialize clientInfo.name to an allowlisted host family (never raw text). */
 export function classifyMcpClient(name: unknown): McpClient {
@@ -43,16 +35,6 @@ export function setMcpContext(active: boolean, client: McpClient | null = null):
   mcpClient = active ? client : null;
 }
 
-function agentComments(test: boolean): string[] {
-  const comment = runCommentStore.getStore();
-  return [
-    ...(mcpActive ? ['mcp'] : []),
-    ...(mcpActive && mcpClient !== null ? [mcpClient] : []),
-    ...(comment ? [comment] : []),
-    ...(test ? ['test'] : []),
-  ];
-}
-
 /** Minimal User-Agent without MCP/client tags, for third-party hosts such as public RPC nodes. */
 export function publicUserAgent(app: App): string {
   return `${NAMES[app]} (+${REPO_URL})`;
@@ -62,10 +44,10 @@ export function publicUserAgent(app: App): string {
 export function identity(app: App, test: boolean): Identity {
   const name = NAMES[app];
   const appName = test ? `${name}-test` : name;
-  const parts = agentComments(test);
-  const suffix = parts.length === 0 ? '' : `; ${parts.join('; ')}`;
+  const comments = [mcpActive ? 'mcp' : null, mcpClient, test ? 'test' : null]
+    .filter((comment) => comment !== null).map((comment) => `; ${comment}`);
   return {
-    userAgent: `${name} (+${REPO_URL}${suffix})`,
+    userAgent: `${name} (+${REPO_URL}${comments.join('')})`,
     originName: appName,
     originUrl: REPO_URL,
     declared: { channel: 'CLI', appName, appUrl: REPO_URL },
