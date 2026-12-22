@@ -6,8 +6,8 @@ import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  authSourceInfo, clearApiKeySource, readStoredApiKey, saveAuthPointer, verifyAndStoreApiKey,
-  verifyApiKey,
+  authSourceInfo, clearApiKeySource, parseQuota, readStoredApiKey, saveAuthPointer,
+  verifyAndStoreApiKey, verifyApiKey,
 } from '../src/auth-store.ts';
 import { configPath, saveConfig } from '../src/config.ts';
 import { CliError } from '../src/errors.ts';
@@ -469,3 +469,16 @@ test('verifyApiKey checks X-Consumer-Id / X-RateLimit-Plan in one request and ho
       server.close();
     }
   });
+
+test('parseQuota needs the limit and the remaining count, as whole numbers', () => {
+  const quota = (limit: string, remaining: string, reset?: string) => parseQuota(new Headers({
+    'x-ratelimit-limit': limit, 'x-ratelimit-remaining': remaining,
+    ...(reset === undefined ? {} : { 'x-ratelimit-reset': reset }) }));
+  assert.deepEqual(quota('100', '0', '7'), { limit: 100, remaining: 0, resetInSeconds: 7 });
+  assert.deepEqual(quota('100', '99'), { limit: 100, remaining: 99, resetInSeconds: null });
+  for (const bad of ['', '-1', '1.5', '1e3', 'many']) {
+    assert.equal(quota(bad, '1'), null, bad);
+    assert.equal(quota('1', bad), null, bad);
+  }
+  assert.equal(parseQuota(new Headers()), null);
+});

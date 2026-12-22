@@ -2,12 +2,14 @@ import { createInterface } from 'node:readline';
 import { Writable } from 'node:stream';
 import { inspect, parseArgs } from 'node:util';
 import type { ParseArgsOptionsConfig } from 'node:util';
+import { AUTH_STATUS } from './auth.ts';
 import { isEntry } from './lib.ts';
 import { config, configPath } from './config.ts';
 import { CliError, EXIT } from './errors.ts';
 import { escapeLine, escapeUnsafe } from './escape.ts';
 import { OWNER } from './owner.ts';
 import { SIMULATE } from './simulate.ts';
+import { STATUS } from './status.ts';
 import { VERSION } from './version.ts';
 
 export type Option = { type: 'string' | 'boolean'; description: string;
@@ -322,7 +324,7 @@ export async function main(argv: string[], commands: Command[], io: Io): Promise
   }
 }
 
-export const COMMANDS: Command[] = [SIMULATE, OWNER, {
+export const COMMANDS: Command[] = [STATUS, AUTH_STATUS, SIMULATE, OWNER, {
   name: 'manifest', writes: false, options: {},
   summary: 'Print the commands, options, exit codes and error codes as JSON.',
   run() {
