@@ -59,7 +59,7 @@ export async function latestBlock(ep: RpcEndpoint,
 /** The endpoint, or the public RPC of the chain, after a check of its chain ID. */
 export async function connect(ep: RpcEndpoint | null, on: Chain, configUrl: string,
   signal?: AbortSignal): Promise<RpcEndpoint> {
-  const found = ep ?? await publicRpc(on.chainId, configUrl);
+  const found = ep ?? await publicRpc(on.chainId, configUrl, signal);
   await checkChainId(found, on, signal);
   return found;
 }

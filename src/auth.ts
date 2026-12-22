@@ -57,7 +57,7 @@ async function authStatus(values: Values): Promise<Result> {
 }
 
 export const AUTH_STATUS: Command = {
-  name: 'auth status', writes: false, options: OPTIONS, run: authStatus,
+  name: 'auth status', writes: false, agent: true, options: OPTIONS, run: authStatus,
   summary: 'Show whether a Safe API key is configured, its storage source, and optional quota ' +
     '(never prints the key).',
 };

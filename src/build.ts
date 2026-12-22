@@ -1,8 +1,8 @@
 import { encodeFunctionData, getAddress, isAddress, maxUint256, size, zeroAddress } from 'viem';
 import type { Abi, Address, Hex } from 'viem';
 import { chainIdOf } from './chains.ts';
-import type { Command, Io, Result, Values } from './cli.ts';
-import { WEI_RE, addressOption, requiredOption, rpcOption } from './command-input.ts';
+import type { Command, Context, Io, Result, Values } from './cli.ts';
+import { WEI_RE, addressOption, option, requiredOption, rpcOption } from './command-input.ts';
 import { multiSendCallOnlyFor } from './deployments.ts';
 import type { Flavour } from './deployments.ts';
 import { CliError } from './errors.ts';
@@ -435,15 +435,25 @@ export async function buildOn(batch: Batch, on: On, io: Io): Promise<Built> {
   return { chain, chainId, safe, calls, msco, safeTx: toSafeTx(calls, msco?.address ?? null) };
 }
 
+/** The batch: --batch itself, or the text of --from-file. */
+async function batchText(values: Values): Promise<string> {
+  const [path, inline] = [option(values, 'from-file'), option(values, 'batch')];
+  if (path !== undefined && inline === undefined) return readSource(path);
+  if (path !== undefined || inline === undefined) throw usage('give one of --from-file and --batch');
+  if (Buffer.byteLength(inline) > MAX_FILE_BYTES) throw usage(`--batch: ${TOO_LARGE}`);
+  return inline;
+}
+
 /** Runs the command; configUrl is a parameter for tests only. */
-export async function build(values: Values, io: Io, configUrl = CONFIG_URL): Promise<Result> {
+export async function build(values: Values, { io, signal }: Pick<Context, 'io' | 'signal'>,
+  configUrl = CONFIG_URL): Promise<Result> {
   const chain = requiredOption(values, 'chain');
   const chainId = chainIdOf(chain);
   const safe = addressOption(values, 'safe');
   const ep = rpcOption(values);
-  const batch = parseBatch(await readSource(requiredOption(values, 'from-file')));
+  const batch = parseBatch(await batchText(values));
   const find = async () =>
-    findMultiSend(await connect(ep, { chain, chainId }, configUrl), chain, safe);
+    findMultiSend(await connect(ep, { chain, chainId }, configUrl, signal), chain, safe, signal);
   return summary(await buildOn(batch, { chain, chainId, safe, find }, io));
 }
 
@@ -462,16 +472,20 @@ export function summary({ chain, chainId, safe, calls, msco, safeTx }: Built): R
 }
 
 export const BUILD: Command = {
-  name: 'tx build', writes: false,
-  summary: 'Build one Safe transaction from a Transaction Builder JSON file; several calls ' +
+  name: 'tx build', writes: false, agent: true,
+  summary: 'Build one Safe transaction from Transaction Builder JSON; several calls ' +
     'become a MultiSendCallOnly batch.',
   options: {
     chain: { type: 'string', required: true, description: 'The chain slug, for example sep.' },
     safe: { type: 'string', required: true, description: 'The Safe address.' },
-    'from-file': { type: 'string', required: true,
+    'from-file': { type: 'string', userOnly: true,
       description: 'The Transaction Builder JSON file; - reads a pipe on stdin.' },
-    'rpc-url': { type: 'string', description: 'The JSON-RPC URL to find MultiSendCallOnly ' +
+    batch: { type: 'string', description: 'The Transaction Builder JSON itself: {"chainId": ' +
+      '"<id>", "transactions": [{"to": "<address>", "value": "<wei>", "data": "<hex>"}]}. ' +
+      'Instead of data, contractMethod {name, inputs: [{name, type}], payable} with ' +
+      'contractInputsValues {<input name>: "<value>"} encodes a call.' },
+    'rpc-url': { type: 'string', userOnly: true, description: 'The JSON-RPC URL to find MultiSendCallOnly ' +
       '(default: the public RPC of the chain in the Safe Config Service).' },
   },
-  run: (values, ctx) => build(values, ctx.io),
+  run: (values, ctx) => build(values, ctx),
 };

@@ -268,12 +268,13 @@ function publicRpcUri(chain: unknown): RpcEndpoint | string {
 }
 
 /** The publicRpcUri of a chain in the Safe Config Service, when it needs no authentication. */
-export async function publicRpc(chainId: number, configUrl: string): Promise<RpcEndpoint> {
+export async function publicRpc(chainId: number, configUrl: string,
+  signal?: AbortSignal): Promise<RpcEndpoint> {
   const url = `${configUrl}/api/v1/chains/${chainId}/`;
   const host = URL.parse(url)?.host ?? configUrl;
   const fail = (why: string) => new CliError('network_error', `no public RPC for chain ${
     chainId} from the Safe Config Service (${host}): ${why}. Pass --rpc-url.`);
-  const got = await fetchJson(url, undefined, undefined, true);
+  const got = await fetchJson(url, undefined, signal, true);
   if ('why' in got) throw fail(got.why);
   if (got.status !== 200) throw fail(`HTTP ${got.status}`);
   const ep = publicRpcUri(got.body);

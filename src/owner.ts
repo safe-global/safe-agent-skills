@@ -230,13 +230,14 @@ export function readChange(values: Values): OwnerChange {
 }
 
 /** Runs the command; configUrl is a parameter for tests only. */
-export async function ownerTx(values: Values, configUrl = CONFIG_URL): Promise<Result> {
+export async function ownerTx(values: Values, configUrl = CONFIG_URL,
+  signal?: AbortSignal): Promise<Result> {
   const chain = requiredOption(values, 'chain');
   const chainId = chainIdOf(chain);
   const safe = addressOption(values, 'safe');
   const change = readChange(values);
-  const ep = await connect(rpcOption(values), { chain, chainId }, configUrl);
-  const state = await readOwners(ep, chain, safe);
+  const ep = await connect(rpcOption(values), { chain, chainId }, configUrl, signal);
+  const state = await readOwners(ep, chain, safe, signal);
   const built = ownerChange(state, change);
   const safeTx = { to: safe, value: '0', data: built.data, operation: 0 };
   return {
@@ -253,7 +254,7 @@ export async function ownerTx(values: Values, configUrl = CONFIG_URL): Promise<R
 }
 
 export const OWNER: Command = {
-  name: 'tx owner', writes: false,
+  name: 'tx owner', writes: false, agent: true,
   summary: 'Build a Safe transaction that changes the owners or the threshold, from the state ' +
     'of the Safe on the chain.',
   options: {
@@ -264,8 +265,8 @@ export const OWNER: Command = {
     remove: { type: 'string', description: 'Remove an owner.' },
     threshold: { type: 'string', description: 'The new threshold, alone or with --add or ' +
       '--remove (default: keep it, lowered to the owner count after a removal).' },
-    'rpc-url': { type: 'string', description: 'The JSON-RPC URL (default: the public RPC ' +
+    'rpc-url': { type: 'string', userOnly: true, description: 'The JSON-RPC URL (default: the public RPC ' +
       'of the chain in the Safe Config Service).' },
   },
-  run: (values) => ownerTx(values),
+  run: (values, ctx) => ownerTx(values, CONFIG_URL, ctx.signal),
 };

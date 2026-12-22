@@ -9,26 +9,31 @@ import { config, configPath } from './config.ts';
 import { CliError, EXIT } from './errors.ts';
 import { escapeLine, escapeUnsafe } from './escape.ts';
 import { INIT } from './init.ts';
+import { mcpCommand } from './mcp.ts';
 import { OWNER } from './owner.ts';
 import { SIMULATE } from './simulate.ts';
 import { STATUS } from './status.ts';
 import { VERSION } from './version.ts';
 
+/** userOnly: only the user sets it; an agent does not see it over MCP. */
 export type Option = { type: 'string' | 'boolean'; description: string;
-  required?: boolean; multiple?: boolean };
+  required?: boolean; multiple?: boolean; userOnly?: boolean };
 /** answer: a typed line, not echoed when hidden, or null after Ctrl-C or the end of the input;
  * only the Io of a process has it. */
 export type Io = { out(text: string): void; err(text: string): void; isTTY: boolean;
   confirm(question: string): Promise<boolean>;
   answer?: (question: string, hidden: boolean) => Promise<string | null> };
-export type Context = { io: Io; json: boolean; yes: boolean; markWritten?: () => void };
+/** signal: ends the reads of the command when its caller does not wait for longer. */
+export type Context = { io: Io; json: boolean; yes: boolean; markWritten?: () => void;
+  signal?: AbortSignal };
 export type Values = Record<string, string | boolean | string[] | boolean[] | undefined>;
 /** text: one element per line; in an element main() shows \n and \t as escapes. */
 export type Result = { data: unknown; text: string[] };
 /** preview: a boolean option under which the command writes nothing and needs no --yes;
- * secretArgs: an unexpected argument is not shown, as it can be a key. */
+ * secretArgs: an unexpected argument is not shown, as it can be a key;
+ * agent: an agent can run it over MCP when it does not write. */
 export type Command = { name: string; summary: string; writes: boolean; preview?: string;
-  secretArgs?: boolean; options: Record<string, Option>;
+  secretArgs?: boolean; agent?: boolean; options: Record<string, Option>;
   run(values: Values, ctx: Context): Promise<Result> };
 
 const GLOBALS = {
@@ -239,8 +244,9 @@ function escapedIo(io: Io): Io {
 }
 
 async function dispatch(
-  argv: string[], commands: Command[], io: Io, json: boolean, markWritten: () => void,
+  argv: string[], commands: Command[], ctx: Omit<Context, 'yes'>,
 ) {
+  const { io, json } = ctx;
   const words = leadingWords(argv);
   if (words.length === 0) return topLevel(argv, commands);
   const command = find(words, commands);
@@ -258,7 +264,7 @@ async function dispatch(
   defaultSafe(command, values, commandIo);
   checkRequired(command, values);
   checkWrite(command, values, io, json);
-  return command.run(values, { io: commandIo, json, yes: values.yes === true, markWritten });
+  return command.run(values, { ...ctx, io: commandIo, yes: values.yes === true });
 }
 
 /**
@@ -311,13 +317,15 @@ function writeCliError(error: unknown, written: boolean, json: boolean, io: Io):
 
 /**
  * Runs one command line and returns the exit code. With --json, stdout gets exactly one
- * JSON object, success or failure; without it, errors go to stderr.
+ * JSON object, success or failure; without it, errors go to stderr. signal: see Context.
  */
-export async function main(argv: string[], commands: Command[], io: Io): Promise<number> {
+export async function main(argv: string[], commands: Command[], io: Io,
+  signal?: AbortSignal): Promise<number> {
   const json = argv.some((arg) => arg === '--json' || arg.startsWith('--json='));
   let written = false;
   try {
-    const result = await dispatch(argv, commands, io, json, () => { written = true; });
+    const result = await dispatch(argv, commands,
+      { io, json, signal, markWritten: () => { written = true; } });
     if (json) io.out(`${stringify({ ok: true, data: result.data ?? null })}\n`);
     else if (result.text.length > 0) io.out(`${result.text.map(escapeLine).join('\n')}\n`);
     return 0;
@@ -326,7 +334,9 @@ export async function main(argv: string[], commands: Command[], io: Io): Promise
   }
 }
 
-export const COMMANDS: Command[] = [INIT, STATUS, AUTH_STATUS, BUILD, SIMULATE, OWNER, {
+const MCP = mcpCommand(() => COMMANDS, (argv, io, signal) => main(argv, COMMANDS, io, signal));
+
+export const COMMANDS: Command[] = [INIT, STATUS, AUTH_STATUS, BUILD, SIMULATE, OWNER, MCP, {
   name: 'manifest', writes: false, options: {},
   summary: 'Print the commands, options, exit codes and error codes as JSON.',
   run() {

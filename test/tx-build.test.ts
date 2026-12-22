@@ -386,7 +386,7 @@ test('several calls: refused for an address that is no Safe contract', async () 
 test('without --rpc-url, several calls use the public RPC of the Safe Config Service', async () => {
   world.config = { publicRpcUri: { authentication: 'NO_AUTHENTICATION', value: `${origin}/pub` } };
   writeFileSync(FILE, batch([DEAD_TX, DEAD_TX]));
-  const r = await build({ chain: 'sep', safe: SAFE, 'from-file': FILE }, QUIET, origin);
+  const r = await build({ chain: 'sep', safe: SAFE, 'from-file': FILE }, { io: QUIET }, origin);
   assert.equal((r.data as Out['data'])?.multiSend, MULTISENDS[0]);
   assert.deepEqual(hits.map((h) => h.path),
     ['/api/v1/chains/11155111/', ...Array<string>(5).fill('/pub')]);
@@ -436,9 +436,9 @@ test('the file: at most 1 MiB, UTF-8, and a read error is a usage error', async 
   const bytes = Buffer.from(text);
   bytes[bytes.indexOf('Transactions')] = 0xff;
   writeFileSync(FILE, bytes);
-  await assert.rejects(build(values, QUIET), { code: 'usage', message: '--from-file: not valid UTF-8' });
+  await assert.rejects(build(values, { io: QUIET }), { code: 'usage', message: '--from-file: not valid UTF-8' });
   const missing = join(DIR, 'missing.json');
-  await assert.rejects(build({ ...values, 'from-file': missing }, QUIET), {
+  await assert.rejects(build({ ...values, 'from-file': missing }, { io: QUIET }), {
     code: 'usage', message: `--from-file: ENOENT: no such file or directory, open '${missing}'` });
 });
 
@@ -523,4 +523,17 @@ test('decodeStrictUtf8 gives null for bytes that are not UTF-8', () => {
   for (const bad of [[0xff], [0xc3], [0xed, 0xa0, 0x80], [0xc0, 0x80]]) {
     assert.equal(decodeStrictUtf8(new Uint8Array(bad)), null, String(bad));
   }
+});
+
+test('--batch takes the JSON itself, with the limit of a file, and not together with a file', async () => {
+  const text = batch([DEAD_TX]);
+  const values = { chain: 'sep', safe: SAFE, batch: text };
+  writeFileSync(FILE, text);
+  const fromFile = await build({ chain: 'sep', safe: SAFE, 'from-file': FILE }, { io: QUIET });
+  assert.deepEqual(await build(values, { io: QUIET }), fromFile);
+  const one = { code: 'usage', message: 'give one of --from-file and --batch' };
+  await assert.rejects(build({ ...values, 'from-file': FILE }, { io: QUIET }), one);
+  await assert.rejects(build({ chain: 'sep', safe: SAFE }, { io: QUIET }), one);
+  await assert.rejects(build({ ...values, batch: 'é'.repeat(524289) }, { io: QUIET }),
+    { code: 'usage', message: '--batch: over MAX_FILE_BYTES = 1048576' });
 });

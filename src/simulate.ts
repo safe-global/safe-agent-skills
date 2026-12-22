@@ -351,32 +351,27 @@ function formatSimulateResult(
   };
 }
 
-const pinpointFailure = async (ep: RpcEndpoint, input: Input, sim: Simulation,
-  simCtx: SafeSimContext): Promise<PinpointResult> => (sim.success
-  ? skipped('the inner call succeeds, so there is no failing call to find')
-  : pinpointBatch(ep, input, simCtx));
-
-const diffSuccess = async (ep: RpcEndpoint, input: Input,
-  sim: Simulation): Promise<SimulationDiff | Skipped> => (sim.success
-  ? simulateDiff(ep, input.safe, input)
-  : skipped('the inner call reverts, so it has no effects'));
-
 /** Runs the command; configUrl is a parameter for tests only. */
-export async function simulate(values: Values, configUrl = CONFIG_URL): Promise<Result> {
+export async function simulate(values: Values, configUrl = CONFIG_URL,
+  signal?: AbortSignal): Promise<Result> {
   const input = readInput(values);
-  const ep = await connect(input.ep, input, configUrl);
-  const simCtx = await resolveSafeSimContext(ep, input.safe, input.chain);
-  const sim = await simulateWithContext(ep, input, simCtx);
+  const ep = await connect(input.ep, input, configUrl, signal);
+  const simCtx = await resolveSafeSimContext(ep, input.safe, input.chain, signal);
+  const sim = await simulateWithContext(ep, input, simCtx, signal);
+  const pinpoint = async () => (sim.success
+    ? skipped('the inner call succeeds, so there is no failing call to find')
+    : pinpointBatch(ep, input, simCtx, signal));
+  const effects = async () => (sim.success ? simulateDiff(ep, input.safe, input, signal)
+    : skipped('the inner call reverts, so it has no effects'));
   const guardCheck = values['check-guard'] === true
-    ? await checkGuard(ep, input.safe, input) : undefined;
-  const batchPinpoint = values['pinpoint-batch'] === true
-    ? await pinpointFailure(ep, input, sim, simCtx) : undefined;
-  const diff = values.diff === true ? await diffSuccess(ep, input, sim) : undefined;
+    ? await checkGuard(ep, input.safe, input, signal) : undefined;
+  const batchPinpoint = values['pinpoint-batch'] === true ? await pinpoint() : undefined;
+  const diff = values.diff === true ? await effects() : undefined;
   return formatSimulateResult(input, ep, sim, { guardCheck, batchPinpoint, diff });
 }
 
 export const SIMULATE: Command = {
-  name: 'tx simulate', writes: false,
+  name: 'tx simulate', writes: false, agent: true,
   summary: 'Simulate a Safe transaction on the current chain state; no signature needed.',
   options: {
     chain: { type: 'string', required: true, description: 'The chain slug, for example sep.' },
@@ -393,8 +388,8 @@ export const SIMULATE: Command = {
     diff: { type: 'boolean',
       description: 'When the call succeeds, also run eth_simulateV1 to decode asset deltas, ' +
         'approvals, and Safe governance events (falls back gracefully when unsupported).' },
-    'rpc-url': { type: 'string', description: 'The JSON-RPC URL (default: the public RPC ' +
+    'rpc-url': { type: 'string', userOnly: true, description: 'The JSON-RPC URL (default: the public RPC ' +
       'of the chain in the Safe Config Service).' },
   },
-  run: (values) => simulate(values),
+  run: (values, ctx) => simulate(values, CONFIG_URL, ctx.signal),
 };

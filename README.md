@@ -79,6 +79,48 @@ To release:
 
 Do not push a release tag by hand.
 
+## Local MCP server
+
+`node src/cli.ts mcp` lets an agent use a Safe through the
+[Model Context Protocol](https://modelcontextprotocol.io), also an agent with no shell and no
+access to files. The server runs on your machine, and an MCP client starts it. It only reads:
+no tool signs, proposes or executes a transaction.
+
+| Tool | Use it to |
+|---|---|
+| `safe_status` | Show the chains where a Safe is deployed, with its owners, threshold, nonce, guard and modules. |
+| `safe_tx_build` | Build one Safe transaction from Transaction Builder JSON. |
+| `safe_tx_owner` | Build a transaction that changes the owners or the threshold. |
+| `safe_tx_simulate` | Simulate a transaction and show the changes of assets, approvals and control of the Safe. |
+| `safe_auth_status` | Show where the API key comes from, never the key. |
+
+Clone this repository and run `npm ci`. Then add the server to your client. For Claude Code:
+
+```sh
+claude mcp add safe -- node /path/to/safe-agent-skills/src/cli.ts mcp \
+  --rpc eth=https://rpc.example.com
+```
+
+Clients with a JSON configuration take the same command:
+
+```json
+{
+  "mcpServers": {
+    "safe": {
+      "command": "node",
+      "args": ["/path/to/safe-agent-skills/src/cli.ts", "mcp", "--rpc", "eth=https://rpc.example.com"]
+    }
+  }
+}
+```
+
+- `--rpc <chain>=<url>` sets the RPC of a chain; repeat it for more chains. The default is the
+  public RPC of the Safe Config Service. It can refuse or limit the simulation of effects
+  (`diff`), as on Sepolia. Other users of your machine can see a key that is part of this URL.
+- The agent cannot set an RPC: a node that lies can make a harmful transaction look safe.
+- `node src/cli.ts init` saves an API key and a default Safe. Run it in a terminal: the agent has
+  no tool for it, and you never need to paste a key into a chat.
+
 ## Calling the API
 
 `scripts/safe-api.sh` is the single entry point for API calls. Every request sends the
