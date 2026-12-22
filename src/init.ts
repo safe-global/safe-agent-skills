@@ -6,7 +6,7 @@ import {
   authPointerPath, authSourceInfo, saveKeyToConfig, savePointerAndStripKey, verifyApiKey,
 } from './auth-store.ts';
 import type { Command, Context, Io, Result, Values } from './cli.ts';
-import { option } from './command-input.ts';
+import { option, readFirstLine } from './command-input.ts';
 import { TOKEN_RE, configForInit, configPath, saveConfig } from './config.ts';
 import type { Config, Saved } from './config.ts';
 import { CliError } from './errors.ts';
@@ -76,24 +76,6 @@ function safeOf(value: string, label: string): Address {
   throw usage(`${label} is not an address with a valid checksum: ${value}`);
 }
 
-/** The text of stdin up to its first \n or its end. */
-async function firstLine(input: AsyncIterable<Buffer>): Promise<string> {
-  const chunks: Buffer[] = [];
-  let size = 0;
-  for await (const chunk of input) {
-    const end = chunk.indexOf('\n');
-    const part = end === -1 ? chunk : chunk.subarray(0, end);
-    size += part.length;
-    if (size > KEY_STDIN_MAX_BYTES) {
-      throw usage(`stdin has more than KEY_STDIN_MAX_BYTES = ${KEY_STDIN_MAX_BYTES} bytes`);
-    }
-    chunks.push(part);
-    if (end !== -1) break;
-  }
-  const line = Buffer.concat(chunks).toString('utf8');
-  return line.endsWith('\r') ? line.slice(0, -1) : line;
-}
-
 /** The key: the first line of stdin, read without a wait for the end of stdin. */
 async function keyFromStdin(stdin: StdinSource): Promise<string> {
   if (stdin.isTTY) {
@@ -102,10 +84,12 @@ async function keyFromStdin(stdin: StdinSource): Promise<string> {
   }
   const deadline = AbortSignal.timeout(KEY_STDIN_WAIT_MS);
   if (stdin instanceof Readable) addAbortSignal(deadline, stdin);
-  const line = await firstLine(stdin).catch((error: unknown) => {
+  const line = await readFirstLine(stdin, KEY_STDIN_MAX_BYTES,
+    `stdin has more than KEY_STDIN_MAX_BYTES = ${KEY_STDIN_MAX_BYTES} bytes`,
+  ).catch((error: unknown) => {
     throw deadline.aborted ? usage(NO_LINE) : error;
   });
-  return checkKey(line);
+  return checkKey(line ?? '');
 }
 
 async function fromFlags(values: Values, stdin: StdinSource): Promise<Given> {

@@ -9,6 +9,7 @@ import { getAddress, isAddress } from 'viem';
 import type { Address, Hex } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 import type { Context, Option, Values } from './cli.ts';
+import { option, readFirstLine } from './command-input.ts';
 import { CliError } from './errors.ts';
 import { writeFileExclusiveSync } from './fs-safe.ts';
 import { isObject, loadKey, readPrivateKeyFile } from './lib.ts';
@@ -476,32 +477,18 @@ export function writeKeychain(name: string, key: Hex, exec: ExecRunner = default
   });
 }
 
-async function readBoundedLine(input: AsyncIterable<Buffer>): Promise<string> {
-  const chunks: Buffer[] = [];
-  let size = 0;
-  for await (const chunk of input) {
-    const end = chunk.indexOf('\n');
-    const part = end === -1 ? chunk : chunk.subarray(0, end);
-    size += part.length;
-    if (size > PASSPHRASE_MAX_BYTES) {
-      throw usage(`--passphrase-stdin exceeds ${PASSPHRASE_MAX_BYTES} bytes`);
-    }
-    chunks.push(part);
-    if (end !== -1) break;
-  }
-  if (chunks.length === 0) throw usage('--passphrase-stdin: stdin ended with no passphrase');
-  return Buffer.concat(chunks).toString('utf8').replace(/\r$/, '');
-}
-
 async function readLineStdin(): Promise<string> {
   if (process.stdin.isTTY) {
     throw usage('--passphrase-stdin reads a pipe, not a terminal');
   }
   const deadline = AbortSignal.timeout(STDIN_TIMEOUT_MS);
   addAbortSignal(deadline, process.stdin);
-  return readBoundedLine(process.stdin).catch((error: unknown) => {
+  const line = await readFirstLine(process.stdin, PASSPHRASE_MAX_BYTES,
+    `--passphrase-stdin exceeds ${PASSPHRASE_MAX_BYTES} bytes`).catch((error: unknown) => {
     throw deadline.aborted ? usage('--passphrase-stdin: timed out waiting for passphrase') : error;
   });
+  if (line === null) throw usage('--passphrase-stdin: stdin ended with no passphrase');
+  return line;
 }
 
 async function promptPassphrase(ctx: Context, confirmNew: boolean): Promise<string> {
@@ -580,9 +567,6 @@ function readKeyFileSmart(file: string): { kind: 'keystore'; store: KeystoreV1 }
   return { kind: 'plain', key: key as Hex };
 }
 
-const optStr = (values: Values, name: string) =>
-  (typeof values[name] === 'string' ? values[name] : undefined);
-
 async function loadFromFileOrKeystore(file: string, values: Values, ctx: Context): Promise<Hex> {
   const loaded = readKeyFileSmart(file);
   if (loaded.kind === 'plain') return loaded.key;
@@ -592,8 +576,8 @@ async function loadFromFileOrKeystore(file: string, values: Values, ctx: Context
 
 /** Resolves the proposer private key from --key-ref, --key-keychain, --key-file, or env. */
 export async function resolveProposerKey(values: Values, ctx: Context): Promise<Hex> {
-  const [file, ref, kc] = [optStr(values, 'key-file'), optStr(values, 'key-ref'),
-    optStr(values, 'key-keychain')];
+  const [file, ref, kc] = [option(values, 'key-file'), option(values, 'key-ref'),
+    option(values, 'key-keychain')];
   if ([file, ref, kc].filter((v) => v !== undefined).length > 1) {
     throw usage('give at most one of --key-file, --key-ref, or --key-keychain');
   }

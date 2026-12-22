@@ -1,42 +1,25 @@
 import { lstatSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { getAddress, isAddress } from 'viem';
 import type { Address } from 'viem';
-import { TOKEN_RE, configForInit, configPath, saveConfig } from './config.ts';
+import { TOKEN_RE, configPath, saveConfig } from './config.ts';
 import type { Config, Saved } from './config.ts';
 import { CliError } from './errors.ts';
 import type { ErrorCode } from './errors.ts';
 import { readRegularFileSync, writeFileAtomicSync } from './fs-safe.ts';
 import { APP, identity } from './identity.ts';
 import {
-  defaultExec, execOnePasswordCreate, execOnePasswordRead, parseOnePasswordSpec,
-  readKeychainSecret, resolveOpBinary, validateKeychainName, validateOpRef, writeKeychainSecret,
+  defaultExec, execOnePasswordRead, readKeychainSecret, validateKeychainName, validateOpRef,
 } from './key-vault.ts';
 import type { ExecRunner } from './key-vault.ts';
 import { safeFetch } from './net.ts';
 import { isObject } from './lib.ts';
 
-type ApiKeyBackend = 'keychain' | 'onepassword' | 'config';
 /** The rate limit of an API key, from the X-RateLimit headers of one hosted API reply. */
 export type AuthQuota = { limit: number; remaining: number; resetInSeconds: number | null };
-type StoreResult = {
-  verified: true;
-  backend: ApiKeyBackend;
-  target: string;
-  safe: Address | null;
-  quota: AuthQuota | null;
-};
 type ApiKeySource =
   | { backend: 'keychain'; account: string }
   | { backend: 'onepassword'; ref: string };
 type VerifyReply = { ok: true; quota: AuthQuota | null } | { ok: false; code: ErrorCode; error: string };
-type ParsedSubmission = {
-  apiKey: string;
-  storage: ApiKeyBackend;
-  target: string;
-  safe?: Address;
-};
-
 export const VERIFY_TIMEOUT_MS = 10_000;
 const KEY_CACHE_TTL_MS = 5 * 60_000;
 const API_KEY_KEYCHAIN_SERVICE = 'safe-cli-api-key';
@@ -47,7 +30,6 @@ const DIR_MODE = 0o700;
 const FILE_MODE = 0o600;
 const OPEN_TO_OTHERS = 0o077;
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
-const BACKENDS = new Set<ApiKeyBackend>(['keychain', 'onepassword', 'config']);
 
 let cachedKey:
   {
@@ -58,8 +40,6 @@ let cachedKey:
 
 const usage = (msg: string) => new CliError('usage', msg);
 const refused = (msg: string) => new CliError('refused', msg);
-const strField = (raw: Record<string, unknown>, key: string) =>
-  (typeof raw[key] === 'string' ? raw[key].trim() : '');
 
 /** auth.json, next to the config. */
 export function authPointerPath(): string {
@@ -73,9 +53,9 @@ function normalizeSource(source: ApiKeySource): ApiKeySource {
   return { backend: 'onepassword', ref: validateOpRef(source.ref) };
 }
 
-function writeApiKeySource(source: ApiKeySource): void {
-  const normalized = normalizeSource(source);
-  const text = `${JSON.stringify(normalized)}\n`;
+/** Saves a non-secret API key vault pointer to auth.json (never stores raw secrets). */
+export function saveAuthPointer(source: ApiKeySource): string {
+  const text = `${JSON.stringify(normalizeSource(source))}\n`;
   if (Buffer.byteLength(text, 'utf8') > SOURCE_MAX_BYTES) {
     throw usage(`auth pointer exceeds ${SOURCE_MAX_BYTES} bytes`);
   }
@@ -87,12 +67,7 @@ function writeApiKeySource(source: ApiKeySource): void {
   } finally {
     cachedKey = undefined;
   }
-}
-
-/** Saves a non-secret API key vault pointer to auth.json (never stores raw secrets). */
-export function saveAuthPointer(source: ApiKeySource): string {
-  writeApiKeySource(source);
-  return authPointerPath();
+  return path;
 }
 
 /** Returns the configured vault source metadata without ever reading the secret. */
@@ -225,113 +200,6 @@ export function readStoredApiKey(
   return key;
 }
 
-function storeInKeychain(key: string, account: string, exec: ExecRunner, platform: string): void {
-  if (platform !== 'darwin') {
-    throw usage('macOS Keychain is only available on macOS; choose 1Password or 0600 config');
-  }
-  const validAccount = validateKeychainName(account);
-  if (!TOKEN_RE.test(key)) throw usage('API key is not a valid bearer token');
-  cachedKey = undefined;
-  writeKeychainSecret({
-    service: API_KEY_KEYCHAIN_SERVICE, account: validAccount, secret: key,
-    label: 'API key', update: true, exec, platform,
-  });
-}
-
-const OP_ID_RE = /^[A-Za-z0-9._-]+$/;
-const OP_API_KEY_REF_RE = /^op:\/\/([^/]+)\/([^/]+)\/api_key$/;
-
-function existingOnePasswordItem(vault: string): { ref: string; item: string } | null {
-  try {
-    const entry = readApiKeySource();
-    if (entry === null || entry.source.backend !== 'onepassword') return null;
-    const match = OP_API_KEY_REF_RE.exec(entry.source.ref);
-    if (match === null || match[1] !== vault) return null;
-    return { ref: entry.source.ref, item: match[2] ?? '' };
-  } catch {
-    return null;
-  }
-}
-
-function execOnePasswordEdit(
-  vault: string, item: string, template: Record<string, unknown>, exec: ExecRunner, bin: string,
-): void {
-  try {
-    exec(bin, ['item', 'edit', item, '--vault', vault, '--format', 'json'],
-      JSON.stringify(template));
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-      throw usage('1Password CLI (op) is not installed');
-    }
-    throw new CliError('server_error',
-      `1Password item update failed in vault "${vault}" (outcome unknown)`);
-  }
-}
-
-function fetchOnePasswordItem(
-  vault: string, item: string, exec: ExecRunner, bin: string,
-): Record<string, unknown> | null {
-  try {
-    const out = exec(bin, ['item', 'get', item, '--vault', vault, '--format', 'json']);
-    const parsed: unknown = JSON.parse(out);
-    return isObject(parsed) ? parsed : null;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-      throw usage('1Password CLI (op) is not installed');
-    }
-    return null;
-  }
-}
-
-function patchOnePasswordFields(
-  fetched: Record<string, unknown>, key: string,
-): Record<string, unknown> {
-  const existingFields = Array.isArray(fetched.fields) ? fetched.fields : [];
-  let replaced = false;
-  const fields = existingFields.map((entry: unknown) => {
-    if (isObject(entry) && (entry.id === 'api_key' || entry.label === 'api_key')) {
-      replaced = true;
-      return { ...entry, value: key };
-    }
-    return entry;
-  });
-  if (!replaced) {
-    fields.push({ id: 'api_key', label: 'api_key', type: 'CONCEALED', value: key });
-  }
-  return { ...fetched, fields };
-}
-
-function storeInOnePassword(
-  key: string, spec: string, exec: ExecRunner, opBin?: string,
-): { ref: string; vault: string; createdId: string | null; opBin: string } {
-  const { vault, title } = parseOnePasswordSpec(spec, '1Password target');
-  const bin = opBin ?? resolveOpBinary();
-  cachedKey = undefined;
-  const existing = existingOnePasswordItem(vault);
-  if (existing !== null && existing.item !== '') {
-    const fetched = fetchOnePasswordItem(vault, existing.item, exec, bin);
-    if (fetched !== null && fetched.title === title) {
-      execOnePasswordEdit(vault, existing.item, patchOnePasswordFields(fetched, key), exec, bin);
-      const canonicalId = typeof fetched.id === 'string' && OP_ID_RE.test(fetched.id)
-        ? fetched.id : null;
-      const ref = canonicalId !== null ? `op://${vault}/${canonicalId}/api_key` : existing.ref;
-      return { ref, vault, createdId: null, opBin: bin };
-    }
-  }
-  const template = {
-    title, category: 'API_CREDENTIAL',
-    fields: [{ id: 'api_key', label: 'api_key', type: 'CONCEALED', value: key }],
-  };
-  const out = execOnePasswordCreate(vault, template, exec, bin);
-  try {
-    const parsed: unknown = JSON.parse(out);
-    if (isObject(parsed) && typeof parsed.id === 'string' && OP_ID_RE.test(parsed.id)) {
-      return { ref: `op://${vault}/${parsed.id}/api_key`, vault, createdId: parsed.id, opBin: bin };
-    }
-  } catch { /* fall back to vault/title ref */ }
-  return { ref: `op://${vault}/${title}/api_key`, vault, createdId: null, opBin: bin };
-}
-
 /** The error after a first write that worked and a second one that failed. */
 function halfSaved(done: string, error: unknown): CliError {
   const why = error instanceof Error ? error.message : String(error);
@@ -350,13 +218,12 @@ export function saveKeyToConfig(next: Config, onWritten?: () => void): void {
   }
 }
 
-/** safe: the new default Safe; undefined keeps the saved one. writePointer: the first write.
+/** safe: the new default Safe; undefined keeps the saved one.
  * onWritten: called when the pointer is saved, before the second write can fail. */
 type PointerSave = {
   source: ApiKeySource;
   saved: Saved;
   safe: Address | undefined;
-  writePointer?: (source: ApiKeySource) => void;
   onWritten?: () => void;
 };
 
@@ -369,11 +236,10 @@ function needsRewrite(saved: Saved, safe: Address | undefined): boolean {
 
 /** Saves a vault pointer, then rewrites the config when it needs it, with no key. */
 export function savePointerAndStripKey(
-  { source, saved, safe, writePointer = saveAuthPointer, onWritten }: PointerSave,
+  { source, saved, safe, onWritten }: PointerSave,
 ): { path: string; safe: Address | null } {
-  writePointer(source);
+  const path = saveAuthPointer(source);
   onWritten?.();
-  const path = authPointerPath();
   const nextSafe = safe ?? saved.config.safe;
   if (!needsRewrite(saved, safe)) return { path, safe: nextSafe ?? null };
   try {
@@ -383,68 +249,6 @@ export function savePointerAndStripKey(
       `${configPath()}, which can still hold a plaintext key`, error);
   }
   return { path, safe: nextSafe ?? null };
-}
-
-type Rollback = {
-  exec: ExecRunner; opBin: string; vault: string; createdId: string | null; ref: string;
-};
-
-function writePointerAfterVaultWrite(
-  source: ApiKeySource, rollback?: Rollback,
-): void {
-  try {
-    writeApiKeySource(source);
-  } catch (error) {
-    const msg = error instanceof Error ? error.message : String(error);
-    if (rollback !== undefined && rollback.createdId !== null) {
-      try {
-        rollback.exec(rollback.opBin,
-          ['item', 'delete', rollback.createdId, '--vault', rollback.vault]);
-        throw error;
-      } catch (rbErr) {
-        if (rbErr === error) throw error;
-        throw new CliError('server_error',
-          `created 1Password item ${rollback.ref}, failed to write ${authPointerPath()}, ` +
-          `and rollback failed: ${msg} (outcome unknown)`);
-      }
-    }
-    const target = source.backend === 'keychain'
-      ? `macOS Keychain (${API_KEY_KEYCHAIN_SERVICE}/${source.account})`
-      : `1Password (${source.ref})`;
-    throw new CliError('server_error',
-      `saved secret to ${target}, but failed to write ${authPointerPath()}: ${msg} ` +
-      '(outcome unknown)');
-  }
-}
-
-/** Stores the key in the vault of the submission, which is not the config. */
-function storeInVault(
-  sub: ParsedSubmission, exec: ExecRunner, platform: string, opBin?: string,
-): { source: ApiKeySource; target: string; rollback?: Rollback } {
-  if (sub.storage === 'keychain') {
-    const account = sub.target === '' ? 'default' : sub.target;
-    storeInKeychain(sub.apiKey, account, exec, platform);
-    return { source: { backend: 'keychain', account },
-      target: `${API_KEY_KEYCHAIN_SERVICE}/${account}` };
-  }
-  const stored = storeInOnePassword(sub.apiKey, sub.target, exec, opBin);
-  return { source: { backend: 'onepassword', ref: stored.ref }, target: stored.ref,
-    rollback: { exec, ...stored } };
-}
-
-function persistApiKey(
-  sub: ParsedSubmission, exec: ExecRunner, platform: string, opBin?: string,
-): { target: string; safe: Address | null } {
-  const saved = configForInit();
-  if (sub.storage === 'config') {
-    const safe = sub.safe ?? saved.config.safe;
-    saveKeyToConfig({ apiKey: sub.apiKey, safe });
-    return { target: configPath(), safe: safe ?? null };
-  }
-  const { source, target, rollback } = storeInVault(sub, exec, platform, opBin);
-  const { safe } = savePointerAndStripKey({ source, saved, safe: sub.safe,
-    writePointer: (pointer) => { writePointerAfterVaultWrite(pointer, rollback); } });
-  return { target, safe };
 }
 
 function parseHeaderNum(headers: Headers, name: string): number | null {
@@ -530,85 +334,5 @@ export async function verifyApiKey(key: string, verifyUrl?: string): Promise<Ver
   } catch (error) {
     const msg = error instanceof Error ? error.message : String(error);
     return { ok: false, code: 'network_error', error: `could not reach Safe API: ${msg}` };
-  }
-}
-
-function validateBackendTarget(
-  storage: ApiKeyBackend, target: string, platform: string,
-): string | null {
-  if (storage === 'keychain') {
-    if (platform !== 'darwin') {
-      return 'macOS Keychain is only available on macOS; choose 1Password or 0600 config';
-    }
-    try { validateKeychainName(target === '' ? 'default' : target); } catch (error) {
-      return error instanceof Error ? error.message : String(error);
-    }
-  } else if (storage === 'onepassword') {
-    try { parseOnePasswordSpec(target, '1Password target'); } catch (error) {
-      return error instanceof Error ? error.message : String(error);
-    }
-  }
-  return null;
-}
-
-function validateSubmission(
-  raw: Record<string, unknown>, platform: string,
-): ParsedSubmission | string {
-  const apiKey = strField(raw, 'apiKey');
-  if (!TOKEN_RE.test(apiKey)) return 'API key must be a valid non-empty bearer token.';
-  if (apiKey.length > SOURCE_MAX_BYTES) {
-    return `API key exceeds maximum length (${SOURCE_MAX_BYTES} bytes).`;
-  }
-  const storage = raw.storage;
-  if (typeof storage !== 'string' || !BACKENDS.has(storage as ApiKeyBackend)) {
-    return 'Select a valid storage backend.';
-  }
-  const safeRaw = strField(raw, 'safe');
-  if (safeRaw !== '' && !isAddress(safeRaw)) {
-    return 'Default Safe must be a valid checksummed Ethereum address.';
-  }
-  const target = strField(raw, 'target');
-  const targetErr = validateBackendTarget(storage as ApiKeyBackend, target, platform);
-  if (targetErr !== null) return targetErr;
-  return {
-    apiKey,
-    storage: storage as ApiKeyBackend,
-    target,
-    safe: safeRaw === '' ? undefined : getAddress(safeRaw),
-  };
-}
-
-function formatSummary(res: StoreResult): string {
-  if (res.quota === null) return `API key saved & verified (backend: ${res.backend}).`;
-  return `API key saved & verified (backend: ${res.backend}, ` +
-    `quota: ${res.quota.remaining} of ${res.quota.limit} left).`;
-}
-
-/** Validates, verifies live against Safe API, and persists an API key (never returns the key). */
-export async function verifyAndStoreApiKey(
-  raw: Record<string, unknown>,
-  opts: { verifyUrl?: string; exec?: ExecRunner; platform?: string; opBin?: string } = {},
-): Promise<
-  | { ok: true; result: StoreResult; message: string }
-  | { ok: false; code: ErrorCode; error: string; outcomeUnknown?: boolean }
-> {
-  const platform = opts.platform ?? process.platform;
-  const sub = validateSubmission(raw, platform);
-  if (typeof sub === 'string') return { ok: false, code: 'usage', error: sub };
-  const check = await verifyApiKey(sub.apiKey, opts.verifyUrl);
-  if (!check.ok) return { ok: false, code: check.code, error: check.error };
-  try {
-    const saved = persistApiKey(sub, opts.exec ?? defaultExec, platform, opts.opBin);
-    const result: StoreResult = {
-      verified: true, backend: sub.storage, target: saved.target, safe: saved.safe,
-      quota: check.quota,
-    };
-    return { ok: true, result, message: formatSummary(result) };
-  } catch (error) {
-    const code: ErrorCode = error instanceof CliError ? error.code : 'internal';
-    const message = error instanceof Error ? error.message : String(error);
-    return code === 'server_error'
-      ? { ok: false, code, error: message, outcomeUnknown: true }
-      : { ok: false, code, error: message };
   }
 }

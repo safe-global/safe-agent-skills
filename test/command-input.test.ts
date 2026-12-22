@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { addressOption, option, requiredOption, rpcOption } from '../src/command-input.ts';
+import { addressOption, option, readFirstLine, requiredOption, rpcOption } from '../src/command-input.ts';
 import { CliError } from '../src/errors.ts';
 
 const SAFE = '0x49F2AB64a6741733B60d1d7a1417F0aD47A8CB5b';
@@ -25,4 +25,23 @@ test('addressOption takes a strict checksum; rpcOption refuses credentials', () 
   for (const url of ['', 'ftp://rpc.example', 'https://user:pass@rpc.example']) {
     assert.throws(() => rpcOption({ 'rpc-url': url }), isUsage, url);
   }
+});
+
+test('readFirstLine stops at the first line, and refuses one that is too long', async () => {
+  const read = (chunks: string[], maxBytes = 8) => {
+    let taken = 0;
+    const input = async function* () {
+      for (const chunk of chunks) {
+        taken += 1;
+        yield Promise.resolve(Buffer.from(chunk));
+      }
+    };
+    return readFirstLine(input(), maxBytes, 'too long').then((line) => ({ line, taken }));
+  };
+  assert.deepEqual(await read(['ab', 'c\r\nrest', 'never read']), { line: 'abc', taken: 2 });
+  assert.deepEqual(await read(['12345678\n']), { line: '12345678', taken: 1 });
+  assert.deepEqual(await read(['no end']), { line: 'no end', taken: 1 });
+  assert.deepEqual(await read(['\n']), { line: '', taken: 1 });
+  assert.deepEqual(await read([]), { line: null, taken: 0 });
+  await assert.rejects(read(['12345678', '9\n']), { code: 'usage', message: 'too long' });
 });
