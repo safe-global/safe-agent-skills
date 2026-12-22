@@ -17,8 +17,7 @@ import { formatSimulationDiff, simulateDiff } from './sim-diff.ts';
 import type { SimulationDiff } from './sim-diff.ts';
 
 /** A transaction of the Safe; chain names its chain in messages. */
-type Call = Tx & { chain: string; safe: Address };
-type Input = Call & { chainId: number; ep: RpcEndpoint | null };
+type Input = Tx & { chain: string; chainId: number; safe: Address; ep: RpcEndpoint | null };
 type Simulated = { estimate: bigint; success: boolean; returnData: Hex };
 type Revert = { reason: string } | { panic: string } | { raw: Hex };
 /** success: the inner call alone, without guards and signatures; it does not say that
@@ -63,18 +62,17 @@ function readInput(values: Values): Input {
 }
 
 /** The first SimulateTxAccessor officially deployed on the chain for the singleton flavour. */
-async function findAccessor(ep: RpcEndpoint, input: Call,
+async function findAccessor(ep: RpcEndpoint, safe: Address, chain: string,
   signal?: AbortSignal): Promise<Address> {
-  const flavour = isZksyncSingleton(await readSingleton(ep, input.safe, { signal })) ?
-    'zksync' : 'evm';
-  const chainId = chainIdOf(input.chain);
+  const flavour = isZksyncSingleton(await readSingleton(ep, safe, { signal })) ? 'zksync' : 'evm';
+  const chainId = chainIdOf(chain);
   const candidates = accessorsFor(flavour, chainId);
   for (const accessor of candidates) {
     if (await codeAt(ep, accessor, { signal }) !== '0x') return accessor;
   }
   const why = candidates.length === 0
     ? `none deployed on chain ${chainId}` : `no code at ${candidates.join(', ')}`;
-  throw refused(`no SimulateTxAccessor for a Safe of the ${flavour} flavour on ${input.chain}: ` +
+  throw refused(`no SimulateTxAccessor for a Safe of the ${flavour} flavour on ${chain}: ` +
     why);
 }
 
@@ -100,13 +98,13 @@ function decodeSimulation(raw: Hex): Simulated {
   }
 }
 
-async function run(ep: RpcEndpoint, input: Call, accessor: Address,
+async function run(ep: RpcEndpoint, tx: Tx, { safe, accessor }: SafeSimContext,
   signal?: AbortSignal): Promise<Simulated> {
   const payload = encodeFunctionData({ abi: ABI, functionName: 'simulate',
-    args: [input.to, input.value, input.data, input.operation] });
+    args: [tx.to, tx.value, tx.data, tx.operation] });
   const data = encodeFunctionData({ abi: ABI, functionName: 'simulateAndRevert',
     args: [accessor, payload] });
-  const answer = await rpc(ep, 'eth_call', [{ to: input.safe, data }, 'latest'], signal);
+  const answer = await rpc(ep, 'eth_call', [{ to: safe, data }, 'latest'], signal);
   if (!('error' in answer)) throw unexpected('the call did not revert');
   if (!isHex(answer.error.data)) throw unexpected('no hex revert data in error.data');
   return decodeSimulation(answer.error.data);
@@ -125,12 +123,17 @@ function revertOf(data: Hex): Revert {
   return { raw: data };
 }
 
-function revertText(revert: Revert, input: Call): string {
+/** The revert on one line; noData is the text for a revert without data. */
+function revertText(revert: Revert, noData: string): string {
   if ('reason' in revert) return quote(revert.reason);
   if ('panic' in revert) return `panic ${revert.panic}`;
-  if (revert.raw !== '0x') return `revert data ${cut(revert.raw)}`;
-  const batch = input.operation === 1 && NO_REVERT_DATA.has(input.to.toLowerCase());
-  return `the call reverted without a reason${batch ? `; ${BATCH_NOTE}` : ''}`;
+  return revert.raw === '0x' ? noData : `revert data ${cut(revert.raw)}`;
+}
+
+function innerRevertText(revert: Revert, tx: Tx): string {
+  const batch = tx.operation === 1 && NO_REVERT_DATA.has(tx.to.toLowerCase());
+  return revertText(revert,
+    `the call reverted without a reason${batch ? `; ${BATCH_NOTE}` : ''}`);
 }
 
 export type SafeSimContext = { safe: Address; chain: string; version: string; accessor: Address };
@@ -139,9 +142,8 @@ export type SafeSimContext = { safe: Address; chain: string; version: string; ac
 export async function resolveSafeSimContext(
   ep: RpcEndpoint, safe: Address, chain: string, signal?: AbortSignal,
 ): Promise<SafeSimContext> {
-  const stub: Call = { to: safe, value: 0n, data: '0x', operation: 0, chain, safe };
-  const version = await supportedVersion(ep, stub, FROM_1_3_0, { signal });
-  const accessor = await findAccessor(ep, stub, signal);
+  const version = await supportedVersion(ep, { safe, chain }, FROM_1_3_0, { signal });
+  const accessor = await findAccessor(ep, safe, chain, signal);
   return { safe, chain, version, accessor };
 }
 
@@ -149,22 +151,14 @@ export async function resolveSafeSimContext(
 export async function simulateWithContext(
   ep: RpcEndpoint, tx: Tx, simCtx: SafeSimContext, signal?: AbortSignal,
 ): Promise<Simulation> {
-  const call: Call = { ...tx, chain: simCtx.chain, safe: simCtx.safe };
   const targetHasCode = await codeAt(ep, tx.to, { signal }) !== '0x';
-  const sim = await run(ep, call, simCtx.accessor, signal);
+  const sim = await run(ep, tx, simCtx, signal);
   const revert = sim.success ? null : revertOf(sim.returnData);
   return {
     version: simCtx.version, accessor: simCtx.accessor, targetHasCode,
     success: sim.success, estimate: sim.estimate, revert,
-    revertText: revert === null ? null : revertText(revert, call),
+    revertText: revert === null ? null : innerRevertText(revert, tx),
   };
-}
-
-/** Simulates tx from the Safe on the chain of ep, which the caller checked. */
-export async function simulateTx(ep: RpcEndpoint, safe: Address, tx: Tx,
-  chain: string, signal?: AbortSignal): Promise<Simulation> {
-  const simCtx = await resolveSafeSimContext(ep, safe, chain, signal);
-  return simulateWithContext(ep, tx, simCtx, signal);
 }
 
 /** allowed: checkTransaction does not revert with empty signatures; checkAfterExecution does not
@@ -207,11 +201,8 @@ export async function checkGuard(ep: RpcEndpoint, safe: Address, tx: Tx,
   });
   const answer = await rpc(ep, 'eth_call', [{ from: safe, to: guard, data }, 'latest'], signal);
   if (!('error' in answer)) return { guard, allowed: true, revertText: null };
-  const raw = isHex(answer.error.data) ? answer.error.data : '0x';
-  const rev = revertOf(raw);
-  const text = 'reason' in rev ? quote(rev.reason) : 'panic' in rev ? `panic ${rev.panic}`
-    : rev.raw !== '0x' ? `revert data ${cut(rev.raw)}` : quote(answer.error.message);
-  return { guard, allowed: false, revertText: text };
+  const revert = revertOf(isHex(answer.error.data) ? answer.error.data : '0x');
+  return { guard, allowed: false, revertText: revertText(revert, quote(answer.error.message)) };
 }
 
 const innerTarget = (to: Address, safe: Address, replaceZero: boolean): Address =>
@@ -239,19 +230,20 @@ const skipped = (reason: string): Skipped => ({ status: 'skipped', reason });
 
 /** Simulates the first PINPOINT_MAX calls of an official MultiSend batch, each one alone on the
  * current state, to find the one that reverts. */
-export async function pinpointBatch(ep: RpcEndpoint, safe: Address, tx: Tx, chain: string,
-  options: { signal?: AbortSignal; simCtx?: SafeSimContext } = {}): Promise<PinpointResult> {
+export async function pinpointBatch(ep: RpcEndpoint, tx: Tx, simCtx: SafeSimContext,
+  signal?: AbortSignal): Promise<PinpointResult> {
   if (tx.operation !== 1) return skipped('the transaction is not a delegatecall to a MultiSend');
-  const contract = batchContractAt(tx.to, chainIdOf(chain));
-  if (contract === undefined) return skipped(`${tx.to} is not an official MultiSend on ${chain}`);
+  const contract = batchContractAt(tx.to, chainIdOf(simCtx.chain));
+  if (contract === undefined) {
+    return skipped(`${tx.to} is not an official MultiSend on ${simCtx.chain}`);
+  }
   const decoded = decodeBatch(tx.data);
   if ('error' in decoded) return skipped(`the batch does not decode: ${decoded.error}`);
-  const simCtx = options.simCtx ?? await resolveSafeSimContext(ep, safe, chain, options.signal);
   const meta = { simCtx, callOnly: contract.name === 'MultiSendCallOnly',
     replaceZero: contract.version === '1.5.0' };
   const steps: BatchPinpoint[] = [];
   for (const [i, inner] of decoded.calls.slice(0, PINPOINT_MAX).entries()) {
-    steps.push(await pinpointCall(ep, i + 1, inner, meta, options.signal));
+    steps.push(await pinpointCall(ep, i + 1, inner, meta, signal));
   }
   return { status: 'simulated', callCount: decoded.calls.length, simulatedCount: steps.length,
     steps };
@@ -339,7 +331,7 @@ function formatSimulateResult(
 const pinpointFailure = async (ep: RpcEndpoint, input: Input, sim: Simulation,
   simCtx: SafeSimContext): Promise<PinpointResult> => (sim.success
   ? skipped('the inner call succeeds, so there is no failing call to find')
-  : pinpointBatch(ep, input.safe, input, input.chain, { simCtx }));
+  : pinpointBatch(ep, input, simCtx));
 
 const diffSuccess = async (ep: RpcEndpoint, input: Input,
   sim: Simulation): Promise<SimulationDiff | Skipped> => (sim.success

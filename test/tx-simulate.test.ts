@@ -16,7 +16,7 @@ import type { ErrorCode } from '../src/errors.ts';
 import { endpoint, rpc } from '../src/rpc.ts';
 import { codeAt, resultOf, versionOf } from '../src/safe-read.ts';
 import {
-  checkGuard, pinpointBatch, resolveSafeSimContext, simulate, simulateTx, simulateWithContext,
+  checkGuard, pinpointBatch, resolveSafeSimContext, simulate, simulateWithContext,
 } from '../src/simulate.ts';
 import { VERSION } from '../src/version.ts';
 import './home.ts';
@@ -450,7 +450,7 @@ test('node src/cli.ts tx simulate --json prints one JSON line; a revert exits 0'
     `"executable":false,"success":false,"estimate":"18363","revert":{"reason":"${REASON}"}}}\n`);
 });
 
-test('exported helpers: rpcOption, resultOf, codeAt, versionOf, simulateTx, resolveSafeSimContext',
+test('exported helpers: rpcOption, resultOf, codeAt, versionOf, resolveSafeSimContext',
   async () => {
     const ep = endpoint(`${origin}/rpc`);
     assert.ok(ep !== null);
@@ -466,10 +466,7 @@ test('exported helpers: rpcOption, resultOf, codeAt, versionOf, simulateTx, reso
     const tx = { to: EOA as Address, value: 0n, data: '0x' as Hex, operation: 0 as const };
     const ctx = await resolveSafeSimContext(ep, SAFE, 'sep');
     assert.equal(ctx.version, '1.4.1');
-    const viaCtx = await simulateWithContext(ep, tx, ctx);
-    const viaTx = await simulateTx(ep, SAFE, tx, 'sep');
-    assert.equal(viaCtx.success, true);
-    assert.equal(viaTx.success, true);
+    assert.equal((await simulateWithContext(ep, tx, ctx)).success, true);
   });
 
 test('checkGuard handles no guard, codeless guard, allowed, reason, panic, custom error, and fallback',
@@ -613,18 +610,19 @@ test('pinpointBatch locates reverting inner call, rejects MultiSendCallOnly dele
     assert.ok(ep !== null);
     const batchData = batchOf([pack(0, EOA, 0n, '0x'), pack(1, zeroAddress, 0n, '0x1234')]);
 
+    const ctx = await resolveSafeSimContext(ep, SAFE, 'sep');
+
     // An official zkSync MultiSendCallOnly that is not deployed on Sepolia is no batch there.
     const zkOnly = '0x0408EF011960d02349d50286D20531229BCef773';
-    assert.deepEqual(await pinpointBatch(ep, SAFE, { to: zkOnly, value: 0n, data: batchData,
-      operation: 1 }, 'sep'),
+    assert.deepEqual(await pinpointBatch(ep, { to: zkOnly, value: 0n, data: batchData,
+      operation: 1 }, ctx),
     { status: 'skipped', reason: `${zkOnly} is not an official MultiSend on sep` });
 
     // MultiSendCallOnly 1.5.0: call 1 succeeds, call 2 (op=1, to=zeroAddress -> SAFE) rejected
-    const ctx = await resolveSafeSimContext(ep, SAFE, 'sep');
     hits = [];
-    const pinpoint = await pinpointBatch(ep, SAFE, {
+    const pinpoint = await pinpointBatch(ep, {
       to: MSCO_1_5_0 as Address, value: 0n, data: batchData, operation: 1,
-    }, 'sep', { simCtx: ctx });
+    }, ctx);
     assert.ok(pinpoint.status === 'simulated');
     const { steps, callCount, simulatedCount } = pinpoint;
     assert.deepEqual([steps.length, callCount, simulatedCount], [2, 2, 2]);
